@@ -36,12 +36,17 @@ jobs:
       - id: mode
         env:
           SIGN: ${{ vars.THREADKITE_CI_SIGNING }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           official=0
           if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_EVENT_NAME" == push ]]; then
             test "$GITHUB_REF_NAME" = "v$(cat internal/buildinfo/VERSION)"
-            previous=$(git tag -l 'v*' --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | grep -Fxv "$GITHUB_REF_NAME" | head -n1 || true)
+            # Tags can exist for blocked releases. Compare against the APK
+            # users could actually download, and fail closed on API errors.
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // ""')
             if [[ -n "$previous" ]]; then
+              [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              test "$previous" = "$(node -p "require('./android/previous-release.json').tag")"
               git show "$previous:android/src/main/AndroidManifest.xml" > "$RUNNER_TEMP/previous.xml"
               node scripts/check-release-version.mjs "$RUNNER_TEMP/previous.xml"
             fi
@@ -218,7 +223,11 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH" ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image="system-images;android-$API;default;x86_64"
+          # The API 28 AOSP x86_64 image uses a preview licence. Use the
+          # stable SDK image for that API and keep the full upgrade check.
+          flavor=default
+          if [ "$API" = 28 ]; then flavor=google_apis; fi
+          image="system-images;android-$API;$flavor;x86_64"
           "$tools/sdkmanager" "build-tools;36.0.0" platform-tools emulator "$image"
           echo no | "$tools/avdmanager" create avd -n Upgrade -k "$image" -p "$ANDROID_AVD_HOME/Upgrade.avd"
           printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/Upgrade.avd" "$API" > "$ANDROID_AVD_HOME/Upgrade.ini"

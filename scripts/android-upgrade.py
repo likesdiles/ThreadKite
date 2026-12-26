@@ -38,7 +38,10 @@ new = Path('.local/packages/ThreadKite-android-' + version + '.apk')
 sp.run(['scripts/verify-android.sh', new], check=True, env={**os.environ, 'THREADKITE_OFFICIAL': '1'})
 with tempfile.TemporaryDirectory() as tmp:
     old = Path(tmp)/'previous.apk'
-    url = 'https://github.com/likesdiles/ThreadKite/releases/download/' + prev['tag'] + '/ThreadKite-android-' + prev['version'] + '.apk'
+    repo = os.environ.get('GITHUB_REPOSITORY', 'likesdiles/ThreadKite')
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
+        raise ValueError('Invalid GitHub repository')
+    url = 'https://github.com/' + repo + '/releases/download/' + prev['tag'] + '/ThreadKite-android-' + prev['version'] + '.apk'
     sp.run(['curl','--proto','=https','--proto-redir','=https','--retry','3','-fsSL',url,'-o',old], check=True)
     if hashlib.sha256(old.read_bytes()).hexdigest() != prev['sha256']:
         raise ValueError('Previous release digest mismatch')
