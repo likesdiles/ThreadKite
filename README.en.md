@@ -21,4 +21,8 @@ Owner access includes control of the workstation. Only pair trusted devices. Use
 
 Install upgrades over the existing app. Check the [Android certificate fingerprint](android/release-cert.sha256) and the release checksums. The mobile workspace updates with your computer. Native features require the corresponding APK. Android always asks for confirmation before installation through the in-app updater.
 
+## Community
+
+ThreadKite is shared and discussed in the [LINUX DO community](https://linux.do). Thanks to community members for their feedback and suggestions. Issues and pull requests on GitHub are also welcome.
+
 Released under the [Apache License 2.0](LICENSE).
