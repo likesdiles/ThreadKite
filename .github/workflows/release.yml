@@ -91,7 +91,7 @@ jobs:
           sudo chmod 666 /dev/kvm
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           system="system-images;android-36;google_apis;x86_64"
-          "$tools/sdkmanager" "platforms;android-36" "build-tools;36.0.0" emulator "$system"
+          "$tools/sdkmanager" "platforms;android-36" "build-tools;36.0.0" platform-tools emulator "$system"
           echo no | "$tools/avdmanager" create avd -n Smoke -k "$system" -d pixel_6
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.21/kotlin-compiler-2.1.21.zip
@@ -101,10 +101,15 @@ jobs:
           KOTLIN_HOME="$RUNNER_TEMP/kotlinc" ./scripts/android.sh qa
       - name: Verify native pairing, notification, attachments, save and re-pair
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_SERIAL=emulator-5554
+          adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd Smoke -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
-          timeout 600 python3 scripts/android-smoke.py
+          timeout 600 python3 scripts/android-smoke.py || {
+            tail -40 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          }
   mac:
     needs: android
     env:
