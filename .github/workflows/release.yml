@@ -66,7 +66,6 @@ jobs:
           path: .local/${{ steps.mode.outputs.official == '1' && 'packages' || 'development' }}/ThreadKite-*.apk*
           if-no-files-found: error
   emulator:
-    needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -92,7 +91,15 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           system="system-images;android-36;google_apis;x86_64"
           "$tools/sdkmanager" "platforms;android-36" "build-tools;36.0.0" platform-tools emulator "$system"
-          echo no | "$tools/avdmanager" create avd -n Smoke -k "$system" -d pixel_6
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd -n Smoke -k "$system" -d pixel_6 -p "$ANDROID_AVD_HOME/Smoke.avd"
+          test -s "$ANDROID_AVD_HOME/Smoke.avd/config.ini"
+          # Recent command-line tools and emulator images can use different
+          # XDG directories. Supply the same explicit index to both steps.
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n' "$ANDROID_AVD_HOME/Smoke.avd" > "$ANDROID_AVD_HOME/Smoke.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx Smoke
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.21/kotlin-compiler-2.1.21.zip
           echo '1ba08a8b45da99339a0601134cc037b54cf85e9bc0edbe76dcbd27c2d684a977  compiler.zip' | sha256sum -c -
@@ -104,6 +111,7 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_SERIAL=emulator-5554
           adb start-server
+          test -s "$ANDROID_AVD_HOME/Smoke.ini"
           "$ANDROID_HOME/emulator/emulator" -avd Smoke -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
           timeout 600 python3 scripts/android-smoke.py || {
