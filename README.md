@@ -440,7 +440,7 @@ docs/          详细手册与验证记录
 
 ## 社区支持
 
-ThreadKite 在 [LINUX DO 社区](https://linux.do) 分享与讨论，感谢社区佬友的反馈与建议。欢迎到社区交流使用体验，也欢迎在 GitHub 提交 Issue 和 Pull Request。
+本项目链接并认可 [LINUX DO 社区](https://linux.do)。ThreadKite 在社区分享与讨论，感谢社区佬友的反馈与建议，欢迎到社区交流使用体验，也欢迎在 GitHub 提交 Issue 和 Pull Request。
 
 ## 许可证
 
