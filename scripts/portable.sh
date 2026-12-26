@@ -44,6 +44,14 @@ for target in linux-amd64 linux-arm64 windows-amd64 windows-arm64; do
   fi
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -tags webui -trimpath -ldflags="$flags" -o "$bin" ./cmd/threadline
   if [ "$os" = windows ]; then
+    if [ -n "${THREADKITE_WIN_CERT:-}${THREADKITE_WIN_KEY:-}" ]; then
+      : "${THREADKITE_WIN_CERT:?Authenticode certificate required}"
+      : "${THREADKITE_WIN_KEY:?Signing key required}"
+      : "${THREADKITE_WIN_TIMESTAMP:?Timestamp server required}"
+      osslsigncode sign -certs "$THREADKITE_WIN_CERT" -key "$THREADKITE_WIN_KEY" -h sha256 -ts "$THREADKITE_WIN_TIMESTAMP" -in "$bin" -out "$tmp/signed.exe"
+      osslsigncode verify -in "$tmp/signed.exe"
+      mv "$tmp/signed.exe" "$bin"
+    fi
     file="$base.zip"
     (cd "$tmp";zip -Xqr "$file" "$base";unzip -tq "$file")
     mv "$tmp/$file" "$dst/"

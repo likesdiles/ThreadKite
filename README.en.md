@@ -11,7 +11,7 @@ Use your phone to review Codex requests, continue conversations, transfer files 
 3. Create a short-lived invitation on the computer. On Android 9 or later, install the signed APK and scan the code. Check the hostname before pairing. A browser can also open the invitation.
 4. Enable background notifications per computer. Open the sound settings to test individual categories. Keep parallel external delivery enabled for critical work. Optional Android-first delivery delays approvals for one minute and questions for two minutes while an owner phone is available.
 
-[Watch the Android notification demo](docs/screens/android-demo.mp4) · [Android guide in Chinese](docs/android.md)
+[Watch the Android notification demo](docs/screens/android-demo.mp4) · [Deployment, privacy and recovery](docs/operations.en.md) · [Android guide in Chinese](docs/android.md)
 
 ![Mobile conversation](docs/screens/mobile-markdown.png)
 

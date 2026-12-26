@@ -111,6 +111,47 @@ def pair(invite):
     locate("打开会话")
 
 
+def station():
+    # Only QA builds on a clean emulator are debuggable. Never log credentials.
+    raw = sh("run-as", package, "sh -c 'cat shared_prefs/station-*.xml'")
+    return {n.get("name"): n.get("value", n.text) for n in ET.fromstring(raw)}
+
+
+def expect_station(test, reason, timeout=45):
+    for _ in range(timeout):
+        prefs = station()
+        if test(prefs):
+            return prefs
+        time.sleep(1)
+    raise RuntimeError(reason)
+
+
+def outage():
+    # Removing adb reverse leaves open sockets alive. Lose the actual default
+    # network and verify the monitor has closed its transport before sending.
+    before = expect_station(lambda p: p.get("connection","").startswith("已连接"), "Never online")
+    radios = [("wifi", "wifi_on"), ("data", "mobile_data")]
+    enabled = [service for service,key in radios if sh("settings","get","global",key) != "0"]
+    try:
+        for service, _ in radios:
+            sh("svc", service, "disable")
+        expect_station(lambda p: p.get("connection") == "等待网络恢复", "Did not lose network")
+        scenario.write_text("history-native-notice")
+        time.sleep(3)
+        if station()["after"] != before["after"]:
+            raise RuntimeError("Transport still live during outage")
+        scenario.write_text("history-native-proxy403")
+    finally:
+        for service in enabled:
+            sh("svc", service, "enable")
+    expect_station(lambda p: "拒绝" in p.get("disconnectReason","") and p.get("enabled")=="true",
+                   "Temporary proxy denial did not preserve reception")
+    scenario.write_text("history-native")
+    expect_station(lambda p: p.get("enabled")=="true" and int(p["after"])==int(before["after"])+1 and
+                   p.get("connection","").startswith("已连接"), "No recovery after temporary denial", 75)
+    print("Verified offline cursor, temporary 403 recovery and replay",flush=True)
+
+
 def soak(hours):
     # Long-run receiver test on the same disposable fixture. Every cycle
     # requires a new notification after cancelling the previous one.
@@ -122,18 +163,20 @@ def soak(hours):
     while time.monotonic() < deadline:
         scenario.write_text("history-native")
         time.sleep(1)
+        before = station()["after"]
+        started = time.monotonic()
         if cycle % 5 == 0:
-            adb("reverse", "--remove", port)
-            time.sleep(5)
-            adb("reverse", port, port)
-        before = sh("dumpsys","notification")
-        scenario.write_text("history-native-notice")
+            outage()
+        else:
+            if cycle % 5 == 2:
+                sh("am","kill",package)
+            scenario.write_text("history-native-notice")
         def notices(lines):
             return [row for row in lines.splitlines() if "NotificationRecord(" in row and ":task:history " in row]
         for _ in range(75):
             time.sleep(1)
             after = notices(sh("dumpsys","notification"))
-            if after and after != notices(before):
+            if len(after) == 1 and int(station()["after"]) == int(before)+1:
                 break
         else:
             raise RuntimeError("No new notification in soak cycle " + str(cycle))
@@ -141,7 +184,7 @@ def soak(hours):
             raise RuntimeError("App crash in soak cycle " + str(cycle))
         memory = sh("dumpsys","meminfo",package)
         pss = re.search(r"TOTAL PSS:\s*(\d+)", memory)
-        print("Soak cycle",cycle,"PSS KiB",pss[1] if pss else "unknown",flush=True)
+        print("Soak cycle",cycle,"elapsed seconds",round(time.monotonic()-started,2),"PSS KiB",pss[1] if pss else "unknown",flush=True)
         cycle += 1
         time.sleep(min(300,max(0,deadline-time.monotonic())))
     sh("am","start","-W","-n",package+"/.MainActivity")
@@ -156,7 +199,8 @@ width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm", "size"))[-1])
 sh("input", "keyevent", "KEYCODE_WAKEUP")
 sh("wm", "dismiss-keyguard")
 sh("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
-adb("install", "-g", ".local/droid/qa.apk")
+previous = os.environ.get("THREADKITE_PREVIOUS_QA")
+adb("install", "-g", previous or ".local/droid/qa.apk")
 with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
     root = Path(temp).resolve()
     scenario = root / "scenario"
@@ -177,6 +221,34 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         sh("am", "start", "-W", "-n", package+"/.MainActivity")
         pair(invite)
         tap("开启后台通知")
+        if previous:
+            expect_station(lambda p: "after" in p and p.get("enabled")=="true","Missing previous cursor")
+            # Seed non-default settings in this synthetic debuggable profile only.
+            sh("am","force-stop",package)
+            values = {"quietStart": 2, "quietEnd": 3, "repeats": 2, "interval": 10}
+            name = sh("run-as",package,"sh -c 'ls shared_prefs/station-*.xml'")
+            if not re.fullmatch(r"shared_prefs/station-[0-9a-f-]+[.]xml",name):
+                raise RuntimeError("Expected a single QA station")
+            doc = ET.fromstring(sh("run-as",package,"cat",name))
+            for node in list(doc):
+                if node.get("name") in values:
+                    doc.remove(node)
+            for key,value in values.items():
+                ET.SubElement(doc, "int", name=key, value=str(value))
+            sp.run(["adb","-s",serial,"shell","-T","run-as",package,"sh -c 'cat > " + name + "'"],
+                   input=ET.tostring(doc,encoding="utf-8"),check=True,timeout=30)
+            sh("am","start","-W","-n",package+"/.MainActivity","-a","settings")
+            old = expect_station(lambda p: all(p.get(k)==str(v) for k,v in values.items()),"Missing schedule")
+            sh("input","keyevent","HOME")
+            adb("install","-r","-g",".local/droid/qa.apk")
+            time.sleep(4)
+            current = station()
+            for key in ("pair","device","enabled","after","epoch","quietStart","quietEnd","repeats","interval"):
+                if current.get(key) != old.get(key):
+                    raise RuntimeError("Changed station field: " + key)
+            outage()
+            print("Verified paired upgrade and reception before reopening",flush=True)
+            sh("am","start","-W","-n",package+"/.MainActivity","-a","settings")
         tap("声音与振动", scroll=True)
         tap("测试审批与提问", scroll=True)
         time.sleep(1)
@@ -206,10 +278,22 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         tap("预览脱敏诊断包", scroll=True)
         tap("保存诊断包", scroll=True)
         tap("Save")
-        time.sleep(2)
-        report = json.loads(sh("cat", "/sdcard/Download/ThreadKite-diagnostics.json"))
+        # Android may create an empty document before returning its URI.
+        for _ in range(45):
+            time.sleep(1)
+            try:
+                report = json.loads(sh("cat", "/sdcard/Download/ThreadKite-diagnostics.json"))
+                break
+            except (json.JSONDecodeError, sp.CalledProcessError):
+                pass
+        else:
+            raise RuntimeError("Diagnostics document was not committed")
         if report["format"] != 1 or "127.0.0.1" in str(report):
             raise RuntimeError("Unexpected diagnostics")
+        if not previous and not os.environ.get("THREADKITE_SOAK_HOURS"):
+            sh("input","keyevent","HOME")
+            time.sleep(2)
+            outage()
         if os.environ.get("THREADKITE_SOAK_HOURS"):
             soak(float(os.environ["THREADKITE_SOAK_HOURS"]))
         scenario.write_text("history-native-revoke")

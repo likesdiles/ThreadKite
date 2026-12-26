@@ -94,6 +94,7 @@ type channelWorker struct {
 }
 
 type pendingAlert struct {
+	seq           int64
 	requestThread string
 	kind          string
 	created       time.Time
@@ -338,9 +339,13 @@ func (n *Notifier) recordDelivery(id, version string, item channelReceiptEntry) 
 	return count == 1
 }
 
-// The App Server event loop never waits for SQLite, DNS or a slow provider.
+// The App Server event loop never waits for a remote provider.
 // A paused, changed or revoked destination cannot drain a stale queue.
 func (n *Notifier) enqueue(kind, thread string) {
+	preserve := kind == "finished"
+	if preserve {
+		kind = "done"
+	}
 	if kind == "test" || kind != "clear" && channelMessages[kind] == "" {
 		return
 	}
@@ -353,8 +358,14 @@ func (n *Notifier) enqueue(kind, thread string) {
 		case w.changed <- struct{}{}:
 		default:
 		}
-		if thread != "" && (kind == "clear" || kind == "done" || kind == "failed") {
-			w.queue = slices.DeleteFunc(w.queue, func(item pendingAlert) bool { return item.requestThread == thread })
+		if !preserve && thread != "" && (kind == "clear" || kind == "done" || kind == "failed") {
+			w.queue = slices.DeleteFunc(w.queue, func(item pendingAlert) bool {
+				if item.requestThread != thread {
+					return false
+				}
+				n.forgetPending(id, w, item)
+				return true
+			})
 			if w.requestThread == thread {
 				w.requestThread = ""
 			}
@@ -366,12 +377,31 @@ func (n *Notifier) enqueue(kind, thread string) {
 		if kind == "approval" || kind == "question" {
 			item.requestThread = thread
 			if w.fallback && online {
+				item.seq = n.Native.lastRequest(thread, kind)
+				// Coalesce an outstanding prompt class without pushing its
+				// deadline back each time another question arrives.
+				w.queue = slices.DeleteFunc(w.queue, func(old pendingAlert) bool {
+					if thread == "" || old.requestThread != thread || old.kind != kind {
+						return false
+					}
+					item.created = old.created
+					n.forgetPending(id, w, old)
+					return true
+				})
 				grace := time.Minute
 				if kind == "question" {
 					grace = 2 * time.Minute
 				}
 				item.due = item.created.Add(grace)
+				if item.seq != 0 {
+					if _, err := n.Store.db.Exec("INSERT OR REPLACE INTO channel_pending VALUES(?,?,?,?,?,?)", id, w.version, n.Native.epoch, item.seq, item.created.UnixMilli(), item.due.UnixMilli()); err != nil {
+						item.due = time.Time{}
+					}
+				}
 			}
+		}
+		if len(w.queue) >= 32 && item.kind != "done" && !slices.ContainsFunc(w.queue, func(q pendingAlert) bool { return q.kind == "done" }) {
+			n.forgetPending(id, w, w.queue[0])
 		}
 		w.push(item)
 		if !w.running {
@@ -466,6 +496,7 @@ func (n *Notifier) drain(id string, w *channelWorker) {
 			continue
 		}
 		item := w.queue[index]
+		n.forgetPending(id, w, item)
 		w.queue = slices.Delete(w.queue, index, index+1)
 		w.sending = item.kind
 		w.requestThread = item.requestThread

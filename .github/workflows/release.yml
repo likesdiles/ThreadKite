@@ -4,13 +4,29 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '17 18 * * *'
   workflow_dispatch:
+    inputs:
+      soak_hours:
+        type: choice
+        description: 'Emulator endurance hours (0 for normal verification)'
+        options: ['0', '1', '2', '4']
+        default: '0'
+
+concurrency:
+  group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'official-release' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   android:
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.soak_hours == '0')
+    permissions:
+      contents: read
+      actions: read
     outputs:
       official: ${{ steps.mode.outputs.official }}
     runs-on: ubuntu-latest
@@ -39,8 +55,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           official=0
+          reuse=0
           if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_EVENT_NAME" == push ]]; then
             test "$GITHUB_REF_NAME" = "v$(cat internal/buildinfo/VERSION)"
+            if [[ "$GITHUB_REPOSITORY" == likesdiles/ThreadKite ]]; then
+              [[ "$SIGN" == true ]] || { echo "::error::Production signing is disabled"; exit 1; }
+              git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+              test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" = true
+              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success" --jq '.workflow_runs[].head_sha' | grep -Fx "$GITHUB_SHA"
+            fi
             # Tags can exist for blocked releases. Compare against the APK
             # users could actually download, and fail closed on API errors.
             previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // ""')
@@ -48,18 +71,27 @@ jobs:
               [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
               test "$previous" = "$(node -p "require('./android/previous-release.json').tag")"
               git show "$previous:android/src/main/AndroidManifest.xml" > "$RUNNER_TEMP/previous.xml"
-              node scripts/check-release-version.mjs "$RUNNER_TEMP/previous.xml"
+              if cmp -s android/src/main/AndroidManifest.xml "$RUNNER_TEMP/previous.xml"; then reuse=1; fi
+              THREADKITE_REUSE_APK=$reuse node scripts/check-release-version.mjs "$RUNNER_TEMP/previous.xml"
+            elif [[ "$GITHUB_REPOSITORY" == likesdiles/ThreadKite ]]; then
+              exit 1
             fi
             if [[ "$SIGN" == true ]]; then official=1; fi
           fi
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
           echo "official=$official" >> "$GITHUB_OUTPUT"
       - run: make test-android
       - run: node scripts/test-release.mjs
       - name: Test build with disposable signing key
         if: steps.mode.outputs.official != '1'
         run: make android
+      - name: Reuse verified previous Android artifact for desktop-only release
+        if: steps.mode.outputs.official == '1' && steps.mode.outputs.reuse == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/reuse-android.sh
       - name: Sign tagged build with pinned certificate
-        if: steps.mode.outputs.official == '1'
+        if: steps.mode.outputs.official == '1' && steps.mode.outputs.reuse != '1'
         env:
           THREADKITE_OFFICIAL: '1'
           ANDROID_SIGNING_P12: ${{ secrets.ANDROID_SIGNING_P12 }}
@@ -72,11 +104,14 @@ jobs:
           if-no-files-found: error
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 270
+    env:
+      SOAK: ${{ github.event_name == 'schedule' && '2' || inputs.soak_hours || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
@@ -119,7 +154,9 @@ jobs:
           echo '1ba08a8b45da99339a0601134cc037b54cf85e9bc0edbe76dcbd27c2d684a977  compiler.zip' | sha256sum -c -
           unzip -q compiler.zip
           cd "$GITHUB_WORKSPACE"
-          KOTLIN_HOME="$RUNNER_TEMP/kotlinc" ./scripts/android.sh qa
+          export KOTLIN_HOME="$RUNNER_TEMP/kotlinc"
+          ./scripts/android.sh qa
+          ./scripts/prepare-previous-qa.sh
       - name: Verify native pairing, notification, attachments, save and re-pair
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -128,7 +165,9 @@ jobs:
           test -s "$ANDROID_AVD_HOME/Smoke.ini"
           "$ANDROID_HOME/emulator/emulator" -avd Smoke -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
-          timeout 600 python3 scripts/android-smoke.py || {
+          [[ "$SOAK" =~ ^[0124]$ ]]
+          if [[ "$SOAK" != 0 ]]; then export THREADKITE_SOAK_HOURS="$SOAK"; fi
+          timeout "$((900 + SOAK*3600))" python3 scripts/android-smoke.py || {
             tail -40 "$RUNNER_TEMP/emulator.log"
             exit 1
           }
@@ -181,6 +220,7 @@ jobs:
             .local/packages/*.sha256
           if-no-files-found: error
   compose:
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.soak_hours == '0')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -205,7 +245,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [28, 29, 30, 31, 33, 34, 35, 36]
+        api: [28, 29, 30, 31, 32, 33, 34, 35, 36]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -272,6 +312,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -280,11 +322,17 @@ jobs:
         with:
           name: release
           path: packages
-      - run: node scripts/release-notes.mjs packages > "$RUNNER_TEMP/notes.md"
-      - name: Publish verified release
+      - name: Verify manifest and generate dependency inventory
+        run: |
+          node scripts/sbom.mjs packages
+          node scripts/release-notes.mjs packages > "$RUNNER_TEMP/notes.md"
+          cmp packages/ThreadKite-android.apk packages/ThreadKite-android-[0-9]*.apk
+          test "$(find packages -type f | wc -l)" -eq 18
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'packages/*'
+          create-storage-record: false
+      - name: Read back draft, publish and compare public downloads
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cd packages
-          sha256sum --check *.sha256
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "ThreadKite $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" ./*.tar.gz ./*.zip ./*.apk ./*.sha256
+        run: ./scripts/publish.sh

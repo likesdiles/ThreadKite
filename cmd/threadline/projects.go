@@ -85,13 +85,23 @@ func watchOwnerFolders(ctx context.Context, app *bridge.App, path string) {
 	}
 	update()
 	go func() {
+		changes := projectChanges(ctx, path)
 		ticker := time.NewTicker(2 * time.Second)
+		if changes != nil {
+			ticker.Reset(12 * time.Second)
+		}
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				app.SetOwnerFolders(nil)
 				return
+			case _, ok := <-changes:
+				if !ok {
+					changes = nil
+					ticker.Reset(2 * time.Second)
+				}
+				update()
 			case <-ticker.C:
 				update()
 			}

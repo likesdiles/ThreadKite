@@ -25,7 +25,7 @@ class StatusWidget : AppWidgetProvider() {
                     .map { Profile(context, it).prefs }
                     .filter {
                         it.getString("connection", "").orEmpty().startsWith("已连接") &&
-                            System.currentTimeMillis() - it.getLong("last", 0) in 0L..45000L
+                            ConnectionHealth.fresh(it)
                     }
             val waiting = live.sumOf { it.getInt("pending", 0) }
             val running = live.sumOf { it.getInt("running", 0) }

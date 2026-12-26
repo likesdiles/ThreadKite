@@ -84,6 +84,10 @@ func Open(path, scope string) (*Store, error) {
  CREATE TRIGGER IF NOT EXISTS drop_quota_alerts AFTER DELETE ON devices BEGIN DELETE FROM quota_alerts WHERE device=old.id; END;
  CREATE TABLE IF NOT EXISTS channels(id TEXT PRIMARY KEY, scope TEXT NOT NULL, device TEXT NOT NULL, version TEXT NOT NULL, settings TEXT NOT NULL, event TEXT DEFAULT '', result TEXT DEFAULT '', at INTEGER DEFAULT 0);
  CREATE TRIGGER IF NOT EXISTS drop_channels AFTER DELETE ON devices BEGIN DELETE FROM channels WHERE device=old.id; END;
+ CREATE TABLE IF NOT EXISTS channel_pending(channel TEXT,version TEXT,epoch TEXT,seq INTEGER,created INTEGER,due INTEGER,PRIMARY KEY(channel,seq));
+ CREATE TRIGGER IF NOT EXISTS drop_channel_pending AFTER DELETE ON channels BEGIN DELETE FROM channel_pending WHERE channel=old.id; END;
+ CREATE TRIGGER IF NOT EXISTS reset_channel_pending AFTER UPDATE OF settings ON channels BEGIN DELETE FROM channel_pending WHERE channel=old.id; END;
+ DELETE FROM channel_pending WHERE due<unixepoch()*1000-120000;
  CREATE TABLE IF NOT EXISTS channel_receipts(
    seq INTEGER PRIMARY KEY, channel TEXT NOT NULL, event TEXT NOT NULL, result TEXT NOT NULL,
    first_result TEXT NOT NULL DEFAULT '', elapsed INTEGER NOT NULL, skipped INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
@@ -286,8 +290,15 @@ func (s *Store) Handler(origin string, static http.Handler, fn Process) http.Han
 			http.Error(w, "size", 413)
 			return
 		}
-		b, e := s.serve(ctx, strings.TrimPrefix(r.URL.Path, "/api/link/"), wire, fn)
+		id := strings.TrimPrefix(r.URL.Path, "/api/link/")
+		b, e := s.serve(ctx, id, wire, fn)
 		if e != nil {
+			// Only an authoritative absence invalidates a local pairing. A clock
+			// error, temporary DB error or unrelated intermediary 403 must not.
+			var present int
+			if len(id) == 32 && s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE id=? AND scope=?)", id, s.scope).Scan(&present) == nil && present == 0 {
+				h.Set("X-ThreadKite-Pairing", "revoked")
+			}
 			http.Error(w, "denied", 403)
 			return
 		}

@@ -19,6 +19,7 @@ const files = [
     'threadkite-'+version+'-'+target+(target.startsWith('windows')?'.zip':'.tar.gz')
   ]),
   ['源码','threadkite-source.tar.gz'],
+  ['依赖清单 · CycloneDX','threadkite-'+version+'-sbom.cdx.json'],
 ]
 console.log(heading+'\n\n'+changes+'\n\n## 下载\n\n| 平台 | 安装包 | SHA-256 |\n|---|---|---|')
 const dir = process.argv[2] || 'packages'
@@ -28,4 +29,8 @@ for (const [name,file] of files) {
   const url = 'https://github.com/'+repo+'/releases/download/v'+version+'/'+file
   console.log('| '+name+' | [下载]('+url+') | ['+hash.slice(0,12)+'…]('+url+'.sha256) |')
 }
+console.log('\n## 验证范围\n\n- [本次构建与测试记录](https://github.com/'+repo+'/actions/runs/'+process.env.GITHUB_RUN_ID+')')
+console.log('- Android API 28–36 正式包安装与启动，API 36 测试签名配对、附件、断网与授权恢复。')
+console.log('- macOS arm64 打包与自检，Windows 和 Linux x64 启动检查，ARM64 交叉构建。')
+console.log('- 桌面包未使用 Apple Developer ID 公证或 Windows Authenticode。厂商省电、真实响铃和过夜耗电不在自动验证范围内。')
 console.log('\nAndroid 签名证书 SHA-256\n\n\x60'+read('android/release-cert.sha256')+'\x60')

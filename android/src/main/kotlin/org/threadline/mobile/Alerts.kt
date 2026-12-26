@@ -19,6 +19,7 @@ data class Alert(
     val receipt: String = "",
     val due: Long = 0,
     val repeats: Int = 0,
+    val seq: Long = 0,
 ) {
     val channel
         get() =
@@ -26,7 +27,8 @@ data class Alert(
                 "question",
                 "approval" -> "requests"
                 "failed" -> "errors"
-                "done" -> "results"
+                "done",
+                "finished" -> "results"
                 else -> ""
             }
 
@@ -36,6 +38,7 @@ data class Alert(
                 "question" -> "Codex 正在等你回答"
                 "approval" -> "Codex 正在等待审批"
                 "failed" -> "Codex 任务失败"
+                "finished" -> "Codex 本轮结束，仍有问题待回答"
                 "done" -> "Codex 本轮已结束"
                 else -> ""
             }
@@ -55,6 +58,7 @@ object Alerts {
         for (e in old.asReversed()) if (now - e.at in -120000L..lifetime) current[e.thread] = e
         for (e in incoming) {
             if (e.thread.isEmpty()) continue
+            if (e.kind == "finished" && current[e.thread]?.channel == "requests") continue
             if (e.kind == "clear") {
                 if (current[e.thread]?.channel == "requests") current.remove(e.thread)
             } else if (e.channel.isNotEmpty()) {

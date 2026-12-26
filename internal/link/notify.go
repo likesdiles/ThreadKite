@@ -173,7 +173,15 @@ func (n *Notifier) NotifyOwners(kind, thread string) {
 func (n *Notifier) NativeSender(project string, ownerOnly bool) func(string, string) {
 	send := n.Native.Sender(project, ownerOnly)
 	return func(kind, thread string) {
-		if kind == "clear" {
+		switch kind {
+		case "remainingQuestion", "remainingApproval":
+			n.retainRequest(thread, kind == "remainingQuestion")
+			if kind == "remainingQuestion" {
+				kind = "question"
+			} else {
+				kind = "approval"
+			}
+		case "clear":
 			n.enqueue(kind, thread)
 		}
 		send(kind, thread)
@@ -181,6 +189,9 @@ func (n *Notifier) NativeSender(project string, ownerOnly bool) func(string, str
 }
 func (n *Notifier) notify(kind, thread string, ownersOnly bool) {
 	n.enqueue(kind, thread)
+	if kind == "finished" {
+		kind = "done"
+	}
 	if n.Webhook != "" && !ownersOnly {
 		// A slow legacy endpoint must not delay Web Push.
 		go func() {

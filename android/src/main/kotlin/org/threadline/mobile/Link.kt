@@ -92,7 +92,8 @@ class Link(val origin: String, val token: String) {
         track?.invoke(call)
         try {
             call.execute().use { res ->
-                if (res.code == 403) throw Denied()
+                if (res.code == 403 && res.header("X-ThreadKite-Pairing") == "revoked")
+                    throw Denied()
                 if (!res.isSuccessful) throw SiteError(res.code)
                 val body = res.body ?: throw IOException()
                 require(!body.source().request(524289))
@@ -153,6 +154,7 @@ class Profile(private val context: Context, val slot: String = Stations(context)
                                 item.optString(3, ""),
                                 item.optLong(4, 0),
                                 item.optInt(5, 0),
+                                item.optLong(6, 0),
                             )
                         }
                     val active =
@@ -194,6 +196,8 @@ class Profile(private val context: Context, val slot: String = Stations(context)
                 .putBoolean("enabled", false)
                 .remove("epoch")
                 .remove("after")
+                .remove("review")
+                .remove("receipts")
                 .remove("connection")
                 .remove("nextReminder")
                 .apply()
@@ -227,7 +231,14 @@ class Profile(private val context: Context, val slot: String = Stations(context)
         if (next.isEmpty()) return clearRecent()
         val items = JSONArray()
         for (v in next) items.put(
-            JSONArray().put(v.thread).put(v.kind).put(v.at).put(v.receipt).put(v.due).put(v.repeats)
+            JSONArray()
+                .put(v.thread)
+                .put(v.kind)
+                .put(v.at)
+                .put(v.receipt)
+                .put(v.due)
+                .put(v.repeats)
+                .put(v.seq)
         )
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())

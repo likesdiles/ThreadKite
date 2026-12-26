@@ -201,6 +201,7 @@ function browse(next: string) {
 }
 async function shell(mode: string, value = '') {
   clearTimeout(timer)
+  if (mode === 'read' && document.hidden) return
   if (busy.value) {
     if (mode === 'read') timer = window.setTimeout(() => shell('read'), 500)
     return
@@ -213,9 +214,14 @@ async function shell(mode: string, value = '') {
     if (log.value) log.value.scrollTop = log.value.scrollHeight
   })
   if (msg.value) started.value = false
-  if (started.value && !unmounted) timer = window.setTimeout(() => shell('read'), 1000)
+  if (started.value && !unmounted && !document.hidden) timer = window.setTimeout(() => shell('read'), 1000)
+}
+function onVisibility() {
+  clearTimeout(timer)
+  if (!document.hidden && started.value) void shell('read')
 }
 onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
   if (props.panel === 'devices') run(refresh)
   if (props.panel === 'files') browse('')
   if (props.panel === 'git')
@@ -224,6 +230,7 @@ onMounted(() => {
     })
 })
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
   unmounted = true
   clearTimeout(timer)
 })

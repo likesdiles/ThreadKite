@@ -120,6 +120,14 @@ fun main() {
     connectionTests()
     val start = 2_000_000_000_000L
     val pending = Alert("important", "question", start)
+    check(DeliveryPolicy.heartbeat(0, false, false, false) == 36)
+    check(DeliveryPolicy.heartbeat(2, true, false, false) == 48)
+    check(DeliveryPolicy.heartbeat(1, false, true, false) == 24)
+    check(DeliveryPolicy.backoff(2, 99, 50) == 300L)
+    check(DeliveryPolicy.probeSeconds(99) == 1800)
+    check(DeliveryPolicy.receipt("通知提交失败") == "failed")
+    val completed = pending.copy(kind = "finished")
+    check(Alerts.update(emptyList(), listOf(pending, completed), start) { true } == listOf(pending))
     val batch = List(1000) { Alert("task-$it", "done", start + it) }
     var log = listOf(pending)
     for (events in batch.chunked(64)) log = Alerts.update(log, events, start + 1000) { true }

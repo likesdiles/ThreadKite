@@ -24,11 +24,11 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private val stations by lazy { Stations(this) }
     private lateinit var profile: Profile
-    private val prefs
+    internal val prefs
         get() = profile.prefs
 
     private val displayPrefs by lazy { getSharedPreferences("display", MODE_PRIVATE) }
-    private val lock by lazy { AppLock(this) }
+    internal val lock by lazy { AppLock(this) }
     private lateinit var shield: LinearLayout
     private var pendingLaunch: Intent? = null
     private var pendingScan: String? = null
@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     private val surface
         get() = if (dark) Color.rgb(31, 33, 46) else Color.WHITE
 
-    private var link: Link? = null
+    internal var link: Link? = null
     private var web: WebView? = null
     private val documents = DocumentSave(this)
     private var picker: ValueCallback<Array<Uri>>? = null
@@ -77,13 +77,13 @@ class MainActivity : Activity() {
     private var panel: ScrollView? = null
     private var resumed = false
     private var pairing = false
-    private val ink
+    internal val ink
         get() = if (dark) Color.rgb(237, 238, 248) else Color.rgb(28, 30, 52)
 
     private val accent
         get() = if (dark) Color.rgb(181, 177, 255) else getColor(R.color.kite_indigo)
 
-    private val muted
+    internal val muted
         get() = if (dark) Color.rgb(181, 186, 209) else Color.rgb(86, 95, 117)
 
     private val bg
@@ -91,7 +91,7 @@ class MainActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
 
-    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    internal fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     private fun round(color: Int, r: Int = 18) =
         GradientDrawable().apply {
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
             cornerRadius = dp(r).toFloat()
         }
 
-    private fun LinearLayout.add(v: View, gap: Int = 0, height: Int = -2) {
+    internal fun LinearLayout.add(v: View, gap: Int = 0, height: Int = -2) {
         addView(
             v,
             LinearLayout.LayoutParams(
@@ -113,7 +113,7 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun text(s: String, size: Int = 15, color: Int = ink, bold: Boolean = false) =
+    internal fun text(s: String, size: Int = 15, color: Int = ink, bold: Boolean = false) =
         TextView(this).apply {
             text = s
             textSize = size.toFloat()
@@ -122,7 +122,7 @@ class MainActivity : Activity() {
             if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-    private fun button(s: String, primary: Boolean = false, fn: () -> Unit) =
+    internal fun button(s: String, primary: Boolean = false, fn: () -> Unit) =
         Button(this).apply {
             text = s
             textSize = 16f
@@ -302,7 +302,7 @@ class MainActivity : Activity() {
 
     // AlertDialog has its own window. Hiding the Activity content alone still
     // leaves site names, confirmation buttons and share previews accessible.
-    private fun AlertDialog.Builder.present(onDismiss: () -> Unit = {}): AlertDialog {
+    internal fun AlertDialog.Builder.present(onDismiss: () -> Unit = {}): AlertDialog {
         val dialog = create()
         if (lock.locked || isFinishing || isDestroyed) {
             onDismiss()
@@ -453,15 +453,13 @@ class MainActivity : Activity() {
         }
         val enabled = prefs.getBoolean("enabled", false)
         val system = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        val last = prefs.getLong("last", 0)
+        val last = ConnectionHealth.last(prefs)
         val state =
             if (prefs.getString("role", "") == "reader") "只读设备"
             else if (!system) "系统通知未授权"
             else if (enabled) {
                 val current = prefs.getString("connection", "正在连接").orEmpty()
-                if (current.startsWith("已连接") && System.currentTimeMillis() - last !in 0L..45000L)
-                    "心跳超时"
-                else current
+                if (current.startsWith("已连接") && !ConnectionHealth.fresh(prefs)) "心跳超时" else current
             } else "后台连接已关闭"
         val connected = state.startsWith("已连接")
         label?.text = state
@@ -537,7 +535,7 @@ class MainActivity : Activity() {
         if (
             !prefs.getBoolean("enabled", false) ||
                 !prefs.getString("connection", "").orEmpty().startsWith("已连接") ||
-                System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..45000L
+                !ConnectionHealth.fresh(prefs)
         ) {
             say("请先开启后台通知并等待连接")
             return
@@ -724,7 +722,7 @@ class MainActivity : Activity() {
         if (code == 2) scan() else if (code == 4) startMonitor()
     }
 
-    private fun say(value: String) {
+    internal fun say(value: String) {
         Toast.makeText(this, value, Toast.LENGTH_LONG).show()
     }
 
@@ -828,12 +826,28 @@ class MainActivity : Activity() {
         }
     }
 
+    private var recentFilter = 0
+    private val filters = listOf("全部", "待审批", "待回答", "失败", "已结束")
+
     private fun recent() {
         page().apply {
             add(text("最近提醒", 27, ink, true), 22)
             add(text("仅在本机保留 24 小时内的 32 个会话。待处理提醒优先，当前状态以会话为准。", 14, muted), 6)
             add(button("返回连接设置") { settings() }, 12, 46)
             add(button("通知与断线记录") { deliveryLog() }, 8, 46)
+            add(
+                button("筛选 · " + filters[recentFilter]) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("筛选最近提醒")
+                        .setItems(filters.toTypedArray()) { _, index ->
+                            recentFilter = index
+                            recent()
+                        }
+                        .present()
+                },
+                8,
+                44,
+            )
             inbox =
                 LinearLayout(this@MainActivity).also {
                     it.orientation = LinearLayout.VERTICAL
@@ -849,7 +863,16 @@ class MainActivity : Activity() {
         if (inboxVersion == version) return
         inboxVersion = version
         Thread {
-                val entries = profile.recent()
+                val entries =
+                    profile.recent().filter {
+                        when (recentFilter) {
+                            1 -> it.kind == "approval"
+                            2 -> it.kind == "question"
+                            3 -> it.kind == "failed"
+                            4 -> it.channel == "results"
+                            else -> true
+                        }
+                    }
                 runOnUiThread {
                     if (isDestroyed || inbox !== view || inboxVersion != version)
                         return@runOnUiThread
@@ -1195,6 +1218,10 @@ class MainActivity : Activity() {
         val pm = getSystemService(PowerManager::class.java)
         val restricted = getSystemService(ActivityManager::class.java).isBackgroundRestricted
         val lines = mutableListOf<String>()
+        ConnectionHealth.describe(prefs)?.let {
+            lines.add(it)
+            lines.add("分数按在线时间占比计算，每次记录缺口扣 10 分。无法确认时请打开会话核对。")
+        }
         val offline = prefs.getLong("disconnectedAt", 0)
         val gap = prefs.getLong("gapAt", 0)
         if (prefs.getString("connection", "")?.endsWith("HTTPS") == true)
@@ -1329,6 +1356,32 @@ class MainActivity : Activity() {
                         }
                     events.add(toggle, 0, 48)
                 }
+                val mode = prefs.getInt("deliveryMode", 0).coerceIn(0, 2)
+                add(
+                    button("后台接收 · " + DeliveryPolicy.modes[mode]) {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("后台接收策略")
+                            .setSingleChoiceItems(
+                                arrayOf(
+                                    "智能 · 熄屏或省电时减少心跳",
+                                    "实时 · 断线后更频繁重试",
+                                    "省电 · 长时间断线后重连可能延迟 5 分钟",
+                                ),
+                                mode,
+                            ) { dialog, index ->
+                                dialog.dismiss()
+                                if (index != mode) {
+                                    prefs.edit().putInt("deliveryMode", index).apply()
+                                    if (prefs.getBoolean("enabled", false)) startMonitor(true)
+                                    settings()
+                                }
+                            }
+                            .setNegativeButton("取消", null)
+                            .present()
+                    },
+                    10,
+                    48,
+                )
                 add(button("重复提醒与免打扰") { scheduleSettings() }, 10, 48)
                 add(text("各站点共用一条常驻通知。已开启的连接会在设备重启解锁或升级后尝试恢复。", 14, muted), 14)
             } else add(text("只读设备可查看会话，不接收任务通知。", 14, muted), 14)
@@ -1505,191 +1558,6 @@ class MainActivity : Activity() {
         Recovery.sync(this)
     }
 
-    private fun updates(site: Link) {
-        val installed =
-            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        val signer =
-            installed.signingInfo?.apkContentsSigners?.singleOrNull()?.let {
-                java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(it.toByteArray())
-                    .joinToString("") { b -> "%02x".format(b) }
-            }
-        val title = "Android " + installed.versionName
-        val owner = prefs.getString("role", "") == "owner"
-        val note = text(if (owner) "正在检查电脑随附的版本…" else "请联系机主获取相同签名的安装包。")
-        val content =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(22), dp(14), dp(22), dp(10))
-                add(note)
-                add(text("本机签名 SHA-256\n" + (signer ?: "未报告"), 12, muted), 12)
-            }
-        val dialog =
-            AlertDialog.Builder(this)
-                .setTitle(title)
-                .setView(ScrollView(this).apply { addView(content) })
-                .setNegativeButton("关闭", null)
-                .present()
-        if (!owner || !dialog.isShowing) return
-        Thread {
-                val health =
-                    runCatching { site.call("connection.health").getJSONObject("value") }
-                        .getOrNull()
-                runOnUiThread {
-                    if (!dialog.isShowing || site !== link || isDestroyed || lock.locked)
-                        return@runOnUiThread
-                    val apk = health?.optString("android").orEmpty()
-                    val matches = signer != null && signer == health?.optString("androidSigner")
-                    val changes = health?.optString("androidChanges").orEmpty().take(500)
-                    note.text =
-                        when {
-                            health == null -> "无法读取版本，请检查电脑连接。"
-                            apk.isBlank() -> "电脑未提供可核对版本的正式 APK。"
-                            !matches -> "随附 Android $apk。签名不同或无法确认，请保留原应用并核对安装来源。"
-                            WorkspacePolicy.newer(apk, installed.versionName.orEmpty()) ->
-                                "可升级至 $apk · 签名指纹一致\n$changes"
-                            else -> "随附 Android $apk · 暂无更高版本\n$changes"
-                        }
-                    if (matches && WorkspacePolicy.newer(apk, installed.versionName.orEmpty())) {
-                        if (health.has("androidSHA256") && health.has("androidBytes")) {
-                            var verified: Uri? = null
-                            lateinit var install: Button
-                            install =
-                                button("下载并校验安装包", true) {
-                                    val uri = verified
-                                    if (uri == null) {
-                                        install.isEnabled = false
-                                        val screen = this
-                                        Thread {
-                                                val result = runCatching {
-                                                    UpdateProvider.download(
-                                                        applicationContext,
-                                                        site,
-                                                        health,
-                                                    ) { pct ->
-                                                        runOnUiThread {
-                                                            if (dialog.isShowing)
-                                                                install.text = "正在校验下载  $pct%"
-                                                        }
-                                                    }
-                                                }
-                                                screen.runOnUiThread {
-                                                    if (
-                                                        dialog.isShowing &&
-                                                            site === link &&
-                                                            !isDestroyed &&
-                                                            !lock.locked
-                                                    ) {
-                                                        verified = result.getOrNull()
-                                                        install.isEnabled = true
-                                                        install.text =
-                                                            if (verified != null) "交给系统安装"
-                                                            else "重新下载"
-                                                        note.text =
-                                                            if (verified != null)
-                                                                "Android $apk 的文件摘要、签名、包名与版本已核对。请在系统界面确认覆盖安装。"
-                                                            else "下载或校验失败。请检查连接和安装来源。"
-                                                    }
-                                                }
-                                            }
-                                            .start()
-                                    } else if (!packageManager.canRequestPackageInstalls()) {
-                                        runCatching {
-                                                startActivity(
-                                                    Intent(
-                                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                                        Uri.parse("package:$packageName"),
-                                                    )
-                                                )
-                                            }
-                                            .onFailure { say("请在系统设置中允许来自此应用的安装") }
-                                    } else {
-                                        runCatching {
-                                                startActivity(
-                                                    Intent(Intent.ACTION_VIEW)
-                                                        .setDataAndType(
-                                                            uri,
-                                                            "application/vnd.android.package-archive",
-                                                        )
-                                                        .addFlags(
-                                                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                                        )
-                                                )
-                                            }
-                                            .onFailure { say("未找到系统安装器，请从设备与通知下载") }
-                                    }
-                                }
-                            content.add(install, 14, 48)
-                        }
-                        content.add(
-                            button("打开设备与通知下载") {
-                                dialog.dismiss()
-                                workspace(devices = true)
-                            },
-                            14,
-                            48,
-                        )
-                    }
-                    val releases = health?.optString("releases").orEmpty()
-                    if (
-                        Regex("https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/latest")
-                            .matches(releases)
-                    ) {
-                        val result = text("", 15, ink)
-                        result.visibility = View.GONE
-                        content.add(result, 12)
-                        lateinit var check: Button
-                        check =
-                            button("检查 GitHub 上的 Android 版本") {
-                                if (!check.isEnabled) return@button
-                                check.isEnabled = false
-                                check.alpha = .6f
-                                result.visibility = View.VISIBLE
-                                result.text = "电脑正在检查最新正式版…"
-                                Thread {
-                                        val version =
-                                            runCatching {
-                                                    site.call("release.android").getString("value")
-                                                }
-                                                .getOrNull()
-                                        runOnUiThread {
-                                            if (
-                                                !dialog.isShowing ||
-                                                    site !== link ||
-                                                    isDestroyed ||
-                                                    lock.locked
-                                            )
-                                                return@runOnUiThread
-                                            check.isEnabled = true
-                                            check.alpha = 1f
-                                            result.text =
-                                                WorkspacePolicy.releaseMessage(
-                                                    version,
-                                                    installed.versionName.orEmpty(),
-                                                )
-                                        }
-                                    }
-                                    .start()
-                            }
-                        content.add(check, 10, 48)
-                        content.add(
-                            button("查看更新说明") {
-                                runCatching {
-                                        startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(releases))
-                                        )
-                                    }
-                                    .onFailure { say("找不到浏览器") }
-                            },
-                            6,
-                            44,
-                        )
-                    }
-                }
-            }
-            .start()
-    }
-
     // Accept temporary read grants only. Selection still requires a user gesture
     // in a writable conversation; no URI or invitation is passed to JavaScript.
     @Suppress("DEPRECATION")
@@ -1776,7 +1644,7 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun workspace(
+    internal fun workspace(
         thread: String? = null,
         usage: Boolean = false,
         devices: Boolean = false,

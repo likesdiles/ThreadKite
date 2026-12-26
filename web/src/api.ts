@@ -188,6 +188,9 @@ export async function call<T = unknown>(
         redirect: 'error',
         credentials: 'omit',
       })
+      if (res.status === 403 && op !== 'claim' && res.headers.get('X-ThreadKite-Pairing') !== 'revoked') {
+        throw Error('temporary-denial')
+      }
       if (!res.ok) throw Error(String(res.status))
       response = await res.arrayBuffer()
     }

@@ -126,7 +126,25 @@ func (w *Workspace) StartGroup(others []*Workspace) {
 			if s == nil {
 				continue
 			}
+			hadQuestion := false
+			hadApproval := false
+			if ev.Method == "turn/started" || ev.Method == "turn/completed" || ev.Method == "serverRequest/resolved" || ev.Method == "item/started" || ev.Method == "item/completed" {
+				s.mu.Lock()
+				hadQuestion = len(s.async.pending) > 0
+				hadApproval = len(s.approvals)+len(s.desktop) > 0
+				s.mu.Unlock()
+			}
 			event := s.observe(ev)
+			if native != nil && hadQuestion && !s.hasQuestion() && event != "clear" {
+				if ev.Method == "turn/started" {
+					native("clear", s.id)
+				} else if hadApproval && wPendingApproval(s) {
+					native("remainingApproval", s.id)
+				}
+			}
+			if native != nil && hadApproval && s.hasQuestion() && (ev.Method == "turn/completed" || ev.Method == "serverRequest/resolved") && !wPendingApproval(s) {
+				native("remainingQuestion", s.id)
+			}
 			if event != "" {
 				if native != nil {
 					native(event, s.id)
@@ -139,6 +157,10 @@ func (w *Workspace) StartGroup(others []*Workspace) {
 				kind := "done"
 				if p.Turn.Status == "failed" {
 					kind = "failed"
+				} else if s.hasQuestion() {
+					// A completed turn can still accept async replies. Preserve
+					// its question and external deadline independently.
+					kind = "finished"
 				}
 				if native != nil {
 					native(kind, s.id)
@@ -158,7 +180,7 @@ func (w *Workspace) StartGroup(others []*Workspace) {
 					s.mu.Lock()
 					pending := len(s.approvals) + len(s.desktop) + len(s.async.pending)
 					s.mu.Unlock()
-					if pending == 0 {
+					if pending == 0 || ev.Method == "thread/closed" {
 						native("clear", s.id)
 					}
 				}
@@ -592,6 +614,36 @@ func (s *Session) Wait(ctx context.Context, after uint64) {
 	}
 }
 
+func wPendingApproval(s *Session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.approvals {
+		if a.Type != "input" && a.Type != "mcp" {
+			return true
+		}
+	}
+	return len(s.desktop) > 0
+}
+
+func (s *Session) hasQuestion() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.async.pending) > 0
+}
+
+// NoticeReady distinguishes a workspace still joining from a completed request.
+func (w *Workspace) NoticeReady(thread string) bool {
+	w.mu.Lock()
+	s := w.sessions[thread]
+	w.mu.Unlock()
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writable && !s.joining
+}
+
 // Only replay an aged request if its kind is still pending in the live workspace.
 // Do not infer a type from an opaque desktop-only prompt.
 func (w *Workspace) PendingNotice(thread, kind string) bool {
@@ -607,7 +659,7 @@ func (w *Workspace) PendingNotice(thread, kind string) bool {
 		return true
 	}
 	for _, a := range s.approvals {
-		if (kind == "question") == (a.Type == "input") {
+		if (kind == "question") == (a.Type == "input" || a.Type == "mcp") {
 			return true
 		}
 	}

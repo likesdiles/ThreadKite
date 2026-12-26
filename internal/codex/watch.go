@@ -19,6 +19,7 @@ func (w *Workspace) Watch(ctx context.Context) {
 	var version, account uint64
 	var timeouts int
 	var nextSweep time.Time
+	interval := 3 * time.Second
 	for {
 		select {
 		case <-ctx.Done():
@@ -26,6 +27,7 @@ func (w *Workspace) Watch(ctx context.Context) {
 		case <-w.Client.Done():
 			return
 		case <-w.rescan:
+			interval = 3 * time.Second
 			// Coalesce a close/update/start burst into a single fresh read.
 			timer.Reset(90 * time.Millisecond)
 			select {
@@ -37,7 +39,8 @@ func (w *Workspace) Watch(ctx context.Context) {
 			}
 		case <-timer.C:
 		}
-		timer.Reset(3 * time.Second)
+		timer.Reset(interval)
+		interval = min(interval*2, 12*time.Second)
 		w.groupMu.RLock()
 		current := w.groupVersion
 		w.groupMu.RUnlock()

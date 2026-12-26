@@ -32,6 +32,7 @@ type Batch struct {
 	Running int     `json:"running,omitempty"`
 	Pending int     `json:"pending,omitempty"`
 	Gap     bool    `json:"gap,omitempty"`
+	Review  []int64 `json:"review,omitempty"`
 }
 type Feed struct {
 	mu        sync.Mutex
@@ -42,6 +43,7 @@ type Feed struct {
 	store     *Store
 	degraded  bool
 	receivers map[string]time.Time
+	restored  time.Time
 }
 
 const depth = 2048
@@ -112,6 +114,9 @@ func compactNative(events []Event) []Event {
 			continue
 		}
 		key := e.Thread
+		if e.Kind == "finished" {
+			key = "\x00finished:" + e.Thread
+		}
 		if strings.HasPrefix(e.Kind, "quota") {
 			key = "\x00" + strings.TrimRight(e.Kind, "0123456789")
 		}
@@ -150,7 +155,7 @@ func (f *Feed) available(now time.Time) bool {
 	return len(f.receivers) > 0
 }
 
-func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessage, allowed func(string) bool, pending func(string, string, string) bool) (any, error) {
+func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessage, allowed func(string) bool, pending func(string, string, string) bool, ready ...func(string, string) bool) (any, error) {
 	if d.Role != "owner" && d.Role != "operator" {
 		return nil, Denied
 	}
@@ -177,20 +182,35 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 		Immediate bool
 		Receiving bool
 		Idle      bool
+		Seconds   int
+		Separate  bool
+		Review    []int64
+		Receipts  []struct {
+			Seq   int64
+			State string
+		}
 	}
-	if op != "native.wait" || json.Unmarshal(body, &q) != nil || q.After < 0 {
+	if op != "native.wait" || json.Unmarshal(body, &q) != nil || q.After < 0 || len(q.Review) > 32 || len(q.Receipts) > 64 {
 		return nil, Denied
 	}
 	// A first connection takes a baseline. Do not disclose historical events
 	// to a new device. On reconnect replay unacknowledged events only.
 	f.mu.Lock()
 	f.init()
+	seconds := 10
+	if q.Idle && ctx.Value(nativeStream{}) != nil {
+		seconds = 24
+		switch q.Seconds {
+		case 36, 48:
+			seconds = q.Seconds
+		}
+	}
 	if d.Role == "owner" && d.ID != "" {
 		if f.receivers == nil {
 			f.receivers = map[string]time.Time{}
 		}
 		if q.Receiving {
-			f.receivers[d.ID] = time.Now().Add(33 * time.Second)
+			f.receivers[d.ID] = time.Now().Add(time.Duration(max(33, seconds+9)) * time.Second)
 		} else {
 			delete(f.receivers, d.ID)
 		}
@@ -207,10 +227,18 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 		b.Gap = true
 		b.After = 0
 	}
+	review := map[int64]bool{}
+	if q.Epoch == f.epoch && q.After <= f.seq {
+		for _, id := range q.Review {
+			if id > 0 && id <= q.After {
+				review[id] = true
+			}
+		}
+	}
 	f.mu.Unlock()
-	timeout := 10 * time.Second
-	if q.Idle && ctx.Value(nativeStream{}) == true {
-		timeout = 24 * time.Second
+	timeout := time.Duration(seconds) * time.Second
+	if len(review) > 0 {
+		timeout = 3 * time.Second
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -224,6 +252,14 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 			b.After = f.seq - int64(len(f.events))
 		}
 		var copyEvents []Event
+		if len(review) > 0 {
+			for _, e := range f.events {
+				if review[e.Seq] && (e.Kind == "approval" || e.Kind == "question") {
+					copyEvents = append(copyEvents, e)
+				}
+			}
+			clear(review)
+		}
 		if f.seq > b.After {
 			from := len(f.events) - int(f.seq-b.After)
 			if from < 0 {
@@ -235,7 +271,10 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 		cutoff := time.Now().Add(-10 * time.Minute).UnixMilli()
 		completionCutoff := time.Now().Add(-24 * time.Hour).UnixMilli()
 		for _, e := range copyEvents {
-			b.After = e.Seq
+			b.After = max(b.After, e.Seq)
+			if e.Kind == "finished" && !q.Separate {
+				continue
+			}
 			if strings.HasPrefix(e.Kind, "quota") && (d.Role != "owner" || e.device != d.ID) {
 				continue
 			}
@@ -248,14 +287,22 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 			// The shared server replays live requests when the agent joins.
 			// Never ring for an old approval that may have been resolved offline.
 			request := e.Kind == "approval" || e.Kind == "question"
-			if request && (e.recovered || e.At < cutoff) {
+			if request && (e.recovered || e.At < cutoff || e.Seq <= q.After && q.Epoch == b.Epoch) {
+				if len(ready) > 0 && !ready[0](e.project, e.Thread) && q.Separate {
+					if time.Since(f.restored) < 90*time.Second && len(b.Review) < 32 {
+						b.Review = append(b.Review, e.Seq)
+					} else {
+						b.Gap = true
+					}
+					continue
+				}
 				if pending == nil || !pending(e.project, e.Thread, e.Kind) {
 					if !e.recovered {
 						b.Gap = true
 					}
 					continue
 				}
-			} else if e.At < cutoff && e.Kind != "clear" && ((e.Kind != "done" && e.Kind != "failed") || e.At < completionCutoff) {
+			} else if e.At < cutoff && e.Kind != "clear" && ((e.Kind != "done" && e.Kind != "failed" && e.Kind != "finished") || e.At < completionCutoff) {
 				b.Gap = true
 				continue
 			}
@@ -271,7 +318,7 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 			b.Events = b.Events[:64]
 			b.After = b.Events[63].Seq
 		}
-		if len(b.Events) > 0 || b.Gap || q.Immediate {
+		if len(b.Events) > 0 || b.Gap || q.Immediate || len(b.Review) > 0 && timeout > 3*time.Second {
 			return b, nil
 		}
 		select {
@@ -300,14 +347,14 @@ func (s *Store) nativeSocket(w http.ResponseWriter, r *http.Request, id string, 
 		return
 	}
 	defer conn.Close()
-	conn.SetReadLimit(2048)
+	conn.SetReadLimit(8192)
 	for {
 		conn.SetReadDeadline(time.Now().Add(18 * time.Second))
 		k, wire, err := conn.ReadMessage()
 		if err != nil || k != websocket.BinaryMessage {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), nativeStream{}, true), 29*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), nativeStream{}, true), 55*time.Second)
 		out, err := s.serve(ctx, id, wire, func(ctx context.Context, d Device, op string, raw json.RawMessage) (any, error) {
 			if op != "native.wait" {
 				return nil, Denied

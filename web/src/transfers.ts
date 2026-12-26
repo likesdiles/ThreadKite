@@ -30,10 +30,13 @@ async function identifier(parts: unknown[]) {
   const hash = await digest(new TextEncoder().encode(JSON.stringify(parts)))
   return Array.from(hash, (v) => v.toString(16).padStart(2, '0')).join('')
 }
-async function fingerprint(file: File, index: number, thread: string, signal: AbortSignal) {
+async function fingerprint(file: File, index: number, thread: string, signal: AbortSignal, report: (pct:number)=>void) {
+  let last = -1
   const sums = new Uint8Array(32 * Math.ceil(file.size / block))
   for (let at = 0; at < file.size; at += block) {
     if (signal.aborted) throw Error('aborted')
+    const pct = Math.floor(at * 100 / file.size)
+    if (last !== pct) { report(pct); last = pct }
     sums.set(await digest(await file.slice(at, at + block).arrayBuffer()), 32 * (at / block))
   }
   return (
@@ -148,10 +151,23 @@ export function useAttachments() {
       renewed = Date.now()
     }
     try {
-      for (const f of items) {
+      for (const source of items) {
         const signal = controller.signal
+        if (signal.aborted) throw Error('aborted')
+        // Reuse one bounded snapshot for both passes over a document provider.
+        // Larger files remain streamed in fixed blocks.
+        let f = source
+        if (nativeAndroid && source.size > 0 && source.size <= 4 * MiB) {
+          progress.value = '正在读取附件 · ' + (ids.length + 1) + '/' + items.length
+          f = new File([await source.arrayBuffer()], source.name, {type:source.type, lastModified:source.lastModified})
+          if (f.size !== source.size) throw Error('unavailable')
+        }
         progress.value = '正在传到电脑 · ' + (ids.length + 1) + '/' + items.length
-        const key = await fingerprint(f, ids.length, thread, signal)
+        const key = await fingerprint(f, ids.length, thread, signal, pct => {
+          if (f.size > block) progress.value = '核对文件 ' + (ids.length + 1) + '/' + items.length + ' · ' + pct + '%'
+        })
+        if (signal.aborted) throw Error('aborted')
+        progress.value = '正在传到电脑 · ' + (ids.length + 1) + '/' + items.length
         keys.push(key)
         const meta = { name: f.name, size: f.size, thread }
         let id = checkpoint(key)

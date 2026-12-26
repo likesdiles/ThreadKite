@@ -12,6 +12,28 @@ import java.io.File
 import java.security.MessageDigest
 import org.json.JSONObject
 
+class UpdateDownload {
+    @Volatile
+    var paused = false
+        private set
+
+    @Volatile private var call: okhttp3.Call? = null
+
+    fun pause() {
+        paused = true
+        call?.cancel()
+    }
+
+    fun track(next: okhttp3.Call?) {
+        call = next
+        if (paused) next?.cancel()
+    }
+
+    fun checkpoint() {
+        if (paused) throw java.io.InterruptedIOException()
+    }
+}
+
 // One read-only, hash-addressed file. The user still confirms installation
 // in Android's package installer. No filesystem paths are accepted from a URI.
 class UpdateProvider : ContentProvider() {
@@ -68,22 +90,47 @@ class UpdateProvider : ContentProvider() {
             context: Context,
             link: Link,
             health: JSONObject,
+            download: UpdateDownload,
             progress: (Int) -> Unit,
         ): Uri {
             val hash = health.getString("androidSHA256")
             val size = health.getInt("androidBytes")
             require(hash.matches(Regex("[a-f0-9]{64}")) && size in 1..(32 shl 20))
-            val tmp = File.createTempFile("download-", ".apk", context.cacheDir)
+            val tmp = File(context.cacheDir, "partial-$hash.apk")
+            context.cacheDir
+                .listFiles()
+                ?.filter {
+                    it.name.matches(Regex("(partial-[a-f0-9]{64}|download-[a-zA-Z0-9-]+)[.]apk")) &&
+                        (it != tmp ||
+                            it.length() > size ||
+                            System.currentTimeMillis() - it.lastModified() !in 0L..86400000L)
+                }
+                ?.forEach { it.delete() }
+            var keep = false
             try {
                 val digest = MessageDigest.getInstance("SHA-256")
-                tmp.outputStream().use { output ->
-                    var offset = 0
+                var offset = 0
+                if (tmp.exists())
+                    tmp.inputStream().use { input ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            download.checkpoint()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            digest.update(buffer, 0, n)
+                            offset += n
+                        }
+                    }
+                java.io.FileOutputStream(tmp, true).use { output ->
                     while (offset < size) {
-                        progress(offset * 100 / size)
+                        download.checkpoint()
+                        progress((offset * 100L / size).toInt())
                         val body = JSONObject().put("hash", hash).put("offset", offset)
                         val bytes =
                             Base64.decode(
-                                link.call("android.chunk", body).getString("value"),
+                                link
+                                    .call("android.chunk", body, download::track)
+                                    .getString("value"),
                                 Base64.NO_WRAP,
                             )
                         require(bytes.size == minOf(192 * 1024, size - offset))
@@ -92,6 +139,7 @@ class UpdateProvider : ContentProvider() {
                         offset += bytes.size
                     }
                 }
+                download.checkpoint()
                 require(digest.digest().joinToString("") { "%02x".format(it) } == hash)
                 val pm = context.packageManager
                 val flags = PackageManager.GET_SIGNING_CERTIFICATES
@@ -124,8 +172,11 @@ class UpdateProvider : ContentProvider() {
                     }
                     ?.forEach { it.delete() }
                 return address(hash)
+            } catch (failure: java.io.IOException) {
+                keep = failure !is Denied && tmp.length() in 1..size.toLong()
+                throw failure
             } finally {
-                tmp.delete()
+                if (!keep) tmp.delete()
             }
         }
     }

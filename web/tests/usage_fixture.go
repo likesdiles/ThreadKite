@@ -227,7 +227,11 @@ func main() {
 	check(err)
 	defer unix.Close()
 	go http.Serve(unix, http.HandlerFunc(serve))
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	lifetime := 15 * time.Minute
+	if h, err := strconv.ParseFloat(os.Getenv("THREADKITE_SOAK_HOURS"), 64); err == nil && h > 0 && h <= 72 && scenario() == "history-native" {
+		lifetime += time.Duration(h * float64(time.Hour))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), lifetime)
 	defer cancel()
 	client, err := codex.Dial(ctx, socket)
 	check(err)
@@ -339,6 +343,10 @@ func main() {
 	}()
 	handler := app.Handler(web.Static(os.DirFS(os.Args[1])))
 	http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scenario() == "history-native-proxy403" && strings.HasPrefix(r.URL.Path, "/api/") {
+			http.Error(w, "temporarily unavailable", http.StatusForbidden)
+			return
+		}
 		if scenario() == "history-native-revoke" && strings.HasPrefix(r.URL.Path, "/api/link/") && store.Active(strings.TrimPrefix(r.URL.Path, "/api/link/")) {
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, r)

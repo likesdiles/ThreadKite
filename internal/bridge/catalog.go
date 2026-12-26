@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"threadline/internal/codex"
 	"threadline/internal/workspace"
 )
@@ -72,4 +73,27 @@ func (a *App) SetOwnerFolders(folders []LocalFolder) {
 			return true
 		})
 	}
+}
+
+// Recheck workspace membership after the agent has rejoined the desktop.
+func (a *App) RestoreNotifications(ctx context.Context) {
+	if a.Push == nil {
+		return
+	}
+	a.Push.RestoreDeferred(ctx, func(project, thread, kind string) (bool, bool) {
+		space := a.Space
+		if project != "" {
+			space = nil
+			for _, p := range a.catalog(true) {
+				if p.ID == project {
+					space = p.Space
+					break
+				}
+			}
+		}
+		if space == nil || !space.NoticeReady(thread) {
+			return false, false
+		}
+		return true, space.PendingNotice(thread, kind)
+	})
 }

@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import okhttp3.*
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
 import org.json.JSONObject
 
 // A single outstanding encrypted request doubles as an idle heartbeat.
@@ -22,6 +23,33 @@ class Monitor : Service() {
     private val net by lazy { getSystemService(ConnectivityManager::class.java) }
     private val workers = linkedMapOf<String, Receiver>()
     private val budget = AlertBudget()
+    private var currentNetwork: Network? = null
+    private var observing = false
+    private var widgetCheck = 0L
+    private var widgetPresent = false
+
+    @Synchronized
+    private fun widget(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now >= widgetCheck) {
+            widgetPresent = StatusWidget.installed(this)
+            widgetCheck = now + 60000
+        }
+        return widgetPresent
+    }
+
+    private val changed =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                if (currentNetwork == network) currentNetwork = null
+                workers.values.forEach { it.lost(network) }
+            }
+
+            override fun onAvailable(network: Network) {
+                currentNetwork = network
+                workers.values.forEach { it.available(network) }
+            }
+        }
 
     override fun onBind(intent: Intent?) = null
 
@@ -74,6 +102,10 @@ class Monitor : Service() {
             if (Build.VERSION.SDK_INT >= 34)
                 startForeground(1, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(1, ongoing())
+            if (!observing) {
+                net.registerDefaultNetworkCallback(changed, Handler(Looper.getMainLooper()))
+                observing = true
+            }
             workers.values.forEach { it.start() }
         } catch (_: RuntimeException) {
             for (slot in enabled) Profile(this, slot)
@@ -105,6 +137,7 @@ class Monitor : Service() {
     }
 
     override fun onDestroy() {
+        if (observing) runCatching { net.unregisterNetworkCallback(changed) }
         workers.values.forEach { it.close() }
         workers.clear()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -130,19 +163,27 @@ class Monitor : Service() {
         private var delay = 1L
         private var interruption = 0L
 
-        // Changes and UI updates run on main. Only the receiver owns the cursor.
-        private val changed =
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onLost(network: Network) {
-                    if (gate.lost(network)) status("等待网络恢复", "手机没有可用网络")
-                }
+        private val stats = ConnectionHealth.start(prefs)
+        private var failureCount = 0
+        private var failedProbes = 0
+        private var probeAt = 0L
+        private var lastCheckpoint = 0L
+        private var awaitingRecovery = false
+        private var firstBatch = true
+        private val mode
+            get() = prefs.getInt("deliveryMode", 0)
 
-                override fun onAvailable(network: Network) {
-                    val switching = gate.online()
-                    if (!gate.available(network)) return
-                    if (switching) status("正在切换网络", "手机切换了网络") else status("正在连接")
-                }
-            }
+        private val power by lazy { getSystemService(PowerManager::class.java) }
+
+        fun lost(network: Network) {
+            if (gate.lost(network)) status("等待网络恢复", "手机没有可用网络")
+        }
+
+        fun available(network: Network) {
+            val switching = gate.online()
+            if (!gate.available(network)) return
+            if (switching) status("正在切换网络", "手机切换了网络") else status("正在连接")
+        }
 
         private fun intentFor(
             thread: String = "",
@@ -184,16 +225,12 @@ class Monitor : Service() {
 
         fun start() {
             if (pump != null) {
-                if (
-                    connected() &&
-                        System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..45000L
-                )
-                    reconnect()
+                if (connected() && !ConnectionHealth.fresh(prefs)) reconnect()
                 return
             }
             previous = "等待网络恢复"
             prefs.edit().putString("connection", previous).apply()
-            net.registerDefaultNetworkCallback(changed, main)
+            currentNetwork?.let { available(it) }
             pump =
                 Thread(
                         {
@@ -213,7 +250,7 @@ class Monitor : Service() {
             gate.close()
             main.removeCallbacksAndMessages(null)
             pump?.interrupt()
-            runCatching { net.unregisterNetworkCallback(changed) }
+            ConnectionHealth.stop(prefs)
             prefs.edit().remove("connection").apply()
         }
 
@@ -225,6 +262,7 @@ class Monitor : Service() {
             )
                 return
             previous = value
+            stats.transition(connected())
             val update = prefs.edit().putString("connection", value)
             if (reason != null) {
                 if (interruption == 0L) {
@@ -382,7 +420,7 @@ class Monitor : Service() {
             val channel = e.channel
             if (channel.isEmpty()) return "未知类型"
             val title = e.title
-            nm.cancel(tag, if (channel == "requests") 3 else 2)
+            if (kind != "finished") nm.cancel(tag, if (channel == "requests") 3 else 2)
             if (!prefs.getBoolean(channel, true)) return "应用内已关闭"
             if (blocked(channel)) {
                 prefs.edit().putString("notice", "系统已关闭该类通知").apply()
@@ -506,7 +544,10 @@ class Monitor : Service() {
         private fun cursor(immediate: Boolean) =
             JSONObject()
                 .put("immediate", immediate)
-                .put("counts", StatusWidget.installed(this@Monitor))
+                .put("counts", widget())
+                .put("separate", true)
+                .put("review", JSONArray(prefs.getString("review", "[]") ?: "[]"))
+                .put("receipts", JSONArray(prefs.getString("receipts", "[]") ?: "[]"))
                 .put(
                     "receiving",
                     prefs.getBoolean("requests", true) && !quiet() && !blocked("requests"),
@@ -534,10 +575,18 @@ class Monitor : Service() {
                     continue
                 }
                 if (kind != "clear" || latest[thread]?.kind !in listOf("done", "failed"))
-                    latest[thread] = Alert(thread, kind, item.getLong("at"))
+                    latest[if (kind == "finished") "finished:" + thread else thread] =
+                        Alert(thread, kind, item.getLong("at"), seq = item.getLong("seq"))
             }
+            val outcomes = JSONArray()
             if (latest.isNotEmpty()) {
                 val receipts = latest.values.map { if (active()) post(it) else it }
+                for (e in receipts) if (e.channel == "requests")
+                    outcomes.put(
+                        JSONObject()
+                            .put("seq", e.seq)
+                            .put("state", DeliveryPolicy.receipt(e.receipt))
+                    )
                 if (active())
                     runCatching {
                             profile.remember(receipts)
@@ -556,9 +605,28 @@ class Monitor : Service() {
                 }
             } else if (events.length() < 64) repeatDue()
             if (b.optBoolean("gap")) profile.record("检测到接收缺口")
+            val now = SystemClock.elapsedRealtime()
+            val review = b.optJSONArray("review")?.toString() ?: "[]"
+            val record =
+                firstBatch ||
+                    events.length() > 0 ||
+                    b.optBoolean("gap") ||
+                    b.getLong("after") != prefs.getLong("after", 0) ||
+                    b.getString("epoch") != prefs.getString("epoch", "") ||
+                    review != prefs.getString("review", "[]") ||
+                    prefs.contains("receipts")
+            stats.batch(
+                b.optBoolean("gap"),
+                events.length(),
+                awaitingRecovery,
+                latest.values.maxOfOrNull { it.at } ?: 0L,
+            )
+            awaitingRecovery = false
+            firstBatch = false
             val update =
                 prefs
                     .edit()
+                    .putString("review", review)
                     .putString("epoch", b.getString("epoch"))
                     .putLong("after", b.getLong("after"))
                     .putLong("last", System.currentTimeMillis())
@@ -566,13 +634,19 @@ class Monitor : Service() {
                 update
                     .putString("notice", "电脑已重启或存在遗漏，请查看会话")
                     .putLong("gapAt", System.currentTimeMillis())
-            val widget = StatusWidget.installed(this@Monitor)
+            if (outcomes.length() > 0) update.putString("receipts", outcomes.toString())
+            else update.remove("receipts")
+            val widget = widget()
             val running = b.optInt("running", 0)
             val pending = b.optInt("pending", 0)
             val changedCounts =
                 running != prefs.getInt("running", -1) || pending != prefs.getInt("pending", -1)
             if (widget) update.putInt("running", running).putInt("pending", pending)
-            if (events.length() > 0) check(update.commit()) else update.apply()
+            if (record || widget && changedCounts || now - lastCheckpoint >= 300000) {
+                if (record) check(update.commit()) else update.apply()
+                lastCheckpoint = now
+            }
+            failureCount = 0
             if (widget && changedCounts) StatusWidget.refresh(this@Monitor)
             delay = 1
             report(ticket, transport)
@@ -596,7 +670,9 @@ class Monitor : Service() {
                         }
 
                         override fun onClosing(ws: WebSocket, code: Int, reason: String) {
-                            frames.offer(if (code == 4003) Denied() else IOException())
+                            // Old servers also use 4003 for transient denials. Confirm
+                            // revocation with a read-only HTTPS wait before stopping.
+                            frames.offer(IOException())
                         }
 
                         override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
@@ -608,8 +684,8 @@ class Monitor : Service() {
                 frames.offer(IOException())
                 ws.cancel()
             }
-            fun take(): Any {
-                val v = frames.poll(34, TimeUnit.SECONDS) ?: throw IOException()
+            fun take(seconds: Long = 14): Any {
+                val v = frames.poll(seconds, TimeUnit.SECONDS) ?: throw IOException()
                 if (v is IOException) throw v
                 return v
             }
@@ -617,17 +693,34 @@ class Monitor : Service() {
                 check(take() == true)
                 var first = true
                 while (gate.current(ticket)) {
-                    val req = link.seal("native.wait", cursor(first).put("idle", true))
+                    val busy =
+                        prefs.getLong("nextReminder", 0) > 0 ||
+                            prefs.getInt("running", 0) > 0 ||
+                            prefs.getInt("pending", 0) > 0
+                    val seconds =
+                        DeliveryPolicy.heartbeat(
+                            mode,
+                            power.isInteractive,
+                            power.isPowerSaveMode,
+                            busy,
+                        )
+                    stats.seconds = seconds
+                    val req =
+                        link.seal(
+                            "native.wait",
+                            cursor(first).put("idle", true).put("seconds", seconds),
+                        )
                     val began = if (first) SystemClock.elapsedRealtime() else 0L
                     first = false
                     check(ws.send(req.toByteString()))
-                    val reply = take() as ByteString
+                    val reply = take(seconds + 10L) as ByteString
                     val opened = link.open(req, reply.toByteArray())
                     if (began != 0L && active())
                         prefs
                             .edit()
                             .putLong("latency", SystemClock.elapsedRealtime() - began)
                             .apply()
+                    if (began == 0L) failedProbes = 0
                     receive(ticket, opened, "已连接 · WebSocket")
                 }
             } finally {
@@ -648,11 +741,16 @@ class Monitor : Service() {
                 val ticket = gate.awaitNetwork() ?: return
                 if (lastTicket != ticket) {
                     delay = 1
+                    failureCount = 0
+                    failedProbes = 0
+                    probeAt = 0
+                    if (lastTicket != null) awaitingRecovery = true
                     lastTicket = ticket
                 }
                 try {
                     try {
-                        stream(link, ticket)
+                        if (SystemClock.elapsedRealtime() >= probeAt) stream(link, ticket)
+                        else throw IOException()
                     } catch (e: Denied) {
                         throw e
                     } catch (e: InterruptedException) {
@@ -668,15 +766,22 @@ class Monitor : Service() {
                                 status("正在尝试 HTTPS")
                         }
                         // Some self-hosted reverse proxies do not forward Upgrade.
-                        for (i in 0 until 5) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now >= probeAt) {
+                            probeAt = now + 1000L * DeliveryPolicy.probeSeconds(failedProbes++)
+                        }
+                        var immediate = awaitingRecovery || firstBatch
+                        stats.seconds = 10
+                        while (SystemClock.elapsedRealtime() < probeAt) {
                             if (!gate.current(ticket)) break
                             receive(
                                 ticket,
-                                link.call("native.wait", cursor(i == 0)) { call ->
+                                link.call("native.wait", cursor(immediate)) { call ->
                                     gate.track(ticket, call?.let { it::cancel })
                                 },
                                 "已连接 · HTTPS",
                             )
+                            immediate = false
                         }
                     }
                 } catch (e: Denied) {
@@ -702,12 +807,29 @@ class Monitor : Service() {
                             is javax.net.ssl.SSLException -> "HTTPS 安全连接失败"
                             is java.io.InterruptedIOException -> "等待站点响应超时"
                             is java.net.ConnectException -> "无法连接站点"
-                            is SiteError -> "站点返回 HTTP ${e.code}"
+                            is SiteError ->
+                                when (e.code) {
+                                    403 -> "暂时拒绝访问，正在重新验证。请检查时间和代理"
+                                    429 -> "请求受限，稍后自动重试"
+                                    else -> "站点返回 HTTP ${e.code}"
+                                }
                             else -> "连接中断或电脑暂不可用"
                         }
+                    awaitingRecovery = true
+                    delay =
+                        DeliveryPolicy.backoff(
+                            mode,
+                            failureCount++,
+                            kotlin.random.Random.nextInt(-20, 21),
+                        )
+                    if (e is SiteError && e.code == 429) delay = maxOf(delay, 30L)
+                    if (e is SiteError && e.code == 403) {
+                        main.post { if (active() && gate.current(ticket)) profile.dismissAll() }
+                        delay = maxOf(delay, 3L)
+                    }
                     report(ticket, "已断开 · 重试间隔 ${delay} 秒", reason)
                     gate.backoff(ticket, delay)
-                    delay = (delay * 2).coerceAtMost(30)
+                    // A handoff interrupts the wait and resets both backoffs.
                 }
             }
         }

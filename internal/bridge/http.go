@@ -180,7 +180,7 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 				health["androidSigner"] = buildinfo.AndroidSigner
 				health["androidSHA256"] = a.APKHash
 				health["androidBytes"] = len(a.APK)
-				health["androidChanges"] = "支持多站点后台通知、重启恢复、稍后提醒和安装前签名校验。"
+				health["androidChanges"] = "改进临时拒绝恢复、待答提醒、智能省电、分块续传与通知诊断。"
 			}
 		}
 		if a.Energy != nil {
@@ -237,6 +237,9 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		if a.Push == nil {
 			return nil, link.Denied
 		}
+		if op == "native.wait" && owner {
+			a.Push.ReceiveNotices(d, raw)
+		}
 		result, err := a.Push.Native.Wait(ctx, d, op, raw, func(id string) bool {
 			for _, p := range a.catalog(true) {
 				if p.ID == id && p.OwnerOnly {
@@ -251,6 +254,16 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			for _, p := range projects {
 				if p.ID == project && (!p.OwnerOnly || owner) {
 					return p.Space.PendingNotice(thread, kind)
+				}
+			}
+			return false
+		}, func(project, thread string) bool {
+			if project == "" {
+				return space != nil && space.NoticeReady(thread)
+			}
+			for _, p := range projects {
+				if p.ID == project && (!p.OwnerOnly || owner) && p.Space != nil {
+					return p.Space.NoticeReady(thread)
 				}
 			}
 			return false

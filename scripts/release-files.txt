@@ -1,6 +1,7 @@
 .dockerignore
 .github/ISSUE_TEMPLATE/bug.md
 .github/ISSUE_TEMPLATE/feature.md
+.github/dependabot.yml
 .github/pull_request_template.md
 .github/workflows/release.yml
 .gitignore
@@ -19,6 +20,8 @@ android/src/main/AndroidManifest.xml
 android/src/main/kotlin/org/threadline/mobile/Alerts.kt
 android/src/main/kotlin/org/threadline/mobile/AppLock.kt
 android/src/main/kotlin/org/threadline/mobile/ConnectionGate.kt
+android/src/main/kotlin/org/threadline/mobile/ConnectionHealth.kt
+android/src/main/kotlin/org/threadline/mobile/DeliveryPolicy.kt
 android/src/main/kotlin/org/threadline/mobile/DocumentSave.kt
 android/src/main/kotlin/org/threadline/mobile/Link.kt
 android/src/main/kotlin/org/threadline/mobile/MainActivity.kt
@@ -28,6 +31,7 @@ android/src/main/kotlin/org/threadline/mobile/ReminderChannels.kt
 android/src/main/kotlin/org/threadline/mobile/ScannerActivity.kt
 android/src/main/kotlin/org/threadline/mobile/Stations.kt
 android/src/main/kotlin/org/threadline/mobile/StatusWidget.kt
+android/src/main/kotlin/org/threadline/mobile/UpdateDialog.kt
 android/src/main/kotlin/org/threadline/mobile/UpdateProvider.kt
 android/src/main/kotlin/org/threadline/mobile/WorkspacePolicy.kt
 android/src/main/res/drawable/ic_kite.xml
@@ -81,6 +85,8 @@ cmd/threadline/energy_test.go
 cmd/threadline/lab_pair.go
 cmd/threadline/main.go
 cmd/threadline/projects.go
+cmd/threadline/projects_darwin.go
+cmd/threadline/projects_other.go
 cmd/threadline/projects_test.go
 cmd/threadline/resident.go
 cmd/threadline/resident_test.go
@@ -102,6 +108,7 @@ docs/deploy.md
 docs/design.md
 docs/native.md
 docs/open-source-review.md
+docs/operations.en.md
 docs/resident.md
 docs/scope.md
 docs/screens/android-attachments.png
@@ -202,6 +209,7 @@ internal/codex/mobile_test.go
 internal/codex/native_queue.go
 internal/codex/native_queue_test.go
 internal/codex/native_test.go
+internal/codex/notices_test.go
 internal/codex/overview.go
 internal/codex/overview_test.go
 internal/codex/permissions.go
@@ -231,6 +239,8 @@ internal/link/channel_http.go
 internal/link/channel_mail.go
 internal/link/channels.go
 internal/link/channels_test.go
+internal/link/delivery.go
+internal/link/delivery_test.go
 internal/link/journal.go
 internal/link/journal_test.go
 internal/link/link.go
@@ -305,11 +315,16 @@ scripts/native.sh
 scripts/notices.mjs
 scripts/package.sh
 scripts/portable.sh
+scripts/prepare-previous-qa.sh
+scripts/previous-release.mjs
+scripts/publish.sh
 scripts/relay-archive.sh
 scripts/relay-remote.sh
 scripts/release-files.txt
 scripts/release-notes.mjs
 scripts/release-tree.mjs
+scripts/reuse-android.sh
+scripts/sbom.mjs
 scripts/source.sh
 scripts/test-android.sh
 scripts/test-release.mjs

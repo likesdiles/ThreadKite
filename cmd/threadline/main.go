@@ -562,6 +562,7 @@ func run() error {
 		go space.Usage.Watch(watchCtx)
 	}
 	go space.Watch(watchCtx)
+	go app.RestoreNotifications(watchCtx)
 	handler := app.Handler(web.Static(assets))
 	if *labPair != "" {
 		if err := startLabPairing(ctx, db, *origin, *labPair); err != nil {

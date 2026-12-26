@@ -537,7 +537,7 @@ export function useThread() {
       const msg = (e as Error).message
       if (msg === '403') unauthorized()
       else if (!stopped && !home.value && paired() && (e instanceof TypeError ||
-        (e instanceof DOMException && e.name === 'AbortError') || /^(408|429|5\d\d)$/.test(msg))) {
+        (e instanceof DOMException && e.name === 'AbortError') || msg === 'temporary-denial' || /^(408|429|5\d\d)$/.test(msg))) {
         // Only repeat a read with an existing device credential, never a claim.
         error.value = '电脑暂时离线，正在重连，无需重新配对。'
         initTimer = window.setTimeout(() => {
@@ -608,6 +608,7 @@ export function useThread() {
   // Listing and the long-poll timeline have separate abort lifetimes. A slow
   // sidebar or a pin change must not interrupt sending or answering a prompt.
   async function refreshList() {
+    if (document.hidden) return
     stopList()
     if (stopped || !home.value || !listVisible.value) return
     const { signal } = (listRequest = new AbortController())
@@ -686,7 +687,7 @@ export function useThread() {
     listTimer = window.setTimeout(refreshList, document.hidden ? 16000 : delay)
   }
   async function refresh(immediate = true) {
-    if (stopped || busy.value || !home.value) return
+    if (stopped || busy.value || !home.value || document.hidden) return
     if (mode.value === 'list') return refreshList()
     stop()
     const active = generation
@@ -759,7 +760,7 @@ export function useThread() {
         return
       }
       error.value =
-        message === 'unavailable'
+        message === 'temporary-denial' ? '站点暂时拒绝连接，请核对系统时间和代理设置。正在重试…' : message === 'unavailable'
           ? '无法读取，请确认项目范围及会话状态。'
           : '连接中断，正在重新连接…'
       delay = 2800
@@ -873,6 +874,11 @@ export function useThread() {
     }
   }
   const reconnect = () => {
+    if (document.hidden) {
+      stopList()
+      stop()
+      return
+    }
     if (!home.value && !document.hidden && !loading.value && paired()) {
       void init()
       return

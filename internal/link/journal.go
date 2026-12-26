@@ -14,6 +14,7 @@ func (f *Feed) restore(s *Store) error {
 	}
 	f.wake = make(chan struct{})
 	f.store = s
+	f.restored = time.Now()
 	rows, err := s.db.Query("SELECT seq,kind,thread,at,project,restricted,redundant FROM feed_event WHERE scope=? AND seq>? AND seq<=? ORDER BY seq", s.scope, f.seq-depth, f.seq)
 	if err != nil {
 		return err
@@ -63,7 +64,7 @@ func (f *Feed) persist(e Event) {
 		return
 	}
 	switch e.Kind {
-	case "approval", "question", "clear", "done", "failed":
+	case "approval", "question", "clear", "done", "finished", "failed":
 		if _, err = tx.Exec("INSERT INTO feed_event VALUES(?,?,?,?,?,?,?,?)", s.scope, e.Seq, e.Kind, e.Thread, e.At, e.project, e.ownerOnly, e.redundant); err != nil {
 			return
 		}
