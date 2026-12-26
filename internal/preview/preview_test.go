@@ -35,6 +35,9 @@ func service(t *testing.T, name string) int {
 				}
 			}
 		}
+		if r.URL.Path == "/csp" {
+			w.Header().Set("Content-Security-Policy", "script-src 'self'")
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, name+r.URL.Path+" "+r.Header.Get("Cookie"))
 	}))
@@ -98,10 +101,15 @@ func TestPrivateRoutesAndRevocation(t *testing.T) {
 	c := cookies[0]
 	for path, prefix := range map[string]string{"/": "ui/", "/api/orders": "backend/api/orders", "/api2": "ui/api2"} {
 		b, _ := request(v.Origin+path, 200, c)
-		if !strings.HasPrefix(b, prefix) || strings.Contains(b, c.Value) || !strings.Contains(b, "/.threadline/pick.js") {
+		if !strings.HasPrefix(b, prefix) || strings.Contains(b, c.Value) || !strings.Contains(b, "threadline-element") || !strings.Contains(b, h.Origin) {
 			t.Fatal("bad routing, cookie, or injection")
 		}
 	}
+	body, _ := request(v.Origin+"/csp", 200, c)
+	if !strings.Contains(body, "/.threadline/pick.js") || strings.Contains(body, "threadline-element") {
+		t.Fatal("CSP script policy changed")
+	}
+	request(v.Origin+"/.threadline/pick.js", 403, nil)
 	ws, _, e := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(v.Origin, "http")+"/ws", http.Header{"Cookie": {c.Name + "=" + c.Value}, "Origin": {v.Origin}})
 	if e != nil {
 		t.Fatal(e)

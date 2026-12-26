@@ -82,7 +82,9 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     const loads: string[] = []
     const previewHost = (url: string) => new URL(url).hostname.endsWith('.view.threadline.test')
     page.on('response', r => {
-      if (previewHost(r.url())) loads.push(r.request().resourceType() + ' ' + r.status())
+      if (!previewHost(r.url())) return
+      const kind = ['pick.js', 'setup.js', 'assets.js'].find(name => new URL(r.url()).pathname === '/.threadline/' + name)
+      loads.push((kind || r.request().resourceType()) + ' ' + r.status())
     })
     page.on('requestfailed', r => {
       if (previewHost(r.url())) loads.push(r.resourceType() + ' failed')
@@ -141,6 +143,7 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     await guest.goto(shared)
     await expect(guest.getByText('沿途探索')).toBeVisible()
     await expect(guest.locator('script[src*="pick.js"]')).toHaveCount(0)
+    expect(await guest.content()).not.toContain('threadline-element')
     await guest.goto(origin)
     await expect(guest.getByText('连接电脑')).toBeVisible()
     await button('撤销预览').click()
