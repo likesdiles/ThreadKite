@@ -88,6 +88,7 @@ const {
   image,
   files,
   progress,
+  fileStored, fileSaving, localFiles,
   addFiles,
   pauseUpload,
   cancelUpload,
@@ -511,6 +512,15 @@ function updatedAt(seconds: number) {
     ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
     : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
 }
+const states = ['全部','待处理','运行中','失败','已完成']
+const stateFilter = ref('全部')
+function taskState(t: Summary) {
+  if (t.pending) return '待处理'
+  if (t.status?.type === 'active') return '运行中'
+  if (t.outcome === 'failed' || t.status?.type === 'systemError') return '失败'
+  if (t.outcome === 'completed') return '已完成'
+  return ''
+}
 const priority = (item: Summary) => (item.pending ? 2 : item.status?.type === 'active' ? 1 : 0)
 const groups = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -518,6 +528,7 @@ const groups = computed(() => {
   const top: Summary[] = [],
     rest: Summary[] = []
   for (const t of threads.value) {
+    if (stateFilter.value !== '全部' && taskState(t) !== stateFilter.value) continue
     if (
       term &&
       !t.name.toLowerCase().includes(term) &&
@@ -775,6 +786,9 @@ const approvalTitle = {
               @select="switchProject"
             />
             <div class="filter">
+              <select aria-label="任务状态" v-model="stateFilter" class="state-filter">
+                <option v-for="s in states" :key="s" :value="s">{{ s }}</option>
+              </select>
               <Search /><input
                 type="search"
                 v-model="query"
@@ -783,6 +797,7 @@ const approvalTitle = {
               />
             </div>
           </div>
+          <p v-if="stateFilter !== '全部' && !groups.some(g => g.items.length)" class="pin-tip">暂无匹配的会话。结果仅统计已接收的任务状态。</p>
           <p v-if="listError" class="list-error" role="status">
             {{ listError }} <button @click="refreshList">重试</button>
           </p>
@@ -809,6 +824,7 @@ const approvalTitle = {
                 }}</small>
                 <small v-else-if="t.pending" class="pending-count">{{ t.pending }} 项审批</small
                 ><small v-else-if="t.status?.type === 'active'" class="good">{{ t.external ? '电脑运行中' : '进行中' }}</small
+                ><small v-else-if="taskState(t)==='失败'">任务失败</small
                 ><small v-else-if="t.external">电脑占用</small
                 ><small v-else>{{ updatedAt(t.updatedAt) }}</small>
               </button>
@@ -1327,6 +1343,13 @@ const approvalTitle = {
                 </button>
               </div>
             </div>
+            <div v-if="canAttach && (files.length || fileStored) && !progress && !receipt" class="upload-progress">
+              <button v-if="files.length" type="button" :disabled="fileSaving" @click="localFiles('save')">
+                {{ fileStored ? '更新暂存' : '加密暂存 15 分钟' }}
+              </button>
+              <button v-else type="button" :disabled="fileSaving" @click="localFiles('restore')">恢复暂存附件</button>
+              <button v-if="fileStored" type="button" :disabled="fileSaving" @click="localFiles('delete')">删除暂存</button>
+            </div>
             <div v-if="progress" role="status" class="upload-progress">
               <span>{{ progress }}</span>
               <button type="button" aria-label="暂停上传" @click="pauseUpload">暂停</button>
@@ -1454,7 +1477,7 @@ const approvalTitle = {
               >附件仅支持立即补充</small
             >
             <small class="queue-hint" v-else-if="files.length && !progress"
-              >发送时上传到电脑，切换会话会清除未发送的附件。</small
+              >发送时上传到电脑。切换前可暂存 16 MiB 以内的附件。</small
             >
             <small
               class="queue-hint"

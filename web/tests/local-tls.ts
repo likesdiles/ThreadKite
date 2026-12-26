@@ -22,6 +22,9 @@ export async function localTLSProxy(port: number) {
       upstream.pipe(downstream)
       downstream.pipe(upstream)
     })
+    // Drop both halves of an abandoned CONNECT. The browser will create a
+    // fresh tunnel if a previous preview was closed mid-handshake.
+    upstream.on('close', () => downstream.end())
     upstream.on('error', () => downstream.destroy())
     downstream.on('error', () => upstream.destroy())
     downstream.on('close', () => upstream.destroy())

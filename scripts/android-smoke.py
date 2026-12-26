@@ -111,6 +111,42 @@ def pair(invite):
     locate("打开会话")
 
 
+def soak(hours):
+    # Long-run receiver test on the same disposable fixture. Every cycle
+    # requires a new notification after cancelling the previous one.
+    if not 0 < hours <= 72:
+        raise ValueError("Choose up to 72 hours")
+    deadline = time.monotonic() + hours * 3600
+    cycle = 0
+    sh("input", "keyevent", "HOME")
+    while time.monotonic() < deadline:
+        scenario.write_text("history-native")
+        time.sleep(1)
+        if cycle % 5 == 0:
+            adb("reverse", "--remove", port)
+            time.sleep(5)
+            adb("reverse", port, port)
+        before = sh("dumpsys","notification")
+        scenario.write_text("history-native-notice")
+        def notices(lines):
+            return [row for row in lines.splitlines() if "NotificationRecord(" in row and ":task:history " in row]
+        for _ in range(75):
+            time.sleep(1)
+            after = notices(sh("dumpsys","notification"))
+            if after and after != notices(before):
+                break
+        else:
+            raise RuntimeError("No new notification in soak cycle " + str(cycle))
+        if sh("logcat","-b","crash","-d").find(package) >= 0:
+            raise RuntimeError("App crash in soak cycle " + str(cycle))
+        memory = sh("dumpsys","meminfo",package)
+        pss = re.search(r"TOTAL PSS:\s*(\d+)", memory)
+        print("Soak cycle",cycle,"PSS KiB",pss[1] if pss else "unknown",flush=True)
+        cycle += 1
+        time.sleep(min(300,max(0,deadline-time.monotonic())))
+    sh("am","start","-W","-n",package+"/.MainActivity")
+
+
 adb("wait-for-device")
 while sh("getprop", "sys.boot_completed") != "1":
     time.sleep(1)
@@ -142,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         pair(invite)
         tap("开启后台通知")
         tap("声音与振动", scroll=True)
-        tap("测试审批与提问")
+        tap("测试审批与提问", scroll=True)
         time.sleep(1)
         check_reminders()
         if not any("tag=preview:requests " in row and "channel=requests.v2 " in row
@@ -161,7 +197,7 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         time.sleep(2)
         sh("cmd", "statusbar", "expand-notifications")
         locate("点按返回对应会话")
-        if not any("tag=task:history " in row and "channel=results.v2 " in row
+        if not any(":task:history " in row and "channel=results.v2 " in row
                    for row in sh("dumpsys", "notification").splitlines()):
             raise RuntimeError("Task completion used the wrong channel")
         tap("点按返回对应会话")
@@ -174,6 +210,8 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         report = json.loads(sh("cat", "/sdcard/Download/ThreadKite-diagnostics.json"))
         if report["format"] != 1 or "127.0.0.1" in str(report):
             raise RuntimeError("Unexpected diagnostics")
+        if os.environ.get("THREADKITE_SOAK_HOURS"):
+            soak(float(os.environ["THREADKITE_SOAK_HOURS"]))
         scenario.write_text("history-native-revoke")
         time.sleep(1)
         sh("am", "force-stop", package)

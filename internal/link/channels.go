@@ -21,6 +21,7 @@ var channelMessages = map[string]string{
 	"failed":   "Codex 本轮任务失败，请打开会话查看原因",
 	"done":     "Codex 本轮任务已结束",
 	"test":     "这是一条测试通知",
+	"quota":    "Codex 可用额度较低，请打开设备查看",
 }
 
 type channelInfo struct {
@@ -28,6 +29,7 @@ type channelInfo struct {
 	Version  string   `json:"version"`
 	Name     string   `json:"name"`
 	Provider string   `json:"provider"`
+	Fallback bool     `json:"fallback,omitempty"`
 	Enabled  bool     `json:"enabled"`
 	Events   []string `json:"events"`
 	Event    string   `json:"event,omitempty"`
@@ -53,9 +55,9 @@ type destination struct {
 	Target, Secret, Sender, Recipient string
 }
 type channelSettings struct {
-	Name, Provider string
-	Enabled        bool
-	Events         []string
+	Name, Provider    string
+	Enabled, Fallback bool
+	Events            []string
 	destination
 }
 type channelRecord struct {
@@ -77,6 +79,8 @@ type channelHub struct {
 	transport http.RoundTripper
 }
 type channelWorker struct {
+	fallback      bool
+	changed       chan struct{}
 	version       string
 	events        []string
 	ctx           context.Context
@@ -93,6 +97,7 @@ type pendingAlert struct {
 	requestThread string
 	kind          string
 	created       time.Time
+	due           time.Time
 	first         string
 }
 
@@ -121,6 +126,7 @@ func (n *Notifier) records(id string) ([]channelRecord, error) {
 		if err := json.Unmarshal([]byte(raw), &s); err != nil {
 			return nil, err
 		}
+		r.Fallback = s.Fallback
 		r.Name, r.Provider, r.Enabled, r.Events, r.dest = s.Name, s.Provider, s.Enabled, s.Events, s.destination
 		out = append(out, r)
 	}
@@ -144,7 +150,7 @@ func (n *Notifier) loadChannels() error {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		next[r.ID] = &channelWorker{ctx: ctx, stop: cancel, events: r.Events, version: r.Version}
+		next[r.ID] = &channelWorker{ctx: ctx, stop: cancel, fallback: r.Fallback, changed: make(chan struct{}, 1), events: r.Events, version: r.Version}
 	}
 	for id, w := range h.workers {
 		if next[id] != w {
@@ -193,7 +199,7 @@ func (n *Notifier) Channels(ctx context.Context, device Device, op string, raw j
 	case "channels.save":
 		s := input.channelSettings
 		s.Name = strings.TrimSpace(s.Name)
-		if s.Name == "" || utf8.RuneCountInString(s.Name) > 32 || strings.IndexFunc(s.Name, unicode.IsControl) >= 0 || len(s.Events) == 0 || len(s.Events) > 4 {
+		if s.Name == "" || utf8.RuneCountInString(s.Name) > 32 || strings.IndexFunc(s.Name, unicode.IsControl) >= 0 || len(s.Events) == 0 || len(s.Events) > 5 {
 			return fail("fields")
 		}
 		for i, kind := range s.Events {
@@ -341,7 +347,12 @@ func (n *Notifier) enqueue(kind, thread string) {
 	h := &n.channels
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	online := n.Native.available(time.Now())
 	for id, w := range h.workers {
+		select {
+		case w.changed <- struct{}{}:
+		default:
+		}
 		if thread != "" && (kind == "clear" || kind == "done" || kind == "failed") {
 			w.queue = slices.DeleteFunc(w.queue, func(item pendingAlert) bool { return item.requestThread == thread })
 			if w.requestThread == thread {
@@ -354,6 +365,13 @@ func (n *Notifier) enqueue(kind, thread string) {
 		item := pendingAlert{kind: kind, created: time.Now()}
 		if kind == "approval" || kind == "question" {
 			item.requestThread = thread
+			if w.fallback && online {
+				grace := time.Minute
+				if kind == "question" {
+					grace = 2 * time.Minute
+				}
+				item.due = item.created.Add(grace)
+			}
 		}
 		w.push(item)
 		if !w.running {
@@ -384,6 +402,36 @@ func (w *channelWorker) push(item pendingAlert) {
 	w.queue = append(w.queue, item)
 }
 
+// A delayed question must not starve failures or other ready messages.
+// Provider cooldowns still apply. TTL starts after the optional grace period.
+func (w *channelWorker) next(now time.Time, online bool) (int, time.Duration) {
+	index, wait := 0, time.Hour
+	for i, item := range w.queue {
+		ready := w.resume
+		if online && item.due.After(ready) {
+			ready = item.due
+		}
+		delay := min(ready.Sub(now), item.expires().Sub(now))
+		if delay <= 0 {
+			return i, 0
+		}
+		if delay < wait {
+			index, wait = i, delay
+		}
+	}
+	if w.fallback && online {
+		wait = min(wait, 3*time.Second)
+	}
+	return index, wait
+}
+
+func (p pendingAlert) expires() time.Time {
+	if p.due.After(p.created) {
+		return p.due.Add(channelTTL)
+	}
+	return p.created.Add(channelTTL)
+}
+
 func (w *channelWorker) deferUntil(until time.Time) {
 	if until.After(w.resume) {
 		w.resume = until
@@ -406,19 +454,13 @@ func (n *Notifier) drain(id string, w *channelWorker) {
 		// Evict aged entries even during a long provider cooldown. Priority
 		// ordering means the oldest entry need not be first in the queue.
 		now := time.Now()
-		index := 0
-		if now.Before(w.resume) {
-			for i := range w.queue {
-				if w.queue[i].created.Before(w.queue[index].created) {
-					index = i
-				}
-			}
-		}
-		if wait := min(w.resume.Sub(now), w.queue[index].created.Add(channelTTL).Sub(now)); wait > 0 {
+		index, wait := w.next(now, w.fallback && n.Native.available(now))
+		if wait > 0 {
 			h.mu.Unlock()
 			select {
 			case <-w.ctx.Done():
 				return
+			case <-w.changed:
 			case <-time.After(wait):
 			}
 			continue
@@ -453,7 +495,7 @@ func (n *Notifier) drain(id string, w *channelWorker) {
 		if resolved {
 			continue
 		}
-		if time.Since(item.created) < channelTTL {
+		if time.Now().Before(item.expires()) {
 			result, pause = n.deliverChannel(w.ctx, rows[0], item.kind)
 		}
 		if w.ctx.Err() != nil {

@@ -26,19 +26,22 @@ type Event struct {
 	recovered bool
 }
 type Batch struct {
-	Epoch  string  `json:"epoch"`
-	After  int64   `json:"after"`
-	Events []Event `json:"events"`
-	Gap    bool    `json:"gap,omitempty"`
+	Epoch   string  `json:"epoch"`
+	After   int64   `json:"after"`
+	Events  []Event `json:"events"`
+	Running int     `json:"running,omitempty"`
+	Pending int     `json:"pending,omitempty"`
+	Gap     bool    `json:"gap,omitempty"`
 }
 type Feed struct {
-	mu       sync.Mutex
-	epoch    string
-	seq      int64
-	events   []Event
-	wake     chan struct{}
-	store    *Store
-	degraded bool
+	mu        sync.Mutex
+	epoch     string
+	seq       int64
+	events    []Event
+	wake      chan struct{}
+	store     *Store
+	degraded  bool
+	receivers map[string]time.Time
 }
 
 const depth = 2048
@@ -131,6 +134,23 @@ func compactNative(events []Event) []Event {
 }
 
 func (f *Feed) Next(ctx context.Context, d Device, op string, body json.RawMessage, allowed func(string) bool) (any, error) {
+	return f.Wait(ctx, d, op, body, allowed, nil)
+}
+
+// An opt-in external fallback is delayed only while a notification-capable
+// owner is polling. A heartbeat is never treated as proof of delivery.
+func (f *Feed) available(now time.Time) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, until := range f.receivers {
+		if !now.Before(until) {
+			delete(f.receivers, id)
+		}
+	}
+	return len(f.receivers) > 0
+}
+
+func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessage, allowed func(string) bool, pending func(string, string, string) bool) (any, error) {
 	if d.Role != "owner" && d.Role != "operator" {
 		return nil, Denied
 	}
@@ -155,6 +175,8 @@ func (f *Feed) Next(ctx context.Context, d Device, op string, body json.RawMessa
 		After     int64
 		Latest    bool
 		Immediate bool
+		Receiving bool
+		Idle      bool
 	}
 	if op != "native.wait" || json.Unmarshal(body, &q) != nil || q.After < 0 {
 		return nil, Denied
@@ -163,6 +185,16 @@ func (f *Feed) Next(ctx context.Context, d Device, op string, body json.RawMessa
 	// to a new device. On reconnect replay unacknowledged events only.
 	f.mu.Lock()
 	f.init()
+	if d.Role == "owner" && d.ID != "" {
+		if f.receivers == nil {
+			f.receivers = map[string]time.Time{}
+		}
+		if q.Receiving {
+			f.receivers[d.ID] = time.Now().Add(33 * time.Second)
+		} else {
+			delete(f.receivers, d.ID)
+		}
+	}
 	b := Batch{Epoch: f.epoch, After: q.After, Events: []Event{}}
 	if q.Epoch == "" {
 		b.After = f.seq
@@ -176,7 +208,11 @@ func (f *Feed) Next(ctx context.Context, d Device, op string, body json.RawMessa
 		b.After = 0
 	}
 	f.mu.Unlock()
-	timer := time.NewTimer(10 * time.Second)
+	timeout := 10 * time.Second
+	if q.Idle && ctx.Value(nativeStream{}) == true {
+		timeout = 24 * time.Second
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
 		f.mu.Lock()
@@ -211,10 +247,15 @@ func (f *Feed) Next(ctx context.Context, d Device, op string, body json.RawMessa
 			}
 			// The shared server replays live requests when the agent joins.
 			// Never ring for an old approval that may have been resolved offline.
-			if e.recovered && (e.Kind == "approval" || e.Kind == "question") {
-				continue
-			}
-			if e.At < cutoff && ((e.Kind != "done" && e.Kind != "failed") || e.At < completionCutoff) {
+			request := e.Kind == "approval" || e.Kind == "question"
+			if request && (e.recovered || e.At < cutoff) {
+				if pending == nil || !pending(e.project, e.Thread, e.Kind) {
+					if !e.recovered {
+						b.Gap = true
+					}
+					continue
+				}
+			} else if e.At < cutoff && e.Kind != "clear" && ((e.Kind != "done" && e.Kind != "failed") || e.At < completionCutoff) {
 				b.Gap = true
 				continue
 			}
@@ -243,6 +284,8 @@ func (f *Feed) Next(ctx context.Context, d Device, op string, body json.RawMessa
 	}
 }
 
+type nativeStream struct{}
+
 // Native clients send the existing encrypted request envelope as one binary
 // frame on each round trip. Each batch is bound to that request's nonce.
 // The only operation on this socket is native.wait, never a control action.
@@ -264,7 +307,7 @@ func (s *Store) nativeSocket(w http.ResponseWriter, r *http.Request, id string, 
 		if err != nil || k != websocket.BinaryMessage {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), nativeStream{}, true), 29*time.Second)
 		out, err := s.serve(ctx, id, wire, func(ctx context.Context, d Device, op string, raw json.RawMessage) (any, error) {
 			if op != "native.wait" {
 				return nil, Denied

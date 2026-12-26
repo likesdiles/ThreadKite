@@ -12,7 +12,14 @@ fun quotaTitle(kind: String): String? =
     }
 
 // One current entry per conversation. This class also runs in the JVM tests.
-data class Alert(val thread: String, val kind: String, val at: Long) {
+data class Alert(
+    val thread: String,
+    val kind: String,
+    val at: Long,
+    val receipt: String = "",
+    val due: Long = 0,
+    val repeats: Int = 0,
+) {
     val channel
         get() =
             when (kind) {
@@ -69,6 +76,7 @@ object Alerts {
 class AlertBudget {
     private val windows = mutableMapOf<String, Pair<Long, Int>>()
 
+    @Synchronized
     fun allow(channel: String, now: Long): Boolean {
         val (start, count) = windows[channel] ?: Pair(now, 0)
         if (now - start >= 1000 || now < start) {
@@ -85,14 +93,15 @@ class AlertBudget {
 internal data class Reminder(val name: String, val pattern: List<Long>, val urgent: Boolean = true)
 
 internal object ReminderPolicy {
-    val types = linkedMapOf(
-        "requests" to Reminder("审批与提问", listOf(0, 220, 150, 220)),
-        "errors" to Reminder("任务失败", listOf(0, 650)),
-        "results" to Reminder("本轮结束", listOf(0, 180)),
-        "checks" to Reminder("连接测试", listOf(0, 250)),
-        "quota" to Reminder("Codex 额度", listOf(0, 200), urgent = false),
-        "connection" to Reminder("常驻连接", emptyList(), urgent = false),
-    )
+    val types =
+        linkedMapOf(
+            "requests" to Reminder("审批与提问", listOf(0, 220, 150, 220)),
+            "errors" to Reminder("任务失败", listOf(0, 650)),
+            "results" to Reminder("本轮结束", listOf(0, 180)),
+            "checks" to Reminder("连接测试", listOf(0, 250)),
+            "quota" to Reminder("Codex 额度", listOf(0, 200), urgent = false),
+            "connection" to Reminder("常驻连接", emptyList(), urgent = false),
+        )
 
     fun channel(key: String, legacy: Boolean, selected: Boolean): String {
         require(key in types)
@@ -103,13 +112,31 @@ internal object ReminderPolicy {
         if (level == null) return "尚未创建"
         if (level == 0) return "系统已关闭"
         if (level < 3) return "静默"
-        val buzz = when {
-            !vibration -> "振动关"
-            pattern == types.getValue("requests").pattern -> "双振动"
-            pattern == types.getValue("errors").pattern -> "长振动"
-            pattern == types.getValue("results").pattern -> "短振动"
-            else -> "振动开"
-        }
+        val buzz =
+            when {
+                !vibration -> "振动关"
+                pattern == types.getValue("requests").pattern -> "双振动"
+                pattern == types.getValue("errors").pattern -> "长振动"
+                pattern == types.getValue("results").pattern -> "短振动"
+                else -> "振动开"
+            }
         return listOf(if (level >= 4) "高优先级" else "常规", sound ?: "无铃声", buzz).joinToString(" · ")
+    }
+}
+
+internal object ReminderSchedule {
+    fun quiet(hour: Int, start: Int, end: Int): Boolean =
+        when {
+            hour !in 0..23 || start !in 0..23 || end !in 0..23 -> false
+            start > end -> hour >= start || hour < end
+            else -> hour in start until end
+        }
+
+    fun next(e: Alert, now: Long, minutes: Int, limit: Int): Alert {
+        val due =
+            if (e.channel == "requests" && e.repeats < limit.coerceIn(0, 5) && minutes in 1..60)
+                now + minutes * 60000L
+            else 0L
+        return e.copy(due = due)
     }
 }

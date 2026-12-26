@@ -483,7 +483,7 @@ func run() error {
 	space.Notify = push.Notify
 	space.Native = push.NativeSender("", false)
 	if !*lab {
-		space.Usage = codex.NewUsageMonitor(space.Client, db.AnyQuotaAlerts, push.NotifyQuota, push.ClearQuotas)
+		space.Usage = codex.NewUsageMonitor(space.Client, push.WantsQuota, push.NotifyQuota, push.ClearQuotas)
 	}
 	var others []*codex.Workspace
 	var catalog []bridge.Project

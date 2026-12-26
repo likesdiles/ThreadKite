@@ -1232,7 +1232,7 @@ test('Mermaid 架构图按需绘制、双向连接、放大、导出与源码回
 test.describe('宽屏工作区', () => {
   test.use({ viewport: { width: 1366, height: 850 }, hasTouch: false })
   test('文件拖入草稿、上传到电脑并下载原始产物', async ({ page, browserName }) => {
-    test.setTimeout(70000)
+    test.setTimeout(qa ? 110000 : 70000)
     await withProjects(async (url, _, temp) => {
       const btn = (name: string) => page.getByRole('button', { name, exact: true })
       const project = join(temp, 'folder-0')
@@ -1249,7 +1249,8 @@ test.describe('宽屏工作区', () => {
           .toBe(200)
         await page.goto('about:blank')
       }
-      await page.goto(url)
+      try { await page.goto(url) }
+      catch { throw Error('Could not open the attachment fixture') }
       await btn('项目甲').click()
       const draft = page.getByLabel('继续对话')
       await page.locator('.machine > span').evaluate((el) => {

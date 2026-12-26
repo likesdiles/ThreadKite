@@ -90,15 +90,23 @@ fun main() {
         check(releaseMessage("0.4.2", "0.4.2").contains("已安装最新"))
         check(releaseMessage("0.4.1", "0.4.2").contains("本机版本高于"))
         check(releaseMessage("bad", "0.4.2") == releaseMessage(null, "0.4.2"))
-        check(newer("0.10.1","0.9.9"))
-        check(!newer("1.1.0","1.1.0"))
-        check(!newer("whatever","1.1.0"))
+        check(newer("0.10.1", "0.9.9"))
+        check(!newer("1.1.0", "1.1.0"))
+        check(!newer("whatever", "1.1.0"))
         check(external(site, "https://github.com/sample?q=x#doc", true))
         check(external(site, "http://example.com", true))
         check(!external(site, "https://example.com", false))
-        for (url in listOf("$site/api/link/a", "$site/app/notifications", "javascript:alert(1)",
-                "intent://test", "content://test", "file:///path", "https://user:pw@test.example",
-                "https://test.example/#" + "a".repeat(32) + "." + "b".repeat(64))) {
+        for (url in
+            listOf(
+                "$site/api/link/a",
+                "$site/app/notifications",
+                "javascript:alert(1)",
+                "intent://test",
+                "content://test",
+                "file:///path",
+                "https://user:pw@test.example",
+                "https://test.example/#" + "a".repeat(32) + "." + "b".repeat(64),
+            )) {
             check(!external(site, url, true))
         }
         check(!validSize(-1, 0, false) && !validSize(13L shl 20, 0, true))
@@ -117,6 +125,12 @@ fun main() {
     for (events in batch.chunked(64)) log = Alerts.update(log, events, start + 1000) { true }
     check(log.size == 32 && log.first() == pending && log[1] == batch.last())
     check(Alerts.update(log, emptyList(), start + Alerts.lifetime + 2000) { true }.isEmpty())
+    check(ReminderSchedule.quiet(23, 22, 7) && ReminderSchedule.quiet(6, 22, 7))
+    check(!ReminderSchedule.quiet(7, 22, 7) && !ReminderSchedule.quiet(19, 22, 7))
+    check(ReminderSchedule.quiet(9, 9, 11) && !ReminderSchedule.quiet(9, -1, -1))
+    check(ReminderSchedule.next(pending, start, 5, 2).due == start + 300000L)
+    check(ReminderSchedule.next(pending.copy(repeats = 2), start, 5, 2).due == 0L)
+    check(ReminderSchedule.next(pending.copy(kind = "done"), start, 5, 2).due == 0L)
     val clear = pending.copy(kind = "clear")
     check(Alerts.update(log, listOf(clear), start + 1000) { true } == log.drop(1))
     val done = pending.copy(kind = "done")

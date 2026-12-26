@@ -192,22 +192,90 @@ jobs:
       - run: npm install --global @openai/codex@0.180.0
       - run: cd web && npx playwright install --with-deps chromium webkit
       - run: make relay-check verify-relay verify-workers
+  upgrade:
+    if: needs.android.outputs.official == '1'
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 29, 30, 31, 33, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: android
+          path: .local/packages
+      - name: Verify previous public APK upgrades on this Android version
+        env:
+          API: ${{ matrix.api }}
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$PATH" ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-$API;default;x86_64"
+          "$tools/sdkmanager" "build-tools;36.0.0" platform-tools emulator "$image"
+          echo no | "$tools/avdmanager" create avd -n Upgrade -k "$image" -p "$ANDROID_AVD_HOME/Upgrade.avd"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/Upgrade.avd" "$API" > "$ANDROID_AVD_HOME/Upgrade.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd Upgrade -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 600 python3 scripts/android-upgrade.py || { tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
+  native:
+    needs: mac
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release
+          path: packages
+      - name: Launch packaged Linux executable
+        if: runner.os == 'Linux'
+        run: |
+          cd packages
+          sha256sum --check *linux-amd64.tar.gz.sha256
+          tar xzf *linux-amd64.tar.gz
+          ./threadkite-*-linux-amd64/threadline -h 2>&1 | grep -F -- '-resident'
+      - name: Launch packaged Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Get-Item packages/*windows-amd64.zip
+          $expected = (Get-Content "$($zip.FullName).sha256").Split(' ')[0]
+          if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Bad archive' }
+          Expand-Archive $zip.FullName -DestinationPath test
+          $bin = Get-Item test/*windows-amd64/threadline.exe
+          $help = & $bin.FullName -h 2>&1
+          if ($LASTEXITCODE -ne 0 -or "$help" -notmatch '-resident') { throw 'Launch failed' }
   publish:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && needs.android.outputs.official == '1'
     environment: github-release
-    needs: [android, mac, compose, emulator]
+    needs: [android, mac, compose, emulator, upgrade, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release
           path: packages
+      - run: node scripts/release-notes.mjs packages > "$RUNNER_TEMP/notes.md"
       - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd packages
           sha256sum --check *.sha256
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*.tar.gz ./*.zip ./*.apk ./*.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "ThreadKite $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" ./*.tar.gz ./*.zip ./*.apk ./*.sha256

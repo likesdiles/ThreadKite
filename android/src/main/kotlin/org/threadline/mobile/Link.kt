@@ -146,7 +146,14 @@ class Profile(private val context: Context, val slot: String = Stations(context)
                     val rows =
                         List(items.length()) { i ->
                             val item = items.getJSONArray(i)
-                            Alert(item.getString(0), item.getString(1), item.getLong(2))
+                            Alert(
+                                item.getString(0),
+                                item.getString(1),
+                                item.getLong(2),
+                                item.optString(3, ""),
+                                item.optLong(4, 0),
+                                item.optInt(5, 0),
+                            )
                         }
                     val active =
                         Alerts.update(rows, emptyList(), System.currentTimeMillis()) { true }
@@ -156,7 +163,8 @@ class Profile(private val context: Context, val slot: String = Stations(context)
                 .getOrDefault(emptyList())
         }
 
-    fun clearRecent() = synchronized(historyLock) { prefs.edit().remove("recent").apply() }
+    fun clearRecent() =
+        synchronized(historyLock) { prefs.edit().remove("recent").remove("nextReminder").apply() }
 
     fun remember(events: List<Alert>) =
         synchronized(historyLock) {
@@ -170,15 +178,66 @@ class Profile(private val context: Context, val slot: String = Stations(context)
             writeRecent(next)
         }
 
+    fun changeAlert(thread: String, at: Long, change: (Alert) -> Alert) =
+        synchronized(historyLock) {
+            val list = recent()
+            val updated = list.map { if (it.thread == thread && it.at == at) change(it) else it }
+            if (list != updated) writeRecent(updated)
+        }
+
+    fun tag(value: String) = "site:$slot:$value"
+
+    fun stopNotices() =
+        synchronized(historyLock) {
+            prefs
+                .edit()
+                .putBoolean("enabled", false)
+                .remove("epoch")
+                .remove("after")
+                .remove("connection")
+                .remove("nextReminder")
+                .apply()
+            val entries = recent()
+            if (entries.any { it.due != 0L }) writeRecent(entries.map { it.copy(due = 0) })
+            dismissAll()
+        }
+
+    fun dismissAll() {
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        nm.activeNotifications
+            .filter { it.tag?.startsWith(tag("")) == true }
+            .forEach { nm.cancel(it.tag, it.id) }
+    }
+
+    // Fixed labels only. No hostnames, paths, conversations or credentials.
+    fun record(label: String) =
+        synchronized(historyLock) {
+            val now = System.currentTimeMillis()
+            val rows =
+                prefs.getString("delivery", "").orEmpty().lines().filter {
+                    now - (it.substringBefore('|').toLongOrNull() ?: 0) in 0..Alerts.lifetime
+                }
+            prefs
+                .edit()
+                .putString("delivery", (listOf("$now|$label") + rows.take(49)).joinToString("\n"))
+                .apply()
+        }
+
     private fun writeRecent(next: List<Alert>) {
         if (next.isEmpty()) return clearRecent()
         val items = JSONArray()
-        for (v in next) items.put(JSONArray().put(v.thread).put(v.kind).put(v.at))
+        for (v in next) items.put(
+            JSONArray().put(v.thread).put(v.kind).put(v.at).put(v.receipt).put(v.due).put(v.repeats)
+        )
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(aad())
         val bytes = cipher.iv + cipher.doFinal(items.toString().toByteArray())
-        prefs.edit().putString("recent", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
+        prefs
+            .edit()
+            .putLong("nextReminder", next.map { it.due }.filter { it > 0 }.minOrNull() ?: 0L)
+            .putString("recent", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .apply()
     }
 
     private fun key(): SecretKey {

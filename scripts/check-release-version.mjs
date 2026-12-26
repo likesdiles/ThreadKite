@@ -8,6 +8,8 @@ const delta=version?.split('.').map((v,i)=>Number(v)-old[i]).find(v=>v)
 if (!version || !Number.isSafeInteger(code) || code<=prev.code || !(delta>0)) throw Error('Bump Android versionCode and versionName above the previous release')
 if (process.argv[2]) {
   const last=readFileSync(process.argv[2],'utf8')
+  if (!last.includes('android:versionName="'+prev.version+'"') || !last.includes('android:versionCode="'+prev.code+'"'))
+    throw Error('Refresh previous-release.json before signing')
   if (code<=Number(last.match(/android:versionCode="(\d+)"/)?.[1])) throw Error('Android versionCode must increase from previous tag')
 }
 console.log('Android',version,code)

@@ -178,7 +178,9 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			health["android"] = buildinfo.Android
 			if buildinfo.AndroidSigner != "" {
 				health["androidSigner"] = buildinfo.AndroidSigner
-				health["androidChanges"] = "新增分类型铃声与振动测试。升级后在「连接与通知 → 声音与振动」中选择加强提醒。"
+				health["androidSHA256"] = a.APKHash
+				health["androidBytes"] = len(a.APK)
+				health["androidChanges"] = "支持多站点后台通知、重启恢复、稍后提醒和安装前签名校验。"
 			}
 		}
 		if a.Energy != nil {
@@ -215,6 +217,16 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		}
 		return health, nil
 	}
+	if op == "android.chunk" {
+		var q struct {
+			Offset int
+			Hash   string
+		}
+		if !owner || a.APKHash == "" || json.Unmarshal(raw, &q) != nil || q.Hash != a.APKHash || q.Offset < 0 || q.Offset >= len(a.APK) {
+			return nil, link.Denied
+		}
+		return a.APK[q.Offset:min(len(a.APK), q.Offset+192*1024)], nil
+	}
 	if op == "android.download" {
 		if !owner || len(a.APK) == 0 {
 			return nil, link.Denied
@@ -225,14 +237,43 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		if a.Push == nil {
 			return nil, link.Denied
 		}
-		return a.Push.Native.Next(ctx, d, op, raw, func(id string) bool {
+		result, err := a.Push.Native.Wait(ctx, d, op, raw, func(id string) bool {
 			for _, p := range a.catalog(true) {
 				if p.ID == id && p.OwnerOnly {
 					return true
 				}
 			}
 			return false
+		}, func(project, thread, kind string) bool {
+			if project == "" {
+				return space != nil && space.PendingNotice(thread, kind)
+			}
+			for _, p := range projects {
+				if p.ID == project && (!p.OwnerOnly || owner) {
+					return p.Space.PendingNotice(thread, kind)
+				}
+			}
+			return false
 		})
+		if err == nil && op == "native.wait" {
+			var req struct{ Counts bool }
+			if json.Unmarshal(raw, &req) == nil && req.Counts {
+				b := result.(link.Batch)
+				if len(projects) == 0 && space != nil {
+					b.Running, b.Pending = space.NoticeCounts()
+				}
+				for _, project := range a.catalog(owner) {
+					if project.Space == nil || project.OwnerOnly && !owner {
+						continue
+					}
+					active, pending := project.Space.NoticeCounts()
+					b.Running += active
+					b.Pending += pending
+				}
+				result = b
+			}
+		}
+		return result, err
 	}
 	if op == "catalog" && owner && a.SyncProjects {
 		return projects, nil

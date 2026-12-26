@@ -1,5 +1,11 @@
 # ThreadKite
 
+[English](https://github.com/likesdiles/ThreadKite/blob/main/README.en.md) · [参与贡献](https://github.com/likesdiles/ThreadKite/blob/main/CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
+
+[![最新正式版](https://img.shields.io/github/v/release/likesdiles/ThreadKite)](https://github.com/likesdiles/ThreadKite/releases/latest)
+[![构建验证](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml)
+[![许可证](https://img.shields.io/github/license/likesdiles/ThreadKite)](LICENSE)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="brand/threadkite/horizontal-dark.svg">
@@ -234,10 +240,17 @@ STUN 只响应地址查询，不承担文件转发。NAT 类型、浏览器和 U
 - 开启后有一条常驻通知。系统省电、后台限制、强停和断网仍会影响实时触达。
 - Android 0.4.0 配合电脑端 0.7.0 起支持[系统多文件选择](docs/screens/android-attachments.png)，对话网页链接可交给外部浏览器打开。
 - Android 0.3.3 配合电脑端 0.6.5 起支持系统文件保存窗口，可保存文件、APK、图片和 Mermaid PNG。
-- 当前每次安装只保存一个站点的配对，不支持同时管理多个独立站点。
+- 0.5.0 起，各站点可单独开启后台通知，同时接收。切换站点不会中断其他电脑。
 - 覆盖升级需沿用相同包名和签名。先不要卸载，以便保留配对和通知偏好。
 
-安装、升级和后台设置见[Android 手册](docs/android.md)。
+安装、升级和后台设置见[Android 手册](docs/android.md)。[观看 12 秒安卓提醒演示](docs/screens/android-demo.mp4)，录屏来自隔离模拟器，未录制声音。
+
+<p>
+  <img src="docs/screens/android-sound-050.png" width="245" alt="分类型声音与振动测试">
+  <img src="docs/screens/android-schedule-050.png" width="245" alt="重复提醒和免打扰时段">
+</p>
+
+在「设备与通知」编辑钉钉等外部渠道，勾选「安卓优先」即可延迟未处理的审批和提问。默认仍按各自开关并行发送。额度不足通知可另行订阅，只发送通用提示。
 
 ## 会话提供方与版本检查
 

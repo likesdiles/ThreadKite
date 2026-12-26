@@ -14,6 +14,7 @@ import {
 import { computed, watch, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useDirect } from './direct'
 import { setDocumentPort } from './androidSave'
+import { saveDraft, hasDraftFiles, deleteDraft, readDraft } from './fileDraft'
 import { useAttachments, stopDownload } from './transfers'
 export interface Item {
   issueHint?: string
@@ -368,6 +369,35 @@ export function useThread() {
   let receiptRequest: AbortController | undefined
   let receiptAttempts = 0
   let originalFiles: File[] | undefined
+  const fileStored = ref(false), fileSaving = ref(false)
+  async function localFiles(op: 'save' | 'restore' | 'delete' | 'check') {
+    const scope = draftKey()
+    if (op !== 'check' && (fileSaving.value || busy.value || receipt.value)) return
+    if (op !== 'check') fileSaving.value = true
+    try {
+      if (op === 'save') await saveDraft(scope, files.value.slice())
+      if (op === 'delete') await deleteDraft(scope)
+      if (op === 'restore') {
+        const saved = await readDraft(scope)
+        if (scope !== draftKey() || files.value.length || busy.value || receipt.value) return
+        notice.value = saved.length ? addFiles(saved) || '附件已恢复，请核对后再发送。' : '附件草稿已过期。'
+      }
+      const stored = await hasDraftFiles(scope)
+      if (scope !== draftKey()) return
+      fileStored.value = stored
+      if (op === 'save') notice.value = '附件已加密暂存 15 分钟，仅此设备可恢复。'
+    } catch (e) {
+      if (op !== 'check' && scope === draftKey())
+        notice.value = (e as Error).message === 'limit' ? '暂存附件合计上限为 16 MiB。' : '无法访问本机附件草稿。'
+    } finally {
+      if (op !== 'check') fileSaving.value = false
+    }
+  }
+  function consumeFiles() {
+    clearFiles()
+    fileStored.value = false
+    void deleteDraft(draftKey()).catch(() => {})
+  }
   const receiptKey = () => 'tl.pending.' + draftKey()
   async function draftHash(text: string, picture: string) {
     const bytes = new TextEncoder().encode(text + '\0' + picture)
@@ -421,7 +451,7 @@ export function useThread() {
         if (hash === r.hash && draft.value === text && image.value === picture &&
             (sameFiles || !files.value.length)) {
           draft.value = image.value = ''
-          if (sameFiles) clearFiles()
+          if (sameFiles || !r.queue && !files.value.length) consumeFiles()
         }
         dismissReceipt()
         if (result.thread && mode.value === 'new') open('chat', result.thread, true)
@@ -569,6 +599,8 @@ export function useThread() {
     model.value = effort.value = image.value = notice.value = error.value = ''
     draft.value = localStorage.getItem(draftKey()) || ''
     restoreReceipt()
+    fileStored.value = false
+    if (next !== 'list') void localFiles('check')
     // Reuse the sidebar's refresh cycle when moving between listed threads.
     if (next !== 'list' && wide.value && (creationRetries || !listReady.value)) void refreshList()
     refresh()
@@ -739,6 +771,7 @@ export function useThread() {
     const tracked = kind === 'send' || kind === 'queue'
     if (tracked && receipt.value) { void checkReceipt(); return }
     if (busy.value || !online.value || !(fresh ? home.value?.control : data.value?.writable)) return
+    if (fileSaving.value && kind === 'send') return
     if (kind === 'send' && ((!draft.value.trim() && !image.value && !files.value.length) || approval.value)) return
     if (fresh && kind !== 'send') return
     if (kind === 'asyncAnswer' && (!data.value?.asyncInput || approval.value || data.value.desktop))
@@ -790,7 +823,7 @@ export function useThread() {
       if (fresh) id = await call<string>('start', { action, files: attachments })
       else await call('action', { thread: current.value, action, files: attachments })
       if (tracked) dismissReceipt()
-      if (kind === 'send') clearFiles()
+      if (kind === 'send') consumeFiles()
       if (
         (kind === 'send' || kind === 'queue') &&
         draft.value.trim() === action.text &&
@@ -914,6 +947,7 @@ export function useThread() {
     image,
     files,
     progress,
+    fileStored, fileSaving, localFiles,
     pauseUpload,
     cancelUpload,
     addFiles,

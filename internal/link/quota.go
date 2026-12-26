@@ -52,12 +52,31 @@ func (n *Notifier) ClearQuotas() {
 	n.Native.ClearQuota("")
 }
 
-// Only opted-in owner devices. No webhook, channel or thread payload.
+func (n *Notifier) WantsQuota() bool {
+	if n.Store.AnyQuotaAlerts() {
+		return true
+	}
+	n.channels.mu.Lock()
+	defer n.channels.mu.Unlock()
+	for _, w := range n.channels.workers {
+		for _, event := range w.events {
+			if event == "quota" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Only explicitly subscribed channels receive a generic low quota alert.
 func (n *Notifier) NotifyQuota(kind string) {
 	switch kind {
 	case "quota5h20", "quota5h10", "quotaWeek20", "quotaWeek10", "quotaRestored":
 	default:
 		return
+	}
+	if kind != "quotaRestored" {
+		n.enqueue("quota", "")
 	}
 	n.quotaMu.Lock()
 	defer n.quotaMu.Unlock()

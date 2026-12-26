@@ -99,6 +99,7 @@ type Action struct {
 	Nonce       string   `json:"nonce"`
 }
 type Session struct {
+	lastOutcome   string
 	issueTurn     string
 	issue         *TurnError
 	async         asyncQuestions
@@ -224,6 +225,7 @@ func (s *Session) observe(ev Message) (notification string) {
 			s.running, s.activitySeen = state.Status.Type == "active", true
 		}
 	case "turn/started":
+		s.lastOutcome = ""
 		s.running, s.activitySeen = true, true
 		s.issueTurn, s.issue = "", nil
 		s.async.reset(p.Turn.ID)
@@ -338,6 +340,7 @@ func (s *Session) observe(ev Message) (notification string) {
 		delete(s.approvals, string(p.RequestId))
 		delete(s.desktop, string(p.RequestId))
 	case "turn/completed":
+		s.lastOutcome = p.Turn.Status
 		s.running, s.activitySeen = false, true
 		s.finished = p.Turn.ID
 		if p.Turn.Status == "failed" {

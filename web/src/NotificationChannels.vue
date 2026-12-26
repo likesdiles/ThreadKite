@@ -8,6 +8,7 @@ const events: Record<string, string> = {
   question: '待回答',
   failed: '任务失败',
   done: '任务结束',
+  quota: '额度不足',
 }
 interface Provider {
   name: string
@@ -91,6 +92,7 @@ interface Channel {
   provider: string
   events: string[]
   enabled: boolean
+  fallback?: boolean
   at?: number
   event?: string
   result?: string
@@ -239,7 +241,7 @@ function begin(channel?: Channel) {
         version: '',
         provider: 'feishu',
         enabled: true,
-        events: Object.keys(events),
+        events: Object.keys(events).filter(event => event !== 'quota'),
       }
 }
 function switchProvider() {
@@ -326,7 +328,7 @@ onUnmounted(() => {
           </button>
         </div>
         <small>{{ c.enabled ? '' : '已暂停 · ' }}{{ providers[c.provider].name }}</small>
-        <small>{{ c.events.map((e) => events[e]).join('、') }}</small>
+        <small>{{ c.events.map((e) => events[e]).join('、') }}{{ c.fallback ? ' · 安卓优先' : '' }}</small>
         <p v-if="c.resumeAt || c.sending || c.pending" class="activity">
           <template v-if="c.resumeAt">等待恢复至 {{ time(c.resumeAt) }}</template>
           <template v-else-if="c.sending">正在发送 · {{ eventName(c.sending) }}</template>
@@ -466,6 +468,12 @@ onUnmounted(() => {
           </button>
         </div>
       </fieldset>
+      <label v-if="edit.events.includes('approval') || edit.events.includes('question')">
+        <input type="checkbox" v-model="edit.fallback" /> 安卓优先，超时再发到此渠道
+      </label>
+      <p v-if="edit.fallback" class="note">
+        机主手机可接收时，审批等 1 分钟，提问等 2 分钟。处理后取消补发。手机离线、任务失败或结束时按所选事件直接发送。
+      </p>
       <p class="note">
         适用于这台电脑上的全部授权项目。凭据保存在电脑，撤销创建渠道的设备时一同删除。
       </p>

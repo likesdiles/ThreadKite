@@ -48,6 +48,16 @@ async function fingerprint(file: File, index: number, thread: string, signal: Ab
     ]))
   )
 }
+// Only opaque upload IDs and a hash of the device, context and content.
+function checkpointStore() { return nativeAndroid ? localStorage : sessionStorage }
+if (nativeAndroid) {
+  try {
+    for (const key of Object.keys(localStorage).filter(k => /^tl\.upload\.[a-f0-9]{64}$/.test(k))) {
+      const time = JSON.parse(localStorage.getItem(key) || '[]')[1]
+      if (!(time > Date.now()-900000)) localStorage.removeItem(key)
+    }
+  } catch { /* Storage may be unavailable */ }
+}
 const held = new Map<string, [string, number]>()
 function checkpoint(key: string, id?: string) {
   const now = Date.now()
@@ -56,10 +66,10 @@ function checkpoint(key: string, id?: string) {
   }
   if (id) held.set(key, [id, now])
   try {
-    if (id) sessionStorage.setItem(key, JSON.stringify([id, now]))
-    const [value, time] = JSON.parse(sessionStorage.getItem(key) || '[]')
+    if (id) checkpointStore().setItem(key, JSON.stringify([id, now]))
+    const [value, time] = JSON.parse(checkpointStore().getItem(key) || '[]')
     if (typeof value === 'string' && time > now - 900000) return value
-    sessionStorage.removeItem(key)
+    checkpointStore().removeItem(key)
   } catch {
     /* Private browsing may disable storage. */
   }
@@ -68,7 +78,7 @@ function checkpoint(key: string, id?: string) {
 function release(key: string) {
   held.delete(key)
   try {
-    sessionStorage.removeItem(key)
+    checkpointStore().removeItem(key)
   } catch {
     /* unavailable */
   }
@@ -130,7 +140,7 @@ export function useAttachments() {
     const items = files.value
     const ids: string[] = []
     const total = items.reduce((n, f) => n + f.size, 0)
-    let sent = 0
+    let sent = 0, measured = 0, sample = performance.now(), rate = 0
     const keys: string[] = []
     let renewed = 0
     function renew() {
@@ -188,13 +198,21 @@ export function useAttachments() {
           offset = done
           if (Date.now() - renewed > 30000) renew()
           sent += slice.size
+          measured += slice.size
+          const now = performance.now()
+          if (now - sample >= 750) {
+            rate = measured * 1000 / (now - sample)
+            sample = now
+            measured = 0
+          }
           progress.value =
             '已上传 ' +
             Math.floor((100 * sent) / total) +
             '% · ' +
             sizeLabel(sent) +
             ' / ' +
-            sizeLabel(total)
+            sizeLabel(total) +
+            (rate ? ' · ' + sizeLabel(rate) + '/s · 约 ' + Math.ceil((total-sent)/rate) + ' 秒' : '')
         }
       }
       if (controller.signal.aborted) throw Error()

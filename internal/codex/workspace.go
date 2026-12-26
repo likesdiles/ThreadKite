@@ -11,6 +11,7 @@ import (
 )
 
 type Summary struct {
+	Outcome   string `json:"outcome,omitempty"`
 	External  bool   `json:"external,omitempty"`
 	ProjectID string `json:"projectId,omitempty"`
 	Pending   int    `json:"pending,omitempty"`
@@ -259,6 +260,7 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 			}
 			seen[t.ID] = true
 			t.ProjectID = catalog[project]
+			t.Outcome = ""
 			t.Pending, t.Questions, t.Joined = 0, 0, false
 			if project.Lab && t.ID == project.Initial {
 				t.Name = "验证会话接续"
@@ -276,6 +278,7 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 			if s != nil {
 				s.mu.Lock()
 				t.Joined = s.writable
+				t.Outcome = s.lastOutcome
 				if t.Joined {
 					t.Pending = len(s.approvals) + len(s.desktop)
 					if len(s.async.pending) > 0 {
@@ -587,4 +590,48 @@ func (s *Session) Wait(ctx context.Context, after uint64) {
 		time.Sleep(55 * time.Millisecond)
 	case <-time.After(interval):
 	}
+}
+
+// Only replay an aged request if its kind is still pending in the live workspace.
+// Do not infer a type from an opaque desktop-only prompt.
+func (w *Workspace) PendingNotice(thread, kind string) bool {
+	w.mu.Lock()
+	s := w.sessions[thread]
+	w.mu.Unlock()
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if kind == "question" && len(s.async.pending) > 0 {
+		return true
+	}
+	for _, a := range s.approvals {
+		if (kind == "question") == (a.Type == "input") {
+			return true
+		}
+	}
+	return false
+}
+
+// Only count joined sessions. Keep locks short and avoid querying the
+// application server for each phone heartbeat.
+func (w *Workspace) NoticeCounts() (running, pending int) {
+	w.mu.Lock()
+	sessions := make([]*Session, 0, len(w.sessions))
+	for _, s := range w.sessions {
+		sessions = append(sessions, s)
+	}
+	w.mu.Unlock()
+	for _, s := range sessions {
+		s.mu.Lock()
+		if s.writable {
+			if s.running {
+				running++
+			}
+			pending += len(s.approvals) + len(s.desktop) + len(s.async.pending)
+		}
+		s.mu.Unlock()
+	}
+	return
 }

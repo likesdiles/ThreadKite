@@ -293,7 +293,7 @@ onUnmounted(() => {
           </p>
           <input v-model="name" maxlength="20" placeholder="使用者名称" aria-label="使用者名称" />
           <label
-            >权限<select v-model="role">
+            >权限<select aria-label="权限" v-model="role">
               <option value="reader">只读会话</option>
               <option v-if="home.control" value="operator">任务控制 · 可执行命令</option>
               <option value="owner">自己的机主设备</option>

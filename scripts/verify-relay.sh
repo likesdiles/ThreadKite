@@ -62,7 +62,9 @@ done
 export TL_QA_PORT=$(compose port caddy 443 | sed 's/.*://')
 [ -n "$TL_QA_PORT" ]
 if [ -d "$PWD/.local/browsers" ];then export PLAYWRIGHT_BROWSERS_PATH="$PWD/.local/browsers";fi
-npm --prefix web test -- https.spec.ts projects.spec.ts --grep '隔离 HTTPS 子域|文件拖入草稿' --output="$qa/test-results"
+# A shared relay allows one active agent per route. Explicitly serialize
+# the browser projects even when CI_WEB_WORKERS is inherited.
+npm --prefix web test -- https.spec.ts projects.spec.ts --workers=1 --max-failures=1 --grep '隔离 HTTPS 子域|文件拖入草稿' --output="$qa/test-results"
 if openssl s_client -connect "127.0.0.1:$TL_QA_PORT" -servername "00000000000000000000000000000000.view.threadline.example.com" -showcerts </dev/null 2>/dev/null | grep -q 'BEGIN CERTIFICATE';then
  echo 'unexpected certificate for inactive preview' >&2;exit 1
 fi

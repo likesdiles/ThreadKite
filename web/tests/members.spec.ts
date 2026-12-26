@@ -23,7 +23,7 @@ test('任务控制成员追加设备、整组撤销和未用邀请失效', async
     await btn('连接详情').click()
     await btn('设备与通知').click()
     await page.getByLabel('使用者名称').fill('协作')
-    await page.locator('select').selectOption('operator')
+    await page.getByLabel('权限', {exact:true}).selectOption('operator')
     page.on('dialog', (dialog) => dialog.accept())
     const invitation = page.getByLabel('配对链接')
     const receive = async (old: string) => {

@@ -29,6 +29,7 @@ export interface Home {
   folder: string
 }
 export interface Summary {
+  outcome?: string
   external?: boolean
   projectId?: string
   id: string
@@ -63,6 +64,15 @@ export function unlockAndroid(data: unknown) {
   return true
 }
 let projectId = ''
+// Separate, non-exportable key for explicitly saved local attachment drafts.
+export async function draftCipher(scope: string) {
+  if (!valid.test(token)) throw Error('unpaired')
+  const material = await crypto.subtle.importKey('raw', codec.encode(token.split('.')[1]), 'HKDF', false, ['deriveKey'])
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: codec.encode('ThreadKite.local.files.v1'), info: codec.encode(scope) },
+    material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+  )
+}
 export const transferScope = () => [token.split('.')[0], projectId]
 export function selectProject(id: string, overview = false) {
   projectId = id

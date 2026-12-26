@@ -16,520 +16,699 @@ import org.json.JSONObject
 // A single outstanding encrypted request doubles as an idle heartbeat.
 // Server batches are acknowledged only after dispatch and a local cursor commit.
 class Monitor : Service() {
-    private lateinit var profile: Profile
-    private val prefs by lazy { profile.prefs }
     private val stations by lazy { Stations(this) }
-    private fun active() = !stopped && stations.current == profile.slot
     private val reminders by lazy { ReminderChannels(this) }
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private val net by lazy { getSystemService(ConnectivityManager::class.java) }
-    @Volatile private var stopped = false
-    private val gate = ConnectionGate<Network>()
-    private val main = Handler(Looper.getMainLooper())
+    private val workers = linkedMapOf<String, Receiver>()
     private val budget = AlertBudget()
-    private val scheduled = mutableSetOf<String>()
-    private val grouped = linkedMapOf<String, String>()
-
-    private var pump: Thread? = null
-    private var previous = ""
-    private var delay = 1L
-    private var interruption = 0L
-
-    // Changes and UI updates run on main. Only the receiver owns the cursor.
-    private val changed =
-        object : ConnectivityManager.NetworkCallback() {
-            override fun onLost(network: Network) {
-                if (gate.lost(network)) status("等待网络恢复", "手机没有可用网络")
-            }
-
-            override fun onAvailable(network: Network) {
-                val switching = gate.online()
-                if (!gate.available(network)) return
-                if (switching) status("正在切换网络", "手机切换了网络") else status("正在连接")
-            }
-        }
 
     override fun onBind(intent: Intent?) = null
 
     override fun onCreate() {
         super.onCreate()
-        profile = Profile(this)
         reminders.register()
     }
 
-    private fun intentFor(
-        thread: String = "",
-        recent: Boolean = false,
-        quota: Boolean = false,
-    ): PendingIntent {
-        val target =
-            Intent(this, MainActivity::class.java).apply {
-                action =
-                    if (quota) "quota"
-                    else if (recent) "recent" else if (thread.isEmpty()) "settings" else "thread"
-                data =
-                    Uri.Builder().scheme("threadline").authority("local").appendPath(thread).build()
-                putExtra("thread", thread)
-                putExtra("device", prefs.getString("device", ""))
-            }
-        return PendingIntent.getActivity(
-            this,
-            0,
-            target,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    private fun ongoing(state: String): Notification {
+    private fun ongoing(): Notification {
         val stop =
             PendingIntent.getService(
                 this,
                 0,
-                Intent(this, Monitor::class.java).setAction("stop")
-                    .setData(Uri.Builder().scheme("threadline").authority("stop").appendPath(profile.slot).build()),
+                Intent(this, Monitor::class.java).setAction("stopAll"),
                 PendingIntent.FLAG_IMMUTABLE,
             )
+        val settings =
+            PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java).setAction("settings"),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        val connected = workers.values.count { it.connected() }
+        val label =
+            if (workers.size == 1) workers.values.first().state()
+            else "已连接 $connected / ${workers.size} 台电脑"
         return Notification.Builder(this, "connection")
             .setSmallIcon(R.drawable.ic_notice)
-            .setContentTitle("ThreadKite · $state")
+            .setContentTitle("ThreadKite · $label")
             .setContentText("点按查看连接与通知设置")
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setShowWhen(false)
-            .setContentIntent(intentFor())
-            .addAction(Notification.Action.Builder(null, "停止连接", stop).build())
+            .setContentIntent(settings)
+            .addAction(Notification.Action.Builder(null, "全部停止", stop).build())
             .build()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val stop = intent?.action == "stop" && intent.data?.lastPathSegment == profile.slot
-        if (stop || !prefs.getBoolean("enabled", false)) {
-            stopped = true
-            gate.close()
-            prefs
-                .edit()
-                .putBoolean("enabled", false)
-                .remove("epoch")
-                .remove("after")
-                .remove("connection")
-                .apply()
+    private fun reconcile() {
+        StatusWidget.refresh(this)
+        val enabled = stations.enabled()
+        for (slot in workers.keys.toList()) if (slot !in enabled) workers.remove(slot)?.close()
+        for (slot in enabled) workers.getOrPut(slot) { Receiver(Profile(this, slot)) }
+        if (workers.isEmpty()) {
             stopSelf()
-            return START_NOT_STICKY
+            return
         }
-        if (pump != null) {
-            val manual = intent?.action == "reconnect"
-            val stale =
-                previous.startsWith("已连接") &&
-                    System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..30000L
-            if ((manual || stale) && gate.reconnect()) {
-                status("正在重新连接", if (manual) null else "心跳超时")
-            }
-            return START_STICKY
-        }
-        previous = "等待网络恢复"
-        prefs.edit().putString("connection", previous).apply()
         try {
             if (Build.VERSION.SDK_INT >= 34)
-                startForeground(
-                    1,
-                    ongoing(previous),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-                )
-            else startForeground(1, ongoing(previous))
-            net.registerDefaultNetworkCallback(changed, main)
+                startForeground(1, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(1, ongoing())
+            workers.values.forEach { it.start() }
         } catch (_: RuntimeException) {
-            prefs
+            for (slot in enabled) Profile(this, slot)
+                .prefs
                 .edit()
-                .putBoolean("enabled", false)
                 .putString("notice", "系统限制后台运行，请检查应用和电池设置")
                 .apply()
             stopSelf()
-            return START_NOT_STICKY
         }
-        pump =
-            Thread(
-                    {
-                        try {
-                            monitor()
-                        } catch (_: InterruptedException) {
-                            // Service shutdown also interrupts offline and backoff waits.
-                        }
-                    },
-                    "threadline-notices",
-                )
-                .also { it.start() }
-        return START_STICKY
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "stopAll") {
+            for (slot in stations.enabled()) {
+                val profile = Profile(this, slot)
+                profile.stopNotices()
+            }
+        }
+        reconcile()
+        if (intent?.action == "reconnect") workers[stations.current]?.reconnect()
+        if (intent?.action == "snooze") {
+            val slot = intent.getStringExtra("slot") ?: ""
+            workers[slot]?.snooze(
+                intent.getStringExtra("thread") ?: "",
+                intent.getLongExtra("at", 0),
+            )
+        }
+        return if (workers.isEmpty()) START_NOT_STICKY else START_STICKY
     }
 
     override fun onDestroy() {
-        stopped = true
-        gate.close()
-        main.removeCallbacksAndMessages(null)
-        pump?.interrupt()
-        runCatching { net.unregisterNetworkCallback(changed) }
-        prefs.edit().remove("connection").apply()
+        workers.values.forEach { it.close() }
+        workers.clear()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
-    private fun status(value: String, reason: String? = null) {
-        if (!active() || !prefs.getBoolean("enabled", false)) return
-        if (
-            value == previous &&
-                (reason == null || prefs.getString("disconnectReason", null) == reason)
-        )
-            return
-        previous = value
-        val update = prefs.edit().putString("connection", value)
-        if (reason != null) {
-            if (interruption == 0L) {
-                interruption = SystemClock.elapsedRealtime()
-                update.putLong("disconnectedAt", System.currentTimeMillis()).remove("recoveryMs")
+    private inner class Receiver(private val profile: Profile) {
+        private val prefs = profile.prefs
+        @Volatile private var stopped = false
+
+        private fun active() =
+            !stopped && prefs.getBoolean("enabled", false) && profile.slot in stations.saved()
+
+        private val streamClient = http.newBuilder().pingInterval(0, TimeUnit.SECONDS).build()
+        private val gate = ConnectionGate<Network>()
+        private val main = Handler(Looper.getMainLooper())
+
+        private val scheduled = mutableSetOf<String>()
+        private val grouped = linkedMapOf<String, String>()
+
+        @Volatile private var pump: Thread? = null
+        private var previous = ""
+        private var delay = 1L
+        private var interruption = 0L
+
+        // Changes and UI updates run on main. Only the receiver owns the cursor.
+        private val changed =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onLost(network: Network) {
+                    if (gate.lost(network)) status("等待网络恢复", "手机没有可用网络")
+                }
+
+                override fun onAvailable(network: Network) {
+                    val switching = gate.online()
+                    if (!gate.available(network)) return
+                    if (switching) status("正在切换网络", "手机切换了网络") else status("正在连接")
+                }
             }
-            update.putString("disconnectReason", reason)
-        } else if (value.startsWith("已连接") && interruption != 0L) {
-            update.putLong("recoveryMs", SystemClock.elapsedRealtime() - interruption)
-            interruption = 0L
+
+        private fun intentFor(
+            thread: String = "",
+            recent: Boolean = false,
+            quota: Boolean = false,
+        ): PendingIntent {
+            val target =
+                Intent(this@Monitor, MainActivity::class.java).apply {
+                    action =
+                        if (quota) "quota"
+                        else if (recent) "recent"
+                        else if (thread.isEmpty()) "settings" else "thread"
+                    data =
+                        Uri.Builder()
+                            .scheme("threadline")
+                            .authority("local")
+                            .appendPath(profile.slot)
+                            .appendPath(thread)
+                            .build()
+                    putExtra("thread", thread)
+                    putExtra("slot", profile.slot)
+                    putExtra("device", prefs.getString("device", ""))
+                }
+            return PendingIntent.getActivity(
+                this@Monitor,
+                0,
+                target,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
-        update.apply()
-        nm.notify(1, ongoing(value))
-    }
 
-    private fun report(ticket: Long, value: String, reason: String? = null) {
-        main.post { if (gate.current(ticket)) status(value, reason) }
-    }
+        fun state() = previous.ifEmpty { "正在连接" }
 
-    private fun summarize(channel: String, thread: String) {
-        main.post {
-            if (stopped) return@post
-            grouped[thread] = channel
-            if (grouped.size > Alerts.limit) grouped.remove(grouped.keys.first())
-            if (stopped || !scheduled.add(channel)) return@post
+        fun connected() = previous.startsWith("已连接")
+
+        fun reconnect() {
+            if (gate.reconnect()) status("正在重新连接")
+        }
+
+        fun start() {
+            if (pump != null) {
+                if (
+                    connected() &&
+                        System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..45000L
+                )
+                    reconnect()
+                return
+            }
+            previous = "等待网络恢复"
+            prefs.edit().putString("connection", previous).apply()
+            net.registerDefaultNetworkCallback(changed, main)
+            pump =
+                Thread(
+                        {
+                            try {
+                                monitor()
+                            } catch (_: InterruptedException) {
+                                // Service shutdown also interrupts offline and backoff waits.
+                            }
+                        },
+                        "threadline-notices",
+                    )
+                    .also { it.start() }
+        }
+
+        fun close() {
+            stopped = true
+            gate.close()
+            main.removeCallbacksAndMessages(null)
+            pump?.interrupt()
+            runCatching { net.unregisterNetworkCallback(changed) }
+            prefs.edit().remove("connection").apply()
+        }
+
+        private fun status(value: String, reason: String? = null) {
+            if (!active() || !prefs.getBoolean("enabled", false)) return
+            if (
+                value == previous &&
+                    (reason == null || prefs.getString("disconnectReason", null) == reason)
+            )
+                return
+            previous = value
+            val update = prefs.edit().putString("connection", value)
+            if (reason != null) {
+                if (interruption == 0L) {
+                    interruption = SystemClock.elapsedRealtime()
+                    update
+                        .putLong("disconnectedAt", System.currentTimeMillis())
+                        .remove("recoveryMs")
+                }
+                update.putString("disconnectReason", reason)
+            } else if (value.startsWith("已连接") && interruption != 0L) {
+                update.putLong("recoveryMs", SystemClock.elapsedRealtime() - interruption)
+                interruption = 0L
+            }
+            update.apply()
+            if (reason != null) profile.record(reason)
+            StatusWidget.refresh(this@Monitor)
+            nm.notify(1, ongoing())
+        }
+
+        private fun report(ticket: Long, value: String, reason: String? = null) {
+            main.post { if (gate.current(ticket)) status(value, reason) }
+        }
+
+        private fun summarize(channel: String, thread: String) {
+            main.post {
+                if (stopped) return@post
+                grouped[thread] = channel
+                if (grouped.size > Alerts.limit) grouped.remove(grouped.keys.first())
+                if (stopped || !scheduled.add(channel)) return@post
+                main.postDelayed(
+                    {
+                        scheduled.remove(channel)
+                        if (
+                            active() &&
+                                prefs.getBoolean("enabled", false) &&
+                                prefs.getBoolean(channel, true) &&
+                                !quiet() &&
+                                !blocked(channel) &&
+                                grouped.containsValue(channel)
+                        ) {
+                            val title =
+                                when (channel) {
+                                    "requests" -> "多条审批或提问"
+                                    "errors" -> "多项任务失败"
+                                    else -> "多项任务已结束"
+                                }
+                            val n =
+                                Notification.Builder(this@Monitor, reminders.id(channel))
+                                    .setSmallIcon(R.drawable.ic_notice)
+                                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                                    .setContentTitle(title)
+                                    .setContentText("点按查看最近提醒")
+                                    .setAutoCancel(true)
+                                    .setOnlyAlertOnce(true)
+                                    .setContentIntent(intentFor(recent = true))
+                                    .build()
+                            nm.notify(profile.tag("summary:" + channel), 4, n)
+                        }
+                    },
+                    900,
+                )
+            }
+        }
+
+        private fun quotaNotice(kind: String) {
+            val title = quotaTitle(kind) ?: return
+            if (!prefs.getBoolean("quota", true) || quiet() || blocked("quota")) {
+                profile.record("额度提醒已静默或关闭")
+                return
+            }
+            if (
+                stopped ||
+                    !prefs.getBoolean("enabled", false) ||
+                    prefs.getString("role", "") != "owner"
+            )
+                return
+            val n =
+                Notification.Builder(this@Monitor, reminders.id("quota"))
+                    .setSmallIcon(R.drawable.ic_notice)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setContentTitle(title)
+                    .setContentText("点按查看剩余额度和重置时间")
+                    .setAutoCancel(true)
+                    .setContentIntent(intentFor(quota = true))
+                    .build()
+            nm.notify(profile.tag(kind.trimEnd { it.isDigit() }), 6, n)
+            profile.record("额度提醒 · 已提交系统")
+        }
+
+        private fun quiet() =
+            ReminderSchedule.quiet(
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+                prefs.getInt("quietStart", -1),
+                prefs.getInt("quietEnd", -1),
+            )
+
+        private fun blocked(key: String) =
+            !nm.areNotificationsEnabled() ||
+                reminders.current(key)?.importance == NotificationManager.IMPORTANCE_NONE
+
+        fun snooze(thread: String, at: Long) {
+            if (!active()) return
+            profile.changeAlert(thread, at) { e ->
+                if (e.channel != "requests") e
+                else {
+                    nm.cancel(profile.tag("task:" + thread), 2)
+                    profile.record("已推迟 5 分钟")
+                    e.copy(due = System.currentTimeMillis() + 300000, receipt = "5 分钟后提醒")
+                }
+            }
+        }
+
+        private fun post(e: Alert): Alert {
+            val outcome = runCatching { dispatch(e) }.getOrDefault("通知提交失败")
+            profile.record(e.title + " · " + outcome)
+            val current = e.copy(receipt = outcome)
+            if (e.channel != "requests" || !prefs.getBoolean("requests", true))
+                return current.copy(due = 0)
+            return ReminderSchedule.next(
+                current,
+                System.currentTimeMillis(),
+                prefs.getInt("interval", 5),
+                prefs.getInt("repeats", 0),
+            )
+        }
+
+        private fun repeatDue() {
+            val now = System.currentTimeMillis()
+            if (prefs.getLong("nextReminder", 0) !in 1L..now) return
+            for (e in profile.recent()) if (
+                active() && e.channel == "requests" && e.due in 1L..now
+            ) {
+                profile.changeAlert(e.thread, e.at) { current ->
+                    if (current.due !in 1L..now) current
+                    else post(current.copy(repeats = current.repeats + 1))
+                }
+            }
+        }
+
+        private fun dispatch(e: Alert): String {
+            val kind = e.kind
+            val thread = e.thread
+            val tag = profile.tag("task:" + thread)
+            main.post {
+                val group = grouped[thread] ?: return@post
+                if (kind != "clear" || group == "requests") {
+                    grouped.remove(thread)
+                    if (!grouped.containsValue(group)) nm.cancel(profile.tag("summary:" + group), 4)
+                }
+            }
+            if (kind == "clear") {
+                nm.cancel(tag, 2)
+                return "已处理"
+            }
+            val channel = e.channel
+            if (channel.isEmpty()) return "未知类型"
+            val title = e.title
+            nm.cancel(tag, if (channel == "requests") 3 else 2)
+            if (!prefs.getBoolean(channel, true)) return "应用内已关闭"
+            if (blocked(channel)) {
+                prefs.edit().putString("notice", "系统已关闭该类通知").apply()
+                return "系统已关闭"
+            }
+            if (quiet()) return "免打扰时段，仅记录"
+            if (!budget.allow(channel, SystemClock.elapsedRealtime())) {
+                nm.cancel(tag, if (channel == "requests") 2 else 3)
+                summarize(channel, thread)
+                prefs.edit().putString("notice", "多条提醒已合并，可在最近提醒中查看").apply()
+                return "已合并"
+            }
+            val open = intentFor(thread)
+            val builder =
+                Notification.Builder(this@Monitor, reminders.id(channel))
+                    .setSmallIcon(R.drawable.ic_notice)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setContentTitle(title)
+                    .setContentText("点按返回对应会话")
+                    .setAutoCancel(true)
+                    .setContentIntent(open)
+                    .addAction(Notification.Action.Builder(null, "查看会话", open).build())
+            if (stations.enabled().size > 1)
+                builder.setSubText("电脑 " + prefs.getString("device", "").orEmpty().takeLast(4))
+            if (channel == "requests") {
+                val snooze =
+                    Intent(this@Monitor, Monitor::class.java).apply {
+                        action = "snooze"
+                        data =
+                            Uri.Builder()
+                                .scheme("threadline")
+                                .authority("later")
+                                .appendPath(profile.slot)
+                                .appendPath(thread)
+                                .appendPath(e.at.toString())
+                                .build()
+                        putExtra("slot", profile.slot)
+                        putExtra("thread", thread)
+                        putExtra("at", e.at)
+                    }
+                builder.addAction(
+                    Notification.Action.Builder(
+                            null,
+                            "5 分钟后提醒",
+                            PendingIntent.getService(
+                                this@Monitor,
+                                0,
+                                snooze,
+                                PendingIntent.FLAG_IMMUTABLE,
+                            ),
+                        )
+                        .build()
+                )
+            }
+            if (!active()) return "已停止"
+            val n = builder.build()
+            nm.notify(tag, if (channel == "requests") 2 else 3, n)
+            prefs.edit().putString("notice", title + " · 已交给系统").apply()
+            return "已提交系统"
+        }
+
+        private fun testResult(event: JSONObject) {
+            val id = event.optString("testId", "")
+            val pending = prefs.getString("probe", "")
+            if (id.isNotEmpty() && id != pending) return
+            val matched = id.isNotEmpty()
+            val ms = SystemClock.elapsedRealtime() - prefs.getLong("probeStart", 0)
+            val info = if (matched && ms in 0L..600000L) "手机收到回包 · ${ms} ms" else "手机收到测试提醒"
+            fun report(value: String) {
+                if (!stopped && prefs.getString("probe", "") == pending)
+                    prefs
+                        .edit()
+                        .putString("probeResult", value)
+                        .putBoolean("probeDone", true)
+                        .apply()
+            }
+            if (
+                !nm.areNotificationsEnabled() ||
+                    reminders.current("checks")?.importance == NotificationManager.IMPORTANCE_NONE
+            ) {
+                report("$info\n系统测试通知已关闭")
+                return
+            }
+            val token = event.getLong("seq").toString() + "-" + SystemClock.elapsedRealtime()
+            val n =
+                Notification.Builder(this@Monitor, reminders.id("checks"))
+                    .setSmallIcon(R.drawable.ic_notice)
+                    .setContentTitle("原生通知连接正常")
+                    .setContentText(info)
+                    .setAutoCancel(true)
+                    .setContentIntent(intentFor())
+                    .setExtras(Bundle().apply { putString("probe", token) })
+                    .build()
+            nm.notify(profile.tag("check"), 5, n)
+            report("$info\n正在检查系统通知记录…")
             main.postDelayed(
                 {
-                    scheduled.remove(channel)
-                    if (
-                        active() &&
-                            prefs.getBoolean("enabled", false) &&
-                            prefs.getBoolean(channel, true) &&
-                            grouped.containsValue(channel)
-                    ) {
-                        val title =
-                            when (channel) {
-                                "requests" -> "多条审批或提问"
-                                "errors" -> "多项任务失败"
-                                else -> "多项任务已结束"
+                    val posted =
+                        runCatching {
+                                nm.activeNotifications.any {
+                                    it.id == 5 &&
+                                        it.tag == profile.tag("check") &&
+                                        it.notification.extras.getString("probe") == token
+                                }
                             }
-                        val n =
-                            Notification.Builder(this, reminders.id(channel))
-                                .setSmallIcon(R.drawable.ic_notice)
-                                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                                .setContentTitle(title)
-                                .setContentText("点按查看最近提醒")
-                                .setAutoCancel(true)
-                                .setOnlyAlertOnce(true)
-                                .setContentIntent(intentFor(recent = true))
-                                .build()
-                        nm.notify("summary:" + channel, 4, n)
-                    }
+                            .getOrNull()
+                    report(
+                        info +
+                            "\n" +
+                            when (posted) {
+                                true -> "系统已列出通知，请下拉确认"
+                                false -> "系统未列出通知，可能已被清除"
+                                null -> "无法查询系统通知记录"
+                            }
+                    )
                 },
-                900,
+                750,
             )
         }
-    }
 
-    private fun quotaNotice(kind: String) {
-        val title = quotaTitle(kind) ?: return
-        if (
-            stopped || !prefs.getBoolean("enabled", false) || prefs.getString("role", "") != "owner"
-        )
-            return
-        val n =
-            Notification.Builder(this, reminders.id("quota"))
-                .setSmallIcon(R.drawable.ic_notice)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentTitle(title)
-                .setContentText("点按查看剩余额度和重置时间")
-                .setAutoCancel(true)
-                .setContentIntent(intentFor(quota = true))
-                .build()
-        nm.notify(kind.trimEnd { it.isDigit() }, 6, n)
-    }
-
-    private fun dispatch(e: Alert) {
-        val kind = e.kind
-        val thread = e.thread
-        val tag = "task:" + thread
-        main.post {
-            val group = grouped[thread] ?: return@post
-            if (kind != "clear" || group == "requests") {
-                grouped.remove(thread)
-                if (!grouped.containsValue(group)) nm.cancel("summary:" + group, 4)
-            }
-        }
-        if (kind == "clear") {
-            nm.cancel(tag, 2)
-            return
-        }
-        val channel = e.channel
-        if (channel.isEmpty()) return
-        val title = e.title
-        nm.cancel(tag, if (channel == "requests") 3 else 2)
-        if (!prefs.getBoolean(channel, true)) return
-        val blocked =
-            !nm.areNotificationsEnabled() ||
-                reminders.current(channel)?.importance ==
-                    NotificationManager.IMPORTANCE_NONE
-        if (blocked) {
-            prefs.edit().putString("notice", "系统已关闭该类通知").apply()
-            return
-        }
-        if (!budget.allow(channel, SystemClock.elapsedRealtime())) {
-            nm.cancel(tag, if (channel == "requests") 2 else 3)
-            summarize(channel, thread)
-            prefs.edit().putString("notice", "多条提醒已合并，可在最近提醒中查看").apply()
-            return
-        }
-        val n =
-            Notification.Builder(this, reminders.id(channel))
-                .setSmallIcon(R.drawable.ic_notice)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentTitle(title)
-                .setContentText("点按返回对应会话")
-                .setAutoCancel(true)
-                .setContentIntent(intentFor(thread))
-                .build()
-        nm.notify(tag, if (channel == "requests") 2 else 3, n)
-        prefs.edit().putString("notice", title + " · 已交给系统").apply()
-    }
-
-    private fun testResult(event: JSONObject) {
-        val id = event.optString("testId", "")
-        val pending = prefs.getString("probe", "")
-        if (id.isNotEmpty() && id != pending) return
-        val matched = id.isNotEmpty()
-        val ms = SystemClock.elapsedRealtime() - prefs.getLong("probeStart", 0)
-        val info = if (matched && ms in 0L..600000L) "手机收到回包 · ${ms} ms" else "手机收到测试提醒"
-        fun report(value: String) {
-            if (!stopped && prefs.getString("probe", "") == pending)
-                prefs.edit().putString("probeResult", value).putBoolean("probeDone", true).apply()
-        }
-        if (
-            !nm.areNotificationsEnabled() ||
-                reminders.current("checks")?.importance ==
-                    NotificationManager.IMPORTANCE_NONE
-        ) {
-            report("$info\n系统测试通知已关闭")
-            return
-        }
-        val token = event.getLong("seq").toString() + "-" + SystemClock.elapsedRealtime()
-        val n =
-            Notification.Builder(this, reminders.id("checks"))
-                .setSmallIcon(R.drawable.ic_notice)
-                .setContentTitle("原生通知连接正常")
-                .setContentText(info)
-                .setAutoCancel(true)
-                .setContentIntent(intentFor())
-                .setExtras(Bundle().apply { putString("probe", token) })
-                .build()
-        nm.notify("check", 5, n)
-        report("$info\n正在检查系统通知记录…")
-        main.postDelayed(
-            {
-                val posted =
-                    runCatching {
-                            nm.activeNotifications.any {
-                                it.id == 5 &&
-                                    it.tag == "check" &&
-                                    it.notification.extras.getString("probe") == token
-                            }
-                        }
-                        .getOrNull()
-                report(
-                    info +
-                        "\n" +
-                        when (posted) {
-                            true -> "系统已列出通知，请下拉确认"
-                            false -> "系统未列出通知，可能已被清除"
-                            null -> "无法查询系统通知记录"
-                        }
+        private fun cursor(immediate: Boolean) =
+            JSONObject()
+                .put("immediate", immediate)
+                .put("counts", StatusWidget.installed(this@Monitor))
+                .put(
+                    "receiving",
+                    prefs.getBoolean("requests", true) && !quiet() && !blocked("requests"),
                 )
-            },
-            750,
-        )
-    }
+                .put("epoch", prefs.getString("epoch", ""))
+                .put("after", prefs.getLong("after", 0))
+                .put("latest", true)
 
-    private fun cursor(immediate: Boolean) =
-        JSONObject()
-            .put("immediate", immediate)
-            .put("epoch", prefs.getString("epoch", ""))
-            .put("after", prefs.getLong("after", 0))
-            .put("latest", true)
-
-    private fun receive(ticket: Long, response: JSONObject, transport: String) {
-        if (!gate.current(ticket) || !active() || !prefs.getBoolean("enabled", false)) return
-        val b = response.getJSONObject("value")
-        val events = b.getJSONArray("events")
-        val latest = linkedMapOf<String, Alert>()
-        for (i in 0 until events.length()) {
-            val item = events.getJSONObject(i)
-            val thread = item.getString("thread")
-            // On replay, suppress stale requests already resolved on the Mac.
-            val kind = item.getString("kind")
-            if (kind.startsWith("quota")) {
-                quotaNotice(kind)
-                continue
+        private fun receive(ticket: Long, response: JSONObject, transport: String) {
+            if (!gate.current(ticket) || !active() || !prefs.getBoolean("enabled", false)) return
+            val b = response.getJSONObject("value")
+            val events = b.getJSONArray("events")
+            val latest = linkedMapOf<String, Alert>()
+            for (i in 0 until events.length()) {
+                val item = events.getJSONObject(i)
+                val thread = item.getString("thread")
+                // On replay, suppress stale requests already resolved on the Mac.
+                val kind = item.getString("kind")
+                if (kind.startsWith("quota")) {
+                    quotaNotice(kind)
+                    continue
+                }
+                if (kind == "test") {
+                    testResult(item)
+                    continue
+                }
+                if (kind != "clear" || latest[thread]?.kind !in listOf("done", "failed"))
+                    latest[thread] = Alert(thread, kind, item.getLong("at"))
             }
-            if (kind == "test") {
-                testResult(item)
-                continue
+            if (latest.isNotEmpty()) {
+                val receipts = latest.values.map { if (active()) post(it) else it }
+                if (active())
+                    runCatching {
+                            profile.remember(receipts)
+                            StatusWidget.refresh(this@Monitor)
+                        }
+                        .onFailure { prefs.edit().putString("notice", "提醒记录保存失败，请查看会话").apply() }
             }
-            if (kind != "clear" || latest[thread]?.kind !in listOf("done", "failed"))
-                latest[thread] = Alert(thread, kind, item.getLong("at"))
-        }
-        if (latest.isNotEmpty()) {
-            for (item in latest.values) if (active() && prefs.getBoolean("enabled", false))
-                dispatch(item)
-            if (!stopped)
-                runCatching { profile.remember(latest.values.toList()) }
-                    .onFailure { prefs.edit().putString("notice", "提醒记录保存失败，请查看会话").apply() }
-        }
-        if (stopped || !prefs.getBoolean("enabled", false)) return
-        val update =
-            prefs
-                .edit()
-                .putString("epoch", b.getString("epoch"))
-                .putLong("after", b.getLong("after"))
-                .putLong("last", System.currentTimeMillis())
-        if (b.optBoolean("gap"))
-            update
-                .putString("notice", "电脑已重启或存在遗漏，请查看会话")
-                .putLong("gapAt", System.currentTimeMillis())
-        if (events.length() > 0) check(update.commit()) else update.apply()
-        delay = 1
-        report(ticket, transport)
-    }
-
-    private fun stream(link: Link, ticket: Long) {
-        val frames = LinkedBlockingQueue<Any>(4)
-        val ws =
-            http.newWebSocket(
-                Request.Builder()
-                    .url(link.origin + "/api/native/" + link.id)
-                    .header("Origin", link.origin)
-                    .build(),
-                object : WebSocketListener() {
-                    override fun onOpen(ws: WebSocket, response: Response) {
-                        frames.offer(true)
+            if (stopped || !prefs.getBoolean("enabled", false)) return
+            if (b.optBoolean("gap")) {
+                // No proof that all resolutions reached this phone. Stop old timers
+                // but leave the inbox intact for manual reconciliation.
+                for (entry in profile.recent()) if (entry.due > 0 && entry.thread !in latest) {
+                    profile.changeAlert(entry.thread, entry.at) {
+                        it.copy(due = 0, receipt = "接收有缺口，请查看会话")
                     }
-
-                    override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                        if (bytes.size > 524288 || !frames.offer(bytes)) ws.cancel()
-                    }
-
-                    override fun onClosing(ws: WebSocket, code: Int, reason: String) {
-                        frames.offer(if (code == 4003) Denied() else IOException())
-                    }
-
-                    override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                        frames.offer(IOException())
-                    }
-                },
-            )
-        gate.track(ticket) {
-            frames.offer(IOException())
-            ws.cancel()
+                }
+            } else if (events.length() < 64) repeatDue()
+            if (b.optBoolean("gap")) profile.record("检测到接收缺口")
+            val update =
+                prefs
+                    .edit()
+                    .putString("epoch", b.getString("epoch"))
+                    .putLong("after", b.getLong("after"))
+                    .putLong("last", System.currentTimeMillis())
+            if (b.optBoolean("gap"))
+                update
+                    .putString("notice", "电脑已重启或存在遗漏，请查看会话")
+                    .putLong("gapAt", System.currentTimeMillis())
+            val widget = StatusWidget.installed(this@Monitor)
+            val running = b.optInt("running", 0)
+            val pending = b.optInt("pending", 0)
+            val changedCounts =
+                running != prefs.getInt("running", -1) || pending != prefs.getInt("pending", -1)
+            if (widget) update.putInt("running", running).putInt("pending", pending)
+            if (events.length() > 0) check(update.commit()) else update.apply()
+            if (widget && changedCounts) StatusWidget.refresh(this@Monitor)
+            delay = 1
+            report(ticket, transport)
         }
-        fun take(): Any {
-            val v = frames.poll(19, TimeUnit.SECONDS) ?: throw IOException()
-            if (v is IOException) throw v
-            return v
-        }
-        try {
-            check(take() == true)
-            var first = true
-            while (gate.current(ticket)) {
-                val req = link.seal("native.wait", cursor(first))
-                first = false
-                check(ws.send(req.toByteString()))
-                val reply = take() as ByteString
-                receive(ticket, link.open(req, reply.toByteArray()), "已连接 · WebSocket")
+
+        private fun stream(link: Link, ticket: Long) {
+            val frames = LinkedBlockingQueue<Any>(4)
+            val ws =
+                streamClient.newWebSocket(
+                    Request.Builder()
+                        .url(link.origin + "/api/native/" + link.id)
+                        .header("Origin", link.origin)
+                        .build(),
+                    object : WebSocketListener() {
+                        override fun onOpen(ws: WebSocket, response: Response) {
+                            frames.offer(true)
+                        }
+
+                        override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                            if (bytes.size > 524288 || !frames.offer(bytes)) ws.cancel()
+                        }
+
+                        override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                            frames.offer(if (code == 4003) Denied() else IOException())
+                        }
+
+                        override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                            frames.offer(IOException())
+                        }
+                    },
+                )
+            gate.track(ticket) {
+                frames.offer(IOException())
+                ws.cancel()
             }
-        } finally {
-            ws.cancel()
-            gate.track(ticket, null)
-        }
-    }
-
-    private fun monitor() {
-        val link = profile.read()
-        if (link == null) {
-            stopSelf()
-            return
-        }
-        var lastTicket: Long? = null
-        while (!stopped) {
-            val ticket = gate.awaitNetwork() ?: return
-            if (lastTicket != ticket) {
-                delay = 1
-                lastTicket = ticket
+            fun take(): Any {
+                val v = frames.poll(34, TimeUnit.SECONDS) ?: throw IOException()
+                if (v is IOException) throw v
+                return v
             }
             try {
+                check(take() == true)
+                var first = true
+                while (gate.current(ticket)) {
+                    val req = link.seal("native.wait", cursor(first).put("idle", true))
+                    val began = if (first) SystemClock.elapsedRealtime() else 0L
+                    first = false
+                    check(ws.send(req.toByteString()))
+                    val reply = take() as ByteString
+                    val opened = link.open(req, reply.toByteArray())
+                    if (began != 0L && active())
+                        prefs
+                            .edit()
+                            .putLong("latency", SystemClock.elapsedRealtime() - began)
+                            .apply()
+                    receive(ticket, opened, "已连接 · WebSocket")
+                }
+            } finally {
+                ws.cancel()
+                gate.track(ticket, null)
+            }
+        }
+
+        private fun monitor() {
+            val link = profile.read()
+            if (link == null) {
+                main.post { if (active()) status("无法读取本机配对，请重新配对") }
+                pump = null
+                return
+            }
+            var lastTicket: Long? = null
+            while (!stopped) {
+                val ticket = gate.awaitNetwork() ?: return
+                if (lastTicket != ticket) {
+                    delay = 1
+                    lastTicket = ticket
+                }
                 try {
-                    stream(link, ticket)
+                    try {
+                        stream(link, ticket)
+                    } catch (e: Denied) {
+                        throw e
+                    } catch (e: InterruptedException) {
+                        return
+                    } catch (e: Exception) {
+                        if (!gate.current(ticket)) continue
+                        main.post {
+                            if (
+                                gate.current(ticket) &&
+                                    !previous.endsWith("HTTPS") &&
+                                    !previous.startsWith("已断开")
+                            )
+                                status("正在尝试 HTTPS")
+                        }
+                        // Some self-hosted reverse proxies do not forward Upgrade.
+                        for (i in 0 until 5) {
+                            if (!gate.current(ticket)) break
+                            receive(
+                                ticket,
+                                link.call("native.wait", cursor(i == 0)) { call ->
+                                    gate.track(ticket, call?.let { it::cancel })
+                                },
+                                "已连接 · HTTPS",
+                            )
+                        }
+                    }
                 } catch (e: Denied) {
-                    throw e
-                } catch (e: InterruptedException) {
+                    if (!gate.current(ticket)) continue
+                    // Serialize global notification cleanup with foreground site switches.
+                    main.post {
+                        if (!active()) return@post
+                        profile.clearRecent()
+                        profile.dismissAll()
+                        prefs
+                            .edit()
+                            .putBoolean("enabled", false)
+                            .putString("notice", "配对无效或时间不准，请检查电脑授权")
+                            .apply()
+                        reconcile()
+                    }
                     return
                 } catch (e: Exception) {
                     if (!gate.current(ticket)) continue
-                    main.post {
-                        if (
-                            gate.current(ticket) &&
-                                !previous.endsWith("HTTPS") &&
-                                !previous.startsWith("已断开")
-                        )
-                            status("正在尝试 HTTPS")
-                    }
-                    // Some self-hosted reverse proxies do not forward Upgrade.
-                    for (i in 0 until 5) {
-                        if (!gate.current(ticket)) break
-                        receive(
-                            ticket,
-                            link.call("native.wait", cursor(i == 0)) { call ->
-                                gate.track(ticket, call?.let { it::cancel })
-                            },
-                            "已连接 · HTTPS",
-                        )
-                    }
+                    val reason =
+                        when (e) {
+                            is java.net.UnknownHostException -> "无法解析站点域名"
+                            is javax.net.ssl.SSLException -> "HTTPS 安全连接失败"
+                            is java.io.InterruptedIOException -> "等待站点响应超时"
+                            is java.net.ConnectException -> "无法连接站点"
+                            is SiteError -> "站点返回 HTTP ${e.code}"
+                            else -> "连接中断或电脑暂不可用"
+                        }
+                    report(ticket, "已断开 · 重试间隔 ${delay} 秒", reason)
+                    gate.backoff(ticket, delay)
+                    delay = (delay * 2).coerceAtMost(30)
                 }
-            } catch (e: Denied) {
-                if (!gate.current(ticket)) continue
-                // Serialize global notification cleanup with foreground site switches.
-                main.post {
-                    if (!active()) return@post
-                    profile.clearRecent()
-                    nm.cancelAll()
-                    prefs.edit().putBoolean("enabled", false)
-                        .putString("notice", "配对无效或时间不准，请检查电脑授权")
-                        .apply()
-                    stopSelf()
-                }
-                return
-            } catch (e: Exception) {
-                if (!gate.current(ticket)) continue
-                val reason =
-                    when (e) {
-                        is java.net.UnknownHostException -> "无法解析站点域名"
-                        is javax.net.ssl.SSLException -> "HTTPS 安全连接失败"
-                        is java.io.InterruptedIOException -> "等待站点响应超时"
-                        is java.net.ConnectException -> "无法连接站点"
-                        is SiteError -> "站点返回 HTTP ${e.code}"
-                        else -> "连接中断或电脑暂不可用"
-                    }
-                report(ticket, "已断开 · 重试间隔 ${delay} 秒", reason)
-                gate.backoff(ticket, delay)
-                delay = (delay * 2).coerceAtMost(30)
             }
         }
     }

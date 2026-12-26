@@ -652,6 +652,17 @@ test('Android 通知复用当前会话，分享只进入草稿，传输中心保
       return [w.threadKiteState.dirty, w.threadKiteOpen('thread', 'history'), w.threadKiteOpen('thread', 'other')]
     })).toEqual([true,true,false])
     await expect(page.locator('.draft-file')).toContainText('review.txt')
+    await page.getByRole('button',{ name:'加密暂存 15 分钟' }).click()
+    await expect(page.getByRole('button',{ name:'删除暂存' })).toBeVisible()
+    await page.reload()
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
+      data: 'tl.device:' + localStorage.getItem('tl.device'),
+    })))
+    await expect(page.locator('.draft-file')).toHaveCount(0)
+    await page.getByRole('button',{ name:'恢复暂存附件' }).click()
+    await expect(page.locator('.draft-file')).toContainText('review.txt')
+    await page.getByRole('button',{ name:'删除暂存' }).click()
+    await expect(page.getByRole('button',{ name:'删除暂存' })).toHaveCount(0)
     await page.getByRole('button', { name: '连接详情' }).click()
     await page.getByText('传输中心').click()
     await expect(page.getByRole('button',{ name: '上传附件并发送当前草稿' })).toBeVisible()

@@ -192,3 +192,32 @@ func TestChannelManagementRequiresRealOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidChunk(t *testing.T) {
+	const block = 192 * 1024
+	a := App{APK: make([]byte, block+19), APKHash: "current"}
+	a.APK[block] = 42
+	for _, q := range []struct {
+		role, body string
+		size       int
+	}{
+		{"reader", `{"hash":"current"}`, 0},
+		{"operator", `{"hash":"current"}`, 0},
+		{"owner", `{"hash":"wrong"}`, 0},
+		{"owner", `{"hash":"current","offset":-1}`, 0},
+		{"owner", `{"hash":"current","offset":196627}`, 0},
+		{"owner", `{"hash":"current"}`, block},
+		{"owner", `{"hash":"current","offset":196608}`, 19},
+	} {
+		v, err := a.Process(t.Context(), link.Device{Role: q.role}, "android.chunk", json.RawMessage(q.body))
+		if q.size == 0 {
+			if err != link.Denied {
+				t.Fatal(q, err)
+			}
+			continue
+		}
+		if err != nil || len(v.([]byte)) != q.size || q.size == 19 && v.([]byte)[0] != 42 {
+			t.Fatal(q, err)
+		}
+	}
+}

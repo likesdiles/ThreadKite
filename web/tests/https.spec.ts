@@ -8,6 +8,7 @@ import { resolve, join } from 'node:path'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 
 test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, playwright }) => {
+  if (process.env.TL_QA_DIR) test.setTimeout(95000)
   const base = resolve('..')
   const dir = mkdtempSync(resolve(base, '.local/tls-'))
   const key = join(dir, 'key.pem'),
@@ -50,7 +51,7 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     const secret = qa
       ? readFileSync(join(qa, file), 'utf8').match(/^THREADLINE_RELAY_KEY=(.+)$/m)?.[1]
       : ''
-    return spawn(
+    const child = spawn(
       resolve(base, '.local/threadline'),
       ['-lab', '-origin', host, '-preview-domain', domain, ...flags],
       {
@@ -59,6 +60,11 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
         stdio: ['ignore', 'pipe', 'inherit'],
       },
     )
+    // A worker timeout must not leave an agent occupying the next test's route.
+    const stop = () => { if (child.exitCode === null && !child.signalCode) child.kill('SIGTERM') }
+    process.once('exit', stop)
+    child.once('exit', () => process.off('exit',stop))
+    return child
   }
   const app = start(origin, 'view.threadline.example.com', '.env')
   const otherOrigin = 'https://dev.threadline.example.com:' + port
@@ -87,11 +93,26 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
       loads.push((kind || r.request().resourceType()) + ' ' + r.status())
     })
     page.on('requestfailed', r => {
-      if (previewHost(r.url())) loads.push(r.resourceType() + ' failed')
+      if (previewHost(r.url())) {
+        const reason = r.failure()?.errorText.match(/net::ERR_[A-Z_]+/)?.[0] || 'transport'
+        loads.push(r.resourceType() + ' failed ' + reason)
+      }
     })
     async function ready() {
       try {
-        await expect(button('点选元素')).toBeEnabled({ timeout: 12000 })
+        const wait = () => expect(button('点选元素')).toBeEnabled({ timeout: qa ? 18000 : 12000 })
+        try { await wait() }
+        catch (error) {
+          // Only a failed document transport can acquire a replacement grant.
+          // Authorization failures and missing editor scripts must fail the gate.
+          if (!qa || !loads.some(x => x.startsWith('document failed '))) throw error
+          console.warn('Reconnecting private preview after failed document',loads)
+          loads.length = 0
+          await button('返回').click()
+          await button('查看').click()
+          await wait()
+        }
+        loads.length = 0
       } catch (e) {
         console.error('Private preview responses', loads, 'child frames', page.frames().length - 1)
         throw e
@@ -152,7 +173,8 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     const guestOrigin = new URL(shared).origin
     expect(guestOrigin).not.toBe(origin)
     expect((await guest.goto(guestOrigin))?.status()).toBe(403)
-    await guest.goto(shared)
+    try { await guest.goto(shared) }
+    catch { throw new Error('Public preview navigation failed') }
     await expect(guest.getByText('沿途探索')).toBeVisible()
     await expect(guest.locator('script[src*="pick.js"]')).toHaveCount(0)
     expect(await guest.content()).not.toContain('threadline-element')

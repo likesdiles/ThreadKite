@@ -24,7 +24,10 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private val stations by lazy { Stations(this) }
     private lateinit var profile: Profile
-    private val prefs get() = profile.prefs
+    private val prefs
+        get() = profile.prefs
+
+    private val displayPrefs by lazy { getSharedPreferences("display", MODE_PRIVATE) }
     private val lock by lazy { AppLock(this) }
     private lateinit var shield: LinearLayout
     private var pendingLaunch: Intent? = null
@@ -35,9 +38,14 @@ class MainActivity : Activity() {
     private var incoming: Intent? = null
     private var shareText: String? = null
     private var nightMode = false
-    private val dark get() = resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val surface get() = if (dark) Color.rgb(31,33,46) else Color.WHITE
+    private val dark
+        get() =
+            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                Configuration.UI_MODE_NIGHT_YES
+
+    private val surface
+        get() = if (dark) Color.rgb(31, 33, 46) else Color.WHITE
+
     private var link: Link? = null
     private var web: WebView? = null
     private val documents = DocumentSave(this)
@@ -60,15 +68,27 @@ class MainActivity : Activity() {
     private val soundRows = linkedMapOf<String, TextView>()
     private val channelButtons = linkedMapOf<String, Button>()
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
-    private val good get() = if (dark) Color.rgb(101,214,174) else Color.rgb(10, 120, 88)
-    private val warning get() = if (dark) Color.rgb(255,176,128) else Color.rgb(165, 74, 12)
+    private val good
+        get() = if (dark) Color.rgb(101, 214, 174) else Color.rgb(10, 120, 88)
+
+    private val warning
+        get() = if (dark) Color.rgb(255, 176, 128) else Color.rgb(165, 74, 12)
+
     private var panel: ScrollView? = null
     private var resumed = false
     private var pairing = false
-    private val ink get() = if (dark) Color.rgb(237,238,248) else Color.rgb(28, 30, 52)
-    private val accent get() = if (dark) Color.rgb(181,177,255) else getColor(R.color.kite_indigo)
-    private val muted get() = if (dark) Color.rgb(181,186,209) else Color.rgb(86, 95, 117)
-    private val bg get() = if (dark) Color.rgb(17,19,28) else Color.rgb(246, 247, 252)
+    private val ink
+        get() = if (dark) Color.rgb(237, 238, 248) else Color.rgb(28, 30, 52)
+
+    private val accent
+        get() = if (dark) Color.rgb(181, 177, 255) else getColor(R.color.kite_indigo)
+
+    private val muted
+        get() = if (dark) Color.rgb(181, 186, 209) else Color.rgb(86, 95, 117)
+
+    private val bg
+        get() = if (dark) Color.rgb(17, 19, 28) else Color.rgb(246, 247, 252)
+
     private val main = Handler(Looper.getMainLooper())
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -82,9 +102,14 @@ class MainActivity : Activity() {
     private fun LinearLayout.add(v: View, gap: Int = 0, height: Int = -2) {
         addView(
             v,
-            LinearLayout.LayoutParams(-1, if (height > 0) dp(height) else height).apply {
-                topMargin = dp(gap)
-            },
+            LinearLayout.LayoutParams(
+                    -1,
+                    if (height > 0) {
+                        v.minimumHeight = dp(height)
+                        -2
+                    } else height,
+                )
+                .apply { topMargin = dp(gap) },
         )
     }
 
@@ -146,6 +171,10 @@ class MainActivity : Activity() {
         scroll.setBackgroundColor(bg)
         val body = LinearLayout(this)
         body.orientation = LinearLayout.VERTICAL
+        scroll.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val margin = maxOf(dp(22), (right - left - dp(580)) / 2)
+            if (body.paddingLeft != margin) body.setPadding(margin, dp(12), margin, dp(30))
+        }
         body.setPadding(dp(22), dp(12), dp(22), dp(30))
         scroll.addView(body)
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
@@ -186,10 +215,39 @@ class MainActivity : Activity() {
         profile = Profile(this)
         shield = LinearLayout(this)
         styleShield()
-        setContentView(FrameLayout(this).apply { addView(root); addView(shield) })
+        setContentView(
+            FrameLayout(this).apply {
+                addView(root)
+                addView(shield)
+            }
+        )
         privacy()
         if (Build.VERSION.SDK_INT >= 33)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val current = profile
+            Thread {
+                    runCatching {
+                        val exit =
+                            getSystemService(ActivityManager::class.java)
+                                .getHistoricalProcessExitReasons(packageName, 0, 1)
+                                .firstOrNull()
+                        if (exit != null && exit.timestamp > current.prefs.getLong("exitTime", 0)) {
+                            val reason =
+                                when (exit.reason) {
+                                    ApplicationExitInfo.REASON_CRASH,
+                                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "上次运行异常退出"
+                                    ApplicationExitInfo.REASON_LOW_MEMORY -> "系统内存不足，进程已回收"
+                                    ApplicationExitInfo.REASON_ANR -> "上次运行无响应"
+                                    else -> ""
+                                }
+                            if (reason.isNotEmpty()) current.record(reason)
+                            current.prefs.edit().putLong("exitTime", exit.timestamp).apply()
+                        }
+                    }
+                }
+                .start()
+        }
         pendingLaunch = intent
         if (!lock.locked) resumeContent()
     }
@@ -216,8 +274,9 @@ class MainActivity : Activity() {
         root.setBackgroundColor(bg)
         styleShield()
         if (Build.VERSION.SDK_INT >= 30) {
-            val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            val light =
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
         }
         if (panel != null && !pairingPage) {
@@ -284,6 +343,23 @@ class MainActivity : Activity() {
         val next = pendingLaunch ?: return
         pendingLaunch = null
         if (link == null) link = profile.read()
+        val slot = next.getStringExtra("slot")
+        if (
+            slot != null &&
+                slot != profile.slot &&
+                slot in stations.saved() &&
+                next.action in listOf("quota", "thread", "recent", "settings", "project")
+        ) {
+            val target = Profile(this, slot)
+            val saved = target.read()
+            if (saved != null && next.getStringExtra("device") == saved.id) {
+                guarded {
+                    changeSite(target, saved, null)
+                    launch(next)
+                }
+                return
+            }
+        }
         if (next.action == Intent.ACTION_SEND || next.action == Intent.ACTION_SEND_MULTIPLE) {
             acceptShare(next)
             setIntent(Intent(this, MainActivity::class.java))
@@ -311,6 +387,13 @@ class MainActivity : Activity() {
             recent()
             return
         }
+        if (intent.action == "project" && intent.getStringExtra("device") == link?.id) {
+            val id = intent.getStringExtra("project").orEmpty()
+            if (id.matches(Regex("[a-zA-Z0-9_-]{1,128}"))) {
+                guarded { workspace(reload = true, project = id) }
+                return
+            }
+        }
         if (intent.action == "settings") {
             settings()
             return
@@ -326,12 +409,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         if (lock.locked) unlock()
-        if (
-            link != null &&
-                prefs.getBoolean("enabled", false) &&
-                getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        )
-            startMonitor()
+        Recovery.sync(this)
         scheduleRefresh()
     }
 
@@ -350,7 +428,16 @@ class MainActivity : Activity() {
         object : Runnable {
             override fun run() {
                 refresh()
-                main.postDelayed(this, 1500)
+                if (resumed && panel != null)
+                    main.postDelayed(
+                        this,
+                        when {
+                            checking() -> 800L
+                            diagnostics != null || inbox != null -> 3000L
+                            prefs.getString("connection", "").orEmpty().startsWith("已连接") -> 10000L
+                            else -> 2500L
+                        },
+                    )
             }
         }
 
@@ -372,7 +459,7 @@ class MainActivity : Activity() {
             else if (!system) "系统通知未授权"
             else if (enabled) {
                 val current = prefs.getString("connection", "正在连接").orEmpty()
-                if (current.startsWith("已连接") && System.currentTimeMillis() - last !in 0L..30000L)
+                if (current.startsWith("已连接") && System.currentTimeMillis() - last !in 0L..45000L)
                     "心跳超时"
                 else current
             } else "后台连接已关闭"
@@ -443,16 +530,14 @@ class MainActivity : Activity() {
             systemNotifications()
             return
         }
-        if (
-            reminders.current("checks")?.importance == NotificationManager.IMPORTANCE_NONE
-        ) {
+        if (reminders.current("checks")?.importance == NotificationManager.IMPORTANCE_NONE) {
             channelSettings("checks")
             return
         }
         if (
             !prefs.getBoolean("enabled", false) ||
                 !prefs.getString("connection", "").orEmpty().startsWith("已连接") ||
-                System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..30000L
+                System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..45000L
         ) {
             say("请先开启后台通知并等待连接")
             return
@@ -530,7 +615,14 @@ class MainActivity : Activity() {
                 }
             box.add(field, 14, 50)
             box.add(button("连接电脑") { confirmPair(field.text.toString()) }, 8, 49)
-            add(text("同一 Wi-Fi 下，原生应用需要系统信任的 HTTPS 证书。若电脑使用局域网自签证书，请在核对指纹后用支持该证书的浏览器连接。", 14, muted), 16)
+            add(
+                text(
+                    "同一 Wi-Fi 下，原生应用需要系统信任的 HTTPS 证书。若电脑使用局域网自签证书，请在核对指纹后用支持该证书的浏览器连接。",
+                    14,
+                    muted,
+                ),
+                16,
+            )
             add(text("邀请仅可使用一次，5 分钟内有效。请只连接自己信任的站点。", 13, muted), 16)
         }
     }
@@ -557,7 +649,13 @@ class MainActivity : Activity() {
             readPicker(callback, data, screenshot)
         }
     }
-    private fun readPicker(callback: ValueCallback<Array<Uri>>, data: Intent, image: Boolean, shared: Boolean = false) {
+
+    private fun readPicker(
+        callback: ValueCallback<Array<Uri>>,
+        data: Intent,
+        image: Boolean,
+        shared: Boolean = false,
+    ) {
         // Cloud-backed providers can block even for a size query.
         pickerIO.execute {
             val files = runCatching { selectedFiles(data, image) }.getOrNull()
@@ -568,8 +666,11 @@ class MainActivity : Activity() {
                     callback.onReceiveValue(null)
                     return@post
                 }
-                if (files == null) say(if (image) "请选取 12 MiB 以内的 PNG、JPEG 或 WebP 图片" else
-                    "请选择最多 8 个可读取的文件，单个不超过 512 MiB，合计不超过 1 GiB。云文件请先保存到本机。")
+                if (files == null)
+                    say(
+                        if (image) "请选取 12 MiB 以内的 PNG、JPEG 或 WebP 图片"
+                        else "请选择最多 8 个可读取的文件，单个不超过 512 MiB，合计不超过 1 GiB。云文件请先保存到本机。"
+                    )
                 callback.onReceiveValue(files)
                 if (shared && files != null && data === incoming) {
                     incoming = null
@@ -594,14 +695,16 @@ class MainActivity : Activity() {
             val mime = contentResolver.getType(uri)
             if (image) require(mime in WorkspacePolicy.imageTypes)
             require(mime != android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
-            val size = requireNotNull(contentResolver.openAssetFileDescriptor(uri, "r")).use { fd ->
-                if (fd.length >= 0) fd.length else {
-                    val field = android.provider.OpenableColumns.SIZE
-                    contentResolver.query(uri, arrayOf(field), null, null, null)?.use { c ->
-                        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
-                    } ?: -1L
+            val size =
+                requireNotNull(contentResolver.openAssetFileDescriptor(uri, "r")).use { fd ->
+                    if (fd.length >= 0) fd.length
+                    else {
+                        val field = android.provider.OpenableColumns.SIZE
+                        contentResolver.query(uri, arrayOf(field), null, null, null)?.use { c ->
+                            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+                        } ?: -1L
+                    }
                 }
-            }
             require(WorkspacePolicy.validSize(size, total, image))
             total += size
         }
@@ -659,9 +762,7 @@ class MainActivity : Activity() {
                             pairing = false
                             if (!isDestroyed)
                                 work
-                                    .onSuccess {
-                                        changeSite(it.first, it.second, replaceSlot)
-                                    }
+                                    .onSuccess { changeSite(it.first, it.second, replaceSlot) }
                                     .onFailure {
                                         say(
                                             if (it is Denied) "邀请已用过、过期或设备时间不准，请生成新邀请"
@@ -695,7 +796,7 @@ class MainActivity : Activity() {
         if (reconnect) service.action = "reconnect"
         runCatching { startForegroundService(service) }
             .onFailure {
-                if (!reconnect) prefs.edit().putBoolean("enabled", false).apply()
+                prefs.edit().putString("connection", "系统暂时限制后台启动").apply()
                 say("系统未允许启动后台服务，请返回应用后重试")
             }
         refresh()
@@ -712,14 +813,9 @@ class MainActivity : Activity() {
     }
 
     private fun stopMonitor() {
-        prefs
-            .edit()
-            .putBoolean("enabled", false)
-            .remove("epoch")
-            .remove("after")
-            .remove("connection")
-            .apply()
-        stopService(Intent(this, Monitor::class.java))
+        profile.stopNotices()
+        StatusWidget.refresh(this)
+        Recovery.sync(this)
         refresh()
     }
 
@@ -737,6 +833,7 @@ class MainActivity : Activity() {
             add(text("最近提醒", 27, ink, true), 22)
             add(text("仅在本机保留 24 小时内的 32 个会话。待处理提醒优先，当前状态以会话为准。", 14, muted), 6)
             add(button("返回连接设置") { settings() }, 12, 46)
+            add(button("通知与断线记录") { deliveryLog() }, 8, 46)
             inbox =
                 LinearLayout(this@MainActivity).also {
                     it.orientation = LinearLayout.VERTICAL
@@ -774,10 +871,11 @@ class MainActivity : Activity() {
                             text(stamp(item.at) + "  ·  会话 " + item.thread.takeLast(6), 14, muted),
                             5,
                         )
+                        if (item.receipt.isNotBlank()) row.add(text(item.receipt, 14, muted), 4)
                         row.isFocusable = true
                         row.setOnClickListener {
                             nm.cancel(
-                                "task:" + item.thread,
+                                profile.tag("task:" + item.thread),
                                 if (item.channel == "requests") 2 else 3,
                             )
                             workspace(item.thread)
@@ -791,7 +889,11 @@ class MainActivity : Activity() {
                                 .setNegativeButton("取消", null)
                                 .setPositiveButton("清空") { _, _ ->
                                     profile.clearRecent()
-                                    channels.keys.forEach { nm.cancel("summary:" + it, 4) }
+                                    StatusWidget.refresh(this@MainActivity)
+                                    prefs.edit().remove("delivery").apply()
+                                    channels.keys.forEach {
+                                        nm.cancel(profile.tag("summary:" + it), 4)
+                                    }
                                     refreshRecent()
                                 }
                                 .present()
@@ -830,7 +932,10 @@ class MainActivity : Activity() {
         val checked = BooleanArray(keys.size) { reminders.suggested(keys[it]) }
         AlertDialog.Builder(this)
             .setTitle("选择使用加强提醒的类别")
-            .setMultiChoiceItems(keys.map { channels.getValue(it) }.toTypedArray(), checked) { _, i, on ->
+            .setMultiChoiceItems(keys.map { channels.getValue(it) }.toTypedArray(), checked) {
+                _,
+                i,
+                on ->
                 checked[i] = on
             }
             .setNegativeButton("取消", null)
@@ -851,7 +956,10 @@ class MainActivity : Activity() {
             soundInfo = text("").also { info.add(it) }
             info.add(text("点击类别调整铃声和振动。测试仅在本机显示，连续提醒可能被系统减弱。", 14, muted), 8)
             if (reminders.legacy.isNotEmpty()) {
-                info.add(text("升级后保留原设置。选中的类别将使用新的系统通知类别，取消勾选可切回原类别。已关闭的类别不会切换。此选择对所有站点生效。", 14, muted), 10)
+                info.add(
+                    text("升级后保留原设置。选中的类别将使用新的系统通知类别，取消勾选可切回原类别。已关闭的类别不会切换。此选择对所有站点生效。", 14, muted),
+                    10,
+                )
                 info.add(button("选择加强提醒", true) { chooseReminders() }, 12, 48)
             }
             for ((key, title) in channels) {
@@ -862,20 +970,42 @@ class MainActivity : Activity() {
                 group.add(row, 0, 48)
                 soundRows[key] = text("", 14, muted).also { group.add(it, 2) }
                 if (key != "connection") {
-                    val testTitle = when (key) {
-                        "checks" -> "测试连接提醒"
-                        "quota" -> "测试额度提醒"
-                        else -> "测试" + title
-                    }
-                    group.add(button(testTitle) {
-                        when {
-                            !nm.areNotificationsEnabled() -> systemNotifications()
-                            !prefs.getBoolean(key, true) -> say("请先在「任务提醒」中开启此类别")
-                            reminders.current(key)?.importance == NotificationManager.IMPORTANCE_NONE ->
-                                channelSettings(key)
-                            else -> say(reminders.preview(key))
+                    val testTitle =
+                        when (key) {
+                            "checks" -> "测试连接提醒"
+                            "quota" -> "测试额度提醒"
+                            else -> "测试" + title
                         }
-                    }, 8, 48)
+                    group.add(
+                        button(testTitle) {
+                            when {
+                                !nm.areNotificationsEnabled() -> systemNotifications()
+                                !prefs.getBoolean(key, true) -> say("请先在「任务提醒」中开启此类别")
+                                reminders.current(key)?.importance ==
+                                    NotificationManager.IMPORTANCE_NONE -> channelSettings(key)
+                                else -> say(reminders.preview(key))
+                            }
+                        },
+                        8,
+                        48,
+                    )
+                    group.add(
+                        button("振动模式") {
+                            val options = reminders.patterns.keys.toTypedArray()
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("$title · 振动模式")
+                                .setSingleChoiceItems(options, reminders.pattern(key)) { dialog, i
+                                    ->
+                                    if (!reminders.choosePattern(key, i)) say("请在系统中检查通知类别是否已开启")
+                                    dialog.dismiss()
+                                    refreshSounds()
+                                }
+                                .setNegativeButton("取消", null)
+                                .present()
+                        },
+                        6,
+                        46,
+                    )
                 }
             }
             add(button("系统通知设置") { systemNotifications() }, 14, 48)
@@ -891,18 +1021,118 @@ class MainActivity : Activity() {
         for ((key, row) in soundRows) {
             val channel = reminders.current(key)
             val disabled = key != "connection" && !prefs.getBoolean(key, true)
-            val mode = when {
-                key !in reminders.legacy -> ""
-                reminders.selected(key) -> "加强 · "
-                else -> "原类别 · "
-            }
-            val state = if (disabled) "当前站点已关闭此类任务提醒"
-                else mode + reminders.describe(channel, defaultMuted)
+            val mode =
+                when {
+                    key !in reminders.legacy -> ""
+                    reminders.selected(key) -> "加强 · "
+                    else -> "原类别 · "
+                }
+            val state =
+                if (disabled) "当前站点已关闭此类任务提醒" else mode + reminders.describe(channel, defaultMuted)
             if (row.text != state) row.text = state
-            row.setTextColor(if (disabled || channel?.importance == NotificationManager.IMPORTANCE_NONE ||
-                (key != "connection" && (channel == null || channel.importance < NotificationManager.IMPORTANCE_DEFAULT ||
-                    channel.sound == null || !channel.shouldVibrate()))) warning else muted)
+            row.setTextColor(
+                if (
+                    disabled ||
+                        channel?.importance == NotificationManager.IMPORTANCE_NONE ||
+                        (key != "connection" &&
+                            (channel == null ||
+                                channel.importance < NotificationManager.IMPORTANCE_DEFAULT ||
+                                channel.sound == null ||
+                                !channel.shouldVibrate()))
+                )
+                    warning
+                else muted
+            )
         }
+    }
+
+    private fun deliveryLog() {
+        val rows =
+            prefs.getString("delivery", "").orEmpty().lines().mapNotNull {
+                val time = it.substringBefore('|').toLongOrNull() ?: return@mapNotNull null
+                if (System.currentTimeMillis() - time !in 0L..Alerts.lifetime) null
+                else stamp(time) + "  " + it.substringAfter('|')
+            }
+        AlertDialog.Builder(this)
+            .setTitle("通知与断线记录")
+            .setMessage(
+                "本机保留 24 小时内最近 50 条。提交系统后，能否响铃仍由系统决定。\n\n" +
+                    rows.joinToString("\n\n").ifBlank { "暂无记录" }
+            )
+            .setNeutralButton("清空") { _, _ -> prefs.edit().remove("delivery").apply() }
+            .setPositiveButton("关闭", null)
+            .present()
+    }
+
+    private fun scheduleSettings() {
+        val box =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(22), dp(10), dp(22), dp(16))
+            }
+        fun choose(
+            label: String,
+            values: List<Int>,
+            selected: Int,
+            format: (Int) -> String,
+        ): () -> Int {
+            box.add(text(label, 14, muted), 10)
+            val spinner = Spinner(this)
+            spinner.adapter =
+                ArrayAdapter(
+                    this,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    values.map(format),
+                )
+            spinner.setSelection(values.indexOf(selected).coerceAtLeast(0))
+            box.add(spinner, 2, 48)
+            return { values[spinner.selectedItemPosition] }
+        }
+        val count =
+            choose("新审批和提问的重复次数", (0..5).toList(), prefs.getInt("repeats", 0)) {
+                if (it == 0) "不重复" else "$it 次"
+            }
+        val interval =
+            choose("间隔", listOf(1, 3, 5, 10, 15, 30, 60), prefs.getInt("interval", 5)) { "$it 分钟" }
+        fun hour(label: String, key: String) =
+            choose(label, (-1..23).toList(), prefs.getInt(key, -1)) {
+                if (it < 0) "关闭" else "%02d:00".format(it)
+            }
+        val start = hour("免打扰开始", "quietStart")
+        val end = hour("结束", "quietEnd")
+        box.add(text("按手机本地时间计算，可跨午夜。免打扰期间仅保留记录。已解决的请求不会继续提醒。", 14, muted), 8)
+        AlertDialog.Builder(this)
+            .setTitle("重复提醒与免打扰")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                if ((start() < 0) != (end() < 0) || start() >= 0 && start() == end()) {
+                    say("请同时选择不同的起止时间，或同时关闭")
+                    return@setPositiveButton
+                }
+                prefs
+                    .edit()
+                    .putInt("repeats", count())
+                    .putInt("interval", interval())
+                    .putInt("quietStart", start())
+                    .putInt("quietEnd", end())
+                    .apply()
+                profile
+                    .recent()
+                    .filter { it.channel == "requests" }
+                    .forEach { e ->
+                        profile.changeAlert(e.thread, e.at) {
+                            ReminderSchedule.next(
+                                it,
+                                System.currentTimeMillis(),
+                                interval(),
+                                count(),
+                            )
+                        }
+                    }
+                if (prefs.getBoolean("enabled", false)) startMonitor(true)
+            }
+            .present()
     }
 
     private fun diagnose() {
@@ -928,7 +1158,22 @@ class MainActivity : Activity() {
                 14,
                 48,
             )
-            add(text("OPPO 用户请检查「耗电管理」里的后台活动权限和自启动设置。系统可能在锁屏后限制网络。", 14, muted), 12)
+            val hint =
+                when (Build.MANUFACTURER.lowercase()) {
+                    "oppo",
+                    "realme",
+                    "oneplus" -> "请检查「耗电管理」的后台活动和自启动。"
+                    "xiaomi",
+                    "redmi",
+                    "poco" -> "请检查自启动、应用智能省电和锁屏清理。"
+                    "huawei",
+                    "honor" -> "请检查「应用启动管理」的自启动、关联启动和后台活动。"
+                    "vivo",
+                    "iqoo" -> "请检查「后台耗电管理」和自启动。"
+                    else -> "请检查应用的电池用量和后台活动权限。"
+                }
+            add(text("${Build.MANUFACTURER} · $hint 系统强行停止应用后需手动打开。", 14, muted), 12)
+            add(button("通知与断线记录") { deliveryLog() }, 10, 48)
             val system = card()
             system.add(text("系统通知类别", 16, ink, true))
             system.add(button("声音与振动") { sounds() }, 8, 48)
@@ -960,6 +1205,11 @@ class MainActivity : Activity() {
             val elapsed = prefs.getLong("recoveryMs", -1)
             if (elapsed >= 0)
                 lines.add("恢复用时  " + if (elapsed < 1000) "$elapsed ms" else "${elapsed / 1000} 秒")
+        }
+        val latency = prefs.getLong("latency", -1L)
+        if (latency >= 0) {
+            val quality = if (latency < 200) "良好" else if (latency < 700) "一般" else "偏慢"
+            lines.add("最近连接往返  $latency ms · $quality")
         }
         if (gap > 0) lines.add("可能漏收  " + stamp(gap))
         lines.add("省电模式  " + if (pm.isPowerSaveMode) "开启" else "关闭")
@@ -996,7 +1246,46 @@ class MainActivity : Activity() {
             add(button("打开会话", true) { workspace() }, 18, 52)
             add(button("电脑与站点") { sites() }, 10, 46)
             add(button("版本与更新") { updates(current) }, 8, 46)
-            add(button("应用锁  ·  " + if (lock.enabled) "已开启" else "未开启") { lock.toggle { privacy(); settings() } }, 8, 46)
+            add(
+                button("工作区字号  ·  ${displayPrefs.getInt("zoom",100)}%") {
+                    val sizes = listOf(85, 100, 115, 130, 150)
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("工作区字号")
+                        .setItems(sizes.map { "$it%" }.toTypedArray()) { _, i ->
+                            displayPrefs.edit().putInt("zoom", sizes[i]).apply()
+                            web?.settings?.textZoom = sizes[i]
+                            settings()
+                        }
+                        .present()
+                },
+                8,
+                46,
+            )
+            add(
+                button("代码字号  ·  ${displayPrefs.getInt("codeSize",14)} sp") {
+                    val sizes = listOf(12, 14, 16, 18, 20)
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("代码字号")
+                        .setItems(sizes.map { "$it sp" }.toTypedArray()) { _, i ->
+                            displayPrefs.edit().putInt("codeSize", sizes[i]).apply()
+                            web?.let { styleCode(it) }
+                            settings()
+                        }
+                        .present()
+                },
+                8,
+                46,
+            )
+            add(
+                button("应用锁  ·  " + if (lock.enabled) "已开启" else "未开启") {
+                    lock.toggle {
+                        privacy()
+                        settings()
+                    }
+                },
+                8,
+                46,
+            )
             if (prefs.getString("role", "") != "reader") {
                 startButton =
                     button("") {
@@ -1021,8 +1310,11 @@ class MainActivity : Activity() {
                 val events = card()
                 events.add(text("任务提醒", 15, muted, true))
 
-                for ((key, title) in
-                    listOf("requests" to "审批与提问", "errors" to "任务失败", "results" to "本轮结束")) {
+                val eventsForRole =
+                    mutableListOf("requests" to "审批与提问", "errors" to "任务失败", "results" to "本轮结束")
+                if (prefs.getString("role", "") == "owner")
+                    eventsForRole.add("quota" to "接收已订阅的额度通知")
+                for ((key, title) in eventsForRole) {
                     val toggle =
                         Switch(this@MainActivity).apply {
                             text = title
@@ -1031,11 +1323,14 @@ class MainActivity : Activity() {
                             isChecked = prefs.getBoolean(key, true)
                             setOnCheckedChangeListener { _, v ->
                                 prefs.edit().putBoolean(key, v).apply()
+                                if (key == "requests" && prefs.getBoolean("enabled", false))
+                                    startMonitor(true)
                             }
                         }
                     events.add(toggle, 0, 48)
                 }
-                add(text("后台连接有一条常驻通知。若锁屏提醒延迟，请先查看连接诊断和电池限制。", 14, muted), 14)
+                add(button("重复提醒与免打扰") { scheduleSettings() }, 10, 48)
+                add(text("各站点共用一条常驻通知。已开启的连接会在设备重启解锁或升级后尝试恢复。", 14, muted), 14)
             } else add(text("只读设备可查看会话，不接收任务通知。", 14, muted), 14)
             add(
                 button("清除所有站点与本机数据") {
@@ -1062,145 +1357,337 @@ class MainActivity : Activity() {
         view.evaluateJavascript("window.threadKiteState?.dirty ?? true") { result ->
             if (isDestroyed || lock.locked || view !== web) return@evaluateJavascript
             if (result == "false") next()
-            else AlertDialog.Builder(this)
-                .setTitle("离开当前会话？")
-                .setMessage("未发送的附件和截图不会保留，当前传输会中断。文字草稿已在此站点本地保存。")
-                .setNegativeButton("留在这里") { _, _ -> workspace() }
-                .setPositiveButton("继续") { _, _ -> if (view === web && !lock.locked) next() }
-                .present()
+            else
+                AlertDialog.Builder(this)
+                    .setTitle("离开当前会话？")
+                    .setMessage("未发送的附件和截图不会保留，当前传输会中断。文字草稿已在此站点本地保存。")
+                    .setNegativeButton("留在这里") { _, _ -> workspace() }
+                    .setPositiveButton("继续") { _, _ -> if (view === web && !lock.locked) next() }
+                    .present()
         }
+    }
+
+    private fun pinProject() {
+        val site = link ?: return
+        val shortcuts = getSystemService(android.content.pm.ShortcutManager::class.java)
+        if (!shortcuts.isRequestPinShortcutSupported) {
+            say("当前桌面不支持固定快捷方式")
+            return
+        }
+        Thread {
+                val choices =
+                    runCatching {
+                            val array =
+                                site.call("home").getJSONObject("value").getJSONArray("projects")
+                            List(array.length()) { array.getJSONObject(it) }
+                                .filter {
+                                    it.optString("id").matches(Regex("[a-zA-Z0-9_-]{1,128}"))
+                                }
+                        }
+                        .getOrDefault(emptyList())
+                runOnUiThread {
+                    if (!resumed || lock.locked || isDestroyed || site !== link)
+                        return@runOnUiThread
+                    if (choices.isEmpty()) {
+                        say("当前站点没有可固定的项目")
+                        return@runOnUiThread
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("选择项目，名称将在桌面显示")
+                        .setItems(choices.map { it.optString("name") }.toTypedArray()) { _, i ->
+                            val item = choices[i]
+                            val id = item.getString("id")
+                            val intent =
+                                Intent(this, MainActivity::class.java)
+                                    .setAction("project")
+                                    .putExtra("slot", profile.slot)
+                                    .putExtra("device", site.id)
+                                    .putExtra("project", id)
+                            runCatching {
+                                    val shortcut =
+                                        android.content.pm.ShortcutInfo.Builder(
+                                                this,
+                                                profile.slot + "-" + id,
+                                            )
+                                            .setShortLabel(item.getString("name"))
+                                            .setIcon(
+                                                android.graphics.drawable.Icon.createWithResource(
+                                                    this,
+                                                    R.mipmap.ic_launcher,
+                                                )
+                                            )
+                                            .setIntent(intent)
+                                            .build()
+                                    shortcuts.requestPinShortcut(shortcut, null)
+                                }
+                                .onFailure { say("无法固定项目，请检查桌面设置") }
+                        }
+                        .present()
+                }
+            }
+            .start()
     }
 
     private fun sites() {
         val here = profile.slot
-        val options = stations.saved().mapNotNull { slot ->
-            val saved = Profile(this, slot)
-            saved.read()?.let { saved to it }
-        }
-        val names = options.map { (saved, site) ->
-            (if (saved.slot == here) "当前  " else "") + site.origin + "  ·  " + site.id.takeLast(4)
-        } + listOf("添加电脑或站点", "重新配对当前站点", "移除当前站点")
-        AlertDialog.Builder(this).setTitle("仅当前站点接收后台通知")
+        val options =
+            stations.saved().mapNotNull { slot ->
+                val saved = Profile(this, slot)
+                saved.read()?.let { saved to it }
+            }
+        val names =
+            options.map { (saved, site) ->
+                (if (saved.slot == here) "当前  " else "") +
+                    site.origin +
+                    "  ·  " +
+                    site.id.takeLast(4) +
+                    if (saved.slot in stations.enabled()) " · 后台已开启" else ""
+            } + listOf("添加电脑或站点", "重新配对当前站点", "移除当前站点", "固定常用项目到桌面")
+        AlertDialog.Builder(this)
+            .setTitle("各站点可分别开启后台通知")
             .setItems(names.toTypedArray()) { _, i ->
                 when (i) {
+                    options.size + 3 -> pinProject()
                     options.size -> guarded { pairScreen() }
                     options.size + 1 -> guarded { pairScreen(true) }
-                    options.size + 2 -> AlertDialog.Builder(this).setTitle("移除本机的当前站点？")
-                        .setMessage("会清除该站点的本机凭据。请同时在电脑端撤销此设备。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("移除") { _, _ -> guarded {
-                            val other = options.firstOrNull { it.first.slot != here }
-                            if (other != null) changeSite(other.first, other.second, here)
-                            else {
-                                disconnectSite()
-                                stations.remove(here)
-                                profile = Profile(this)
-                                link = null
-                                pairScreen()
+                    options.size + 2 ->
+                        AlertDialog.Builder(this)
+                            .setTitle("移除本机的当前站点？")
+                            .setMessage("会清除该站点的本机凭据。请同时在电脑端撤销此设备。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("移除") { _, _ ->
+                                guarded {
+                                    val other = options.firstOrNull { it.first.slot != here }
+                                    if (other != null) changeSite(other.first, other.second, here)
+                                    else {
+                                        disconnectSite()
+                                        stopMonitor()
+                                        stations.remove(here)
+                                        profile = Profile(this)
+                                        link = null
+                                        pairScreen()
+                                    }
+                                }
                             }
-                        } }.present()
+                            .present()
                     else -> {
                         val (saved, site) = options[i]
                         if (saved.slot == here) workspace()
                         else guarded { changeSite(saved, site, null) }
                     }
                 }
-            }.setNegativeButton("关闭", null).present()
+            }
+            .setNegativeButton("关闭", null)
+            .present()
     }
 
     private fun disconnectSite() {
-        stopService(Intent(this, Monitor::class.java))
-        nm.cancelAll()
         incoming = null
         shareText = null
         picker?.onReceiveValue(null)
         picker = null
         documents.detach()
-        web?.let { root.removeView(it); it.destroy() }
+        web?.let {
+            root.removeView(it)
+            it.destroy()
+        }
         web = null
     }
 
     private fun changeSite(saved: Profile, site: Link, replacing: String?) {
         val first = link == null
         if (!first) disconnectSite()
+        if (replacing != null) stopMonitor()
         stations.activate(saved.slot, replacing)
         profile = saved
         link = site
         settings()
-        main.postDelayed({
-            if (resumed && profile === saved && prefs.getBoolean("enabled", false) &&
-                nm.areNotificationsEnabled()) startMonitor()
-        }, 350)
+        Recovery.sync(this)
     }
 
     private fun updates(site: Link) {
-        val installed = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        val signer = installed.signingInfo?.apkContentsSigners?.singleOrNull()?.let {
-            java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) }
-        }
+        val installed =
+            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signer =
+            installed.signingInfo?.apkContentsSigners?.singleOrNull()?.let {
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(it.toByteArray())
+                    .joinToString("") { b -> "%02x".format(b) }
+            }
         val title = "Android " + installed.versionName
         val owner = prefs.getString("role", "") == "owner"
         val note = text(if (owner) "正在检查电脑随附的版本…" else "请联系机主获取相同签名的安装包。")
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(14), dp(22), dp(10))
-            add(note)
-            add(text("本机签名 SHA-256\n" + (signer ?: "未报告"), 12, muted), 12)
-        }
-        val dialog = AlertDialog.Builder(this).setTitle(title)
-            .setView(ScrollView(this).apply { addView(content) })
-            .setNegativeButton("关闭", null).present()
+        val content =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(22), dp(14), dp(22), dp(10))
+                add(note)
+                add(text("本机签名 SHA-256\n" + (signer ?: "未报告"), 12, muted), 12)
+            }
+        val dialog =
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(ScrollView(this).apply { addView(content) })
+                .setNegativeButton("关闭", null)
+                .present()
         if (!owner || !dialog.isShowing) return
         Thread {
-            val health = runCatching { site.call("connection.health").getJSONObject("value") }.getOrNull()
-            runOnUiThread {
-                if (!dialog.isShowing || site !== link || isDestroyed || lock.locked) return@runOnUiThread
-                val apk = health?.optString("android").orEmpty()
-                val matches = signer != null && signer == health?.optString("androidSigner")
-                val changes = health?.optString("androidChanges").orEmpty().take(500)
-                note.text = when {
-                    health == null -> "无法读取版本，请检查电脑连接。"
-                    apk.isBlank() -> "电脑未提供可核对版本的正式 APK。"
-                    !matches -> "随附 Android $apk。签名不同或无法确认，请保留原应用并核对安装来源。"
-                    WorkspacePolicy.newer(apk, installed.versionName.orEmpty()) -> "可升级至 $apk · 签名指纹一致\n$changes"
-                    else -> "随附 Android $apk · 暂无更高版本\n$changes"
-                }
-                if (matches && WorkspacePolicy.newer(apk, installed.versionName.orEmpty())) {
-                    content.add(button("打开设备与通知下载", true) {
-                        dialog.dismiss()
-                        workspace(devices = true)
-                    }, 14, 48)
-                }
-                val releases = health?.optString("releases").orEmpty()
-                if (Regex("https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/latest").matches(releases)) {
-                    val result = text("", 15, ink)
-                    result.visibility = View.GONE
-                    content.add(result, 12)
-                    lateinit var check: Button
-                    check = button("检查 GitHub 上的 Android 版本") {
-                        if (!check.isEnabled) return@button
-                        check.isEnabled = false
-                        check.alpha = .6f
-                        result.visibility = View.VISIBLE
-                        result.text = "电脑正在检查最新正式版…"
-                        Thread {
-                            val version = runCatching { site.call("release.android").getString("value") }.getOrNull()
-                            runOnUiThread {
-                                if (!dialog.isShowing || site !== link || isDestroyed || lock.locked) return@runOnUiThread
-                                check.isEnabled = true
-                                check.alpha = 1f
-                                result.text = WorkspacePolicy.releaseMessage(version, installed.versionName.orEmpty())
-                            }
-                        }.start()
+                val health =
+                    runCatching { site.call("connection.health").getJSONObject("value") }
+                        .getOrNull()
+                runOnUiThread {
+                    if (!dialog.isShowing || site !== link || isDestroyed || lock.locked)
+                        return@runOnUiThread
+                    val apk = health?.optString("android").orEmpty()
+                    val matches = signer != null && signer == health?.optString("androidSigner")
+                    val changes = health?.optString("androidChanges").orEmpty().take(500)
+                    note.text =
+                        when {
+                            health == null -> "无法读取版本，请检查电脑连接。"
+                            apk.isBlank() -> "电脑未提供可核对版本的正式 APK。"
+                            !matches -> "随附 Android $apk。签名不同或无法确认，请保留原应用并核对安装来源。"
+                            WorkspacePolicy.newer(apk, installed.versionName.orEmpty()) ->
+                                "可升级至 $apk · 签名指纹一致\n$changes"
+                            else -> "随附 Android $apk · 暂无更高版本\n$changes"
+                        }
+                    if (matches && WorkspacePolicy.newer(apk, installed.versionName.orEmpty())) {
+                        if (health.has("androidSHA256") && health.has("androidBytes")) {
+                            var verified: Uri? = null
+                            lateinit var install: Button
+                            install =
+                                button("下载并校验安装包", true) {
+                                    val uri = verified
+                                    if (uri == null) {
+                                        install.isEnabled = false
+                                        val screen = this
+                                        Thread {
+                                                val result = runCatching {
+                                                    UpdateProvider.download(
+                                                        applicationContext,
+                                                        site,
+                                                        health,
+                                                    ) { pct ->
+                                                        runOnUiThread {
+                                                            if (dialog.isShowing)
+                                                                install.text = "正在校验下载  $pct%"
+                                                        }
+                                                    }
+                                                }
+                                                screen.runOnUiThread {
+                                                    if (
+                                                        dialog.isShowing &&
+                                                            site === link &&
+                                                            !isDestroyed &&
+                                                            !lock.locked
+                                                    ) {
+                                                        verified = result.getOrNull()
+                                                        install.isEnabled = true
+                                                        install.text =
+                                                            if (verified != null) "交给系统安装"
+                                                            else "重新下载"
+                                                        note.text =
+                                                            if (verified != null)
+                                                                "Android $apk 的文件摘要、签名、包名与版本已核对。请在系统界面确认覆盖安装。"
+                                                            else "下载或校验失败。请检查连接和安装来源。"
+                                                    }
+                                                }
+                                            }
+                                            .start()
+                                    } else if (!packageManager.canRequestPackageInstalls()) {
+                                        runCatching {
+                                                startActivity(
+                                                    Intent(
+                                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                                        Uri.parse("package:$packageName"),
+                                                    )
+                                                )
+                                            }
+                                            .onFailure { say("请在系统设置中允许来自此应用的安装") }
+                                    } else {
+                                        runCatching {
+                                                startActivity(
+                                                    Intent(Intent.ACTION_VIEW)
+                                                        .setDataAndType(
+                                                            uri,
+                                                            "application/vnd.android.package-archive",
+                                                        )
+                                                        .addFlags(
+                                                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                                        )
+                                                )
+                                            }
+                                            .onFailure { say("未找到系统安装器，请从设备与通知下载") }
+                                    }
+                                }
+                            content.add(install, 14, 48)
+                        }
+                        content.add(
+                            button("打开设备与通知下载") {
+                                dialog.dismiss()
+                                workspace(devices = true)
+                            },
+                            14,
+                            48,
+                        )
                     }
-                    content.add(check, 10, 48)
-                    content.add(button("查看更新说明") {
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releases))) }
-                            .onFailure { say("找不到浏览器") }
-                    }, 6, 44)
+                    val releases = health?.optString("releases").orEmpty()
+                    if (
+                        Regex("https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/latest")
+                            .matches(releases)
+                    ) {
+                        val result = text("", 15, ink)
+                        result.visibility = View.GONE
+                        content.add(result, 12)
+                        lateinit var check: Button
+                        check =
+                            button("检查 GitHub 上的 Android 版本") {
+                                if (!check.isEnabled) return@button
+                                check.isEnabled = false
+                                check.alpha = .6f
+                                result.visibility = View.VISIBLE
+                                result.text = "电脑正在检查最新正式版…"
+                                Thread {
+                                        val version =
+                                            runCatching {
+                                                    site.call("release.android").getString("value")
+                                                }
+                                                .getOrNull()
+                                        runOnUiThread {
+                                            if (
+                                                !dialog.isShowing ||
+                                                    site !== link ||
+                                                    isDestroyed ||
+                                                    lock.locked
+                                            )
+                                                return@runOnUiThread
+                                            check.isEnabled = true
+                                            check.alpha = 1f
+                                            result.text =
+                                                WorkspacePolicy.releaseMessage(
+                                                    version,
+                                                    installed.versionName.orEmpty(),
+                                                )
+                                        }
+                                    }
+                                    .start()
+                            }
+                        content.add(check, 10, 48)
+                        content.add(
+                            button("查看更新说明") {
+                                runCatching {
+                                        startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(releases))
+                                        )
+                                    }
+                                    .onFailure { say("找不到浏览器") }
+                            },
+                            6,
+                            44,
+                        )
+                    }
                 }
             }
-        }.start()
+            .start()
     }
 
     // Accept temporary read grants only. Selection still requires a user gesture
@@ -1210,22 +1697,36 @@ class MainActivity : Activity() {
         // An invalid replacement must never offer the previous sender's data.
         incoming = null
         shareText = null
-        val files = runCatching {
-            val items = linkedSetOf<Uri>()
-            if (intent.action == Intent.ACTION_SEND_MULTIPLE)
-                items.addAll(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty())
-            else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { items.add(it) }
-            intent.clipData?.let { clip ->
-                require(clip.itemCount <= WorkspacePolicy.maxFiles)
-                repeat(clip.itemCount) { clip.getItemAt(it).uri?.let(items::add) }
-            }
-            require(items.size <= WorkspacePolicy.maxFiles && items.all { it.scheme == "content" && !it.authority.isNullOrEmpty() })
-            items.toList()
-        }.getOrNull()
+        val files =
+            runCatching {
+                    val items = linkedSetOf<Uri>()
+                    if (intent.action == Intent.ACTION_SEND_MULTIPLE)
+                        items.addAll(
+                            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                        )
+                    else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { items.add(it) }
+                    intent.clipData?.let { clip ->
+                        require(clip.itemCount <= WorkspacePolicy.maxFiles)
+                        repeat(clip.itemCount) { clip.getItemAt(it).uri?.let(items::add) }
+                    }
+                    require(
+                        items.size <= WorkspacePolicy.maxFiles &&
+                            items.all { it.scheme == "content" && !it.authority.isNullOrEmpty() }
+                    )
+                    items.toList()
+                }
+                .getOrNull()
         if (files.isNullOrEmpty()) {
-            val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim() }.getOrNull().orEmpty()
-            if (files == null || text.isEmpty() || text.toByteArray().size > 32000 ||
-                Regex("[a-fA-F0-9]{32}\\.[a-fA-F0-9]{64}").containsMatchIn(text)) {
+            val text =
+                runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim() }
+                    .getOrNull()
+                    .orEmpty()
+            if (
+                files == null ||
+                    text.isEmpty() ||
+                    text.toByteArray().size > 32000 ||
+                    Regex("[a-fA-F0-9]{32}\\.[a-fA-F0-9]{64}").containsMatchIn(text)
+            ) {
                 say("请选择不超过 8 个本机文件或一段普通文字")
                 return
             }
@@ -1240,31 +1741,54 @@ class MainActivity : Activity() {
 
     private fun shareHint() {
         val count = incoming?.clipData?.itemCount ?: if (shareText != null) -1 else 0
-        web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('threadkite-share',{detail:$count}))", null)
+        web?.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('threadkite-share',{detail:$count}))",
+            null,
+        )
     }
 
     private fun importText(view: WebView) {
         val value = shareText ?: return
-        AlertDialog.Builder(this).setTitle("添加到当前站点的草稿？")
+        AlertDialog.Builder(this)
+            .setTitle("添加到当前站点的草稿？")
             .setMessage(link?.origin + "\n\n" + value.take(160))
             .setNegativeButton("取消", null)
             .setPositiveButton("添加") { _, _ ->
                 if (web === view && !lock.locked && shareText == value) {
-                    view.evaluateJavascript("window.dispatchEvent(new CustomEvent('threadkite-text',{detail:" +
-                        JSONObject.quote(value) + "}))", null)
+                    view.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('threadkite-text',{detail:" +
+                            JSONObject.quote(value) +
+                            "}))",
+                        null,
+                    )
                     shareText = null
                     shareHint()
                 }
-            }.present()
+            }
+            .present()
     }
 
-    private fun workspace(thread: String? = null, usage: Boolean = false, devices: Boolean = false,
-                          reload: Boolean = false) {
+    private fun styleCode(view: WebView) {
+        val size = displayPrefs.getInt("codeSize", 14).coerceIn(12, 20)
+        view.evaluateJavascript(
+            "document.documentElement.style.setProperty('--tk-code-size','${size}px')",
+            null,
+        )
+    }
+
+    private fun workspace(
+        thread: String? = null,
+        usage: Boolean = false,
+        devices: Boolean = false,
+        reload: Boolean = false,
+        project: String = "",
+    ) {
         val existing = web
         if (existing != null && !reload && (!thread.isNullOrBlank() || usage || devices)) {
             val command = if (usage) "usage" else if (devices) "devices" else "thread"
             val id = JSONObject.quote(thread.orEmpty())
-            existing.evaluateJavascript("window.threadKiteOpen?.('$command',$id) === true") { result ->
+            existing.evaluateJavascript("window.threadKiteOpen?.('$command',$id) === true") { result
+                ->
                 if (existing !== web || isDestroyed || lock.locked) return@evaluateJavascript
                 if (result == "true") workspace()
                 else guarded { workspace(thread, usage, devices, true) }
@@ -1296,14 +1820,16 @@ class MainActivity : Activity() {
         web = view
         root.addView(view)
         view.settings.apply {
+            textZoom = displayPrefs.getInt("zoom", 100)
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setSupportMultipleWindows(false)
-            userAgentString += " ThreadlineAndroid/5 ThreadKite/" +
-                packageManager.getPackageInfo(packageName, 0).versionName
+            userAgentString +=
+                " ThreadlineAndroid/5 ThreadKite/" +
+                    packageManager.getPackageInfo(packageName, 0).versionName
         }
         view.webChromeClient =
             object : WebChromeClient() {
@@ -1312,22 +1838,46 @@ class MainActivity : Activity() {
                     callback: ValueCallback<Array<Uri>>,
                     params: FileChooserParams,
                 ): Boolean {
-                    val image = params.mode == FileChooserParams.MODE_OPEN &&
-                        params.acceptTypes.flatMap { it.split(',') }.any { it.trim() in WorkspacePolicy.imageTypes }
-                    if (v !== web || !v.isShown || !v.hasWindowFocus() || picker != null ||
-                        (!image && params.mode != FileChooserParams.MODE_OPEN_MULTIPLE)) return false
+                    val image =
+                        params.mode == FileChooserParams.MODE_OPEN &&
+                            params.acceptTypes
+                                .flatMap { it.split(',') }
+                                .any { it.trim() in WorkspacePolicy.imageTypes }
+                    if (
+                        v !== web ||
+                            !v.isShown ||
+                            !v.hasWindowFocus() ||
+                            picker != null ||
+                            (!image && params.mode != FileChooserParams.MODE_OPEN_MULTIPLE)
+                    )
+                        return false
                     picker = callback
                     screenshot = image
                     val shared = incoming
-                    if (!image && shared != null && params.acceptTypes.contains("application/x-threadkite-import")) {
+                    if (
+                        !image &&
+                            shared != null &&
+                            params.acceptTypes.contains("application/x-threadkite-import")
+                    ) {
                         var accepted = false
-                        AlertDialog.Builder(this@MainActivity).setTitle("把分享文件添加到当前草稿？")
-                            .setMessage(current.origin + " · " + shared.clipData!!.itemCount + " 个文件")
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("把分享文件添加到当前草稿？")
+                            .setMessage(
+                                current.origin + " · " + shared.clipData!!.itemCount + " 个文件"
+                            )
                             .setPositiveButton("添加") { _, _ ->
-                                if (v === web && !lock.locked && callback === picker && shared === incoming) {
+                                if (
+                                    v === web &&
+                                        !lock.locked &&
+                                        callback === picker &&
+                                        shared === incoming
+                                ) {
                                     accepted = true
                                     readPicker(callback, shared, false, shared = true)
-                                } else if (callback === picker) { picker = null; callback.onReceiveValue(null) }
+                                } else if (callback === picker) {
+                                    picker = null
+                                    callback.onReceiveValue(null)
+                                }
                             }
                             .setNegativeButton("取消", null)
                             .present {
@@ -1358,31 +1908,63 @@ class MainActivity : Activity() {
             object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                     if (!r.isForMainFrame) return false
-                    if (v === web && v.isShown && !lock.locked && r.hasGesture() && r.method == "GET") {
+                    if (
+                        v === web &&
+                            v.isShown &&
+                            !lock.locked &&
+                            r.hasGesture() &&
+                            r.method == "GET"
+                    ) {
                         when (r.url.toString()) {
-                            current.origin + "/app/repair" -> { guarded { pairScreen(true) }; return true }
-                            current.origin + "/app/retry", current.origin + "/" -> {
+                            current.origin + "/app/repair" -> {
+                                guarded { pairScreen(true) }
+                                return true
+                            }
+                            current.origin + "/app/retry",
+                            current.origin + "/" -> {
                                 guarded { workspace(reload = true) }
                                 return true
                             }
-                            current.origin + "/app/notifications" -> { settings(); return true }
-                            current.origin + "/app/import-text" -> { importText(v); return true }
+                            current.origin + "/app/notifications" -> {
+                                settings()
+                                return true
+                            }
+                            current.origin + "/app/import-text" -> {
+                                importText(v)
+                                return true
+                            }
                             current.origin + "/app/discard-share" -> {
-                                shareText = null; incoming = null; shareHint(); return true
+                                shareText = null
+                                incoming = null
+                                shareHint()
+                                return true
                             }
                         }
                     }
                     val url = r.url.toString()
-                    if (v === web && !lock.locked && v.isShown && r.method == "GET" && !r.isRedirect &&
-                        WorkspacePolicy.external(current.origin, url, r.hasGesture())) {
+                    if (
+                        v === web &&
+                            !lock.locked &&
+                            v.isShown &&
+                            r.method == "GET" &&
+                            !r.isRedirect &&
+                            WorkspacePolicy.external(current.origin, url, r.hasGesture())
+                    ) {
                         runCatching {
-                            startActivity(Intent(Intent.ACTION_VIEW, r.url).addCategory(Intent.CATEGORY_BROWSABLE))
-                        }.onFailure { say("找不到可打开此链接的浏览器") }
+                                startActivity(
+                                    Intent(Intent.ACTION_VIEW, r.url)
+                                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                                )
+                            }
+                            .onFailure { say("找不到可打开此链接的浏览器") }
                     } else if (r.hasGesture()) say("此链接无法在工作区打开")
                     return true
                 }
 
-                override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                override fun onRenderProcessGone(
+                    v: WebView,
+                    detail: RenderProcessGoneDetail,
+                ): Boolean {
                     if (v === web) {
                         web = null
                         picker = null
@@ -1409,9 +1991,15 @@ class MainActivity : Activity() {
                 }
 
                 override fun onPageFinished(v: WebView, url: String) {
-                    if (v !== web || delivered || !url.startsWith(current.origin + "/") ||
-                        Uri.parse(url).path != "/") return
+                    if (
+                        v !== web ||
+                            delivered ||
+                            !url.startsWith(current.origin + "/") ||
+                            Uri.parse(url).path != "/"
+                    )
+                        return
                     delivered = true
+                    styleCode(v)
                     v.postWebMessage(
                         WebMessage("tl.device:" + current.token, arrayOf(documents.attach(v))),
                         Uri.parse(current.origin),
@@ -1437,6 +2025,7 @@ class MainActivity : Activity() {
                 }
             }
         val dest = Uri.parse(current.origin + "/").buildUpon()
+        if (project.isNotEmpty()) dest.appendQueryParameter("project", project)
         if (devices) dest.appendQueryParameter("devices", "1")
         if (usage) dest.appendQueryParameter("usage", "1")
         if (!thread.isNullOrBlank()) dest.appendQueryParameter("thread", thread)
@@ -1460,13 +2049,35 @@ class MainActivity : Activity() {
     }
 
     private fun back() {
-        if (lock.locked) { moveTaskToBack(true); return }
-        if (pairingPage && link != null) { if (!pairing) settings(); return }
-        if (inbox != null || diagnostics != null || soundInfo != null || (panel == null && web != null)) settings()
+        if (lock.locked) {
+            moveTaskToBack(true)
+            return
+        }
+        if (pairingPage && link != null) {
+            if (!pairing) settings()
+            return
+        }
+        if (
+            inbox != null ||
+                diagnostics != null ||
+                soundInfo != null ||
+                (panel == null && web != null)
+        )
+            settings()
         else moveTaskToBack(true)
     }
 
     @Deprecated("Legacy Android") override fun onBackPressed() = back()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (
+            level != TRIM_MEMORY_UI_HIDDEN &&
+                level >= TRIM_MEMORY_RUNNING_LOW &&
+                ::profile.isInitialized
+        )
+            profile.record("系统内存压力升高")
+    }
 
     override fun onDestroy() {
         lock.close()

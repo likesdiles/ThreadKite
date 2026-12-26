@@ -8,3 +8,7 @@
 4. 逐个复核新增文件。同步更新 scripts/release-files.txt，暂存后执行 `node scripts/test-release.mjs` 和 `git diff --cached --check`。文件清单必须与 Git 索引一致。构建产物仅保存在 .local 下。
 
 提交时说明用户影响、复现步骤、已验证的平台和回滚方式。更改签名、工作流、安全边界和依赖版本请单独说明原因。
+
+[English guide](CONTRIBUTING.en.md)
+
+在独立 Android 16 英文模拟器中设置 ANDROID_SERIAL。运行 `THREADKITE_SOAK_HOURS=24 python3 scripts/android-smoke.py` 可做长时间测试，最长 72 小时。测试轮询新通知、记录内存和崩溃状态，定期重建测试端口转发。保持电脑唤醒，不要连接用户设备。此测试无法替代厂商设备锁屏和耗电实测。

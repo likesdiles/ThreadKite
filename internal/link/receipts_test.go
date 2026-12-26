@@ -200,3 +200,88 @@ func TestExpiredAlertNeverSentDuringLongCooldown(t *testing.T) {
 		t.Fatal(items, err)
 	}
 }
+
+func TestNativeFallbackPolicy(t *testing.T) {
+	n, c := channelFixture(t)
+	owner := Device{Role: "owner", ID: "me"}
+	raw, _ := json.Marshal(map[string]any{"provider": c.Provider, "name": c.Name, "id": c.ID, "version": c.Version, "enabled": true, "events": c.Events, "fallback": true})
+	res, err := n.Channels(t.Context(), owner, "channels.save", raw)
+	if err != nil || !res.(channelResponse).Channels[0].Fallback {
+		t.Fatal(res, err)
+	}
+	heartbeat := func(d Device, on bool) {
+		body, _ := json.Marshal(map[string]bool{"immediate": true, "receiving": on})
+		if _, err := n.Native.Next(t.Context(), d, "native.wait", body, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heartbeat(Device{Role: "operator", ID: "other"}, true)
+	if n.Native.available(time.Now()) {
+		t.Fatal("operator blocked owner fallback")
+	}
+	heartbeat(owner, true)
+	if !n.Native.available(time.Now()) {
+		t.Fatal("missing owner lease")
+	}
+	// Pin the worker for deterministic queue inspection without external I/O.
+	w := n.channels.workers[c.ID]
+	w.running = true
+	n.enqueue("approval", "a")
+	n.enqueue("question", "b")
+	if len(w.queue) != 2 {
+		t.Fatal("missing queued requests")
+	}
+	now := w.queue[0].created
+	if w.queue[0].due.Sub(now) != time.Minute || w.queue[1].due.Sub(w.queue[1].created) != 2*time.Minute {
+		t.Fatal("grace period")
+	}
+	if _, wait := w.next(now, true); wait <= 0 {
+		t.Fatal("sent too early")
+	}
+	n.enqueue("failed", "c")
+	if idx, wait := w.next(now, true); wait != 0 || w.queue[idx].kind != "failed" {
+		t.Fatal("failure blocked")
+	}
+	n.enqueue("clear", "a")
+	if len(w.queue) != 2 || w.queue[0].requestThread != "b" {
+		t.Fatal("already resolved")
+	}
+	if !w.queue[0].expires().After(w.queue[0].due) {
+		t.Fatal("expired before sending")
+	}
+	heartbeat(owner, false)
+	if n.Native.available(time.Now()) {
+		t.Fatal("disabled alerts")
+	}
+	if idx, wait := w.next(now, false); idx != 0 || wait != 0 {
+		t.Fatal("offline fallback blocked")
+	}
+	heartbeat(owner, true)
+	if n.Native.available(now.Add(time.Minute)) {
+		t.Fatal("expired lease")
+	}
+}
+
+func TestReplayOnlyPending(t *testing.T) {
+	var feed Feed
+	send := feed.Sender("", false)
+	send("approval", "open")
+	send("approval", "closed")
+	send("question", "recovered")
+	send("clear", "gone")
+	for i := range feed.events {
+		feed.events[i].At = time.Now().Add(-time.Hour).UnixMilli()
+	}
+	feed.events[2].recovered = true
+	raw, _ := json.Marshal(map[string]any{"epoch": feed.epoch, "latest": true, "immediate": true})
+	response, err := feed.Wait(t.Context(), Device{Role: "owner"}, "native.wait", raw, nil, func(_, thread, kind string) bool {
+		return thread == "open" && kind == "approval" || thread == "recovered" && kind == "question"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := response.(Batch)
+	if !batch.Gap || batch.After != 4 || len(batch.Events) != 3 || batch.Events[0].Thread != "open" || batch.Events[1].Thread != "recovered" || batch.Events[2].Kind != "clear" {
+		t.Fatal(batch)
+	}
+}
