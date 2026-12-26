@@ -115,7 +115,19 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
       }
       await page.goto('about:blank')
     }
-    await page.goto(url)
+    // Docker network changes can interrupt Chromium before the initial
+    // document loads. Retry only that navigation, never a pairing response.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await page.goto(url, { waitUntil: 'commit' })
+        break
+      } catch (error) {
+        if (qa && attempt === 0 &&
+            String(error).includes('net::ERR_NETWORK_CHANGED')) continue
+        const reason = String(error).match(/net::ERR_[A-Z_]+/)?.[0] || 'navigation failed'
+        throw new Error('Initial HTTPS document unavailable: ' + reason)
+      }
+    }
     await expect(button('允许一次')).toBeVisible()
     await button('连接详情').click()
     if (qa) {

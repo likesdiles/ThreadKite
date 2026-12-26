@@ -91,7 +91,7 @@ watch(keys, (ids, old) => {
 }, { immediate: true })
 
 function measure(changes: ResizeObserverEntry[]) {
-  if (!scroller || !scroller.clientHeight) return
+  if (!large.value || !scroller || !scroller.clientHeight) return
   const y = viewport()
   const bottom = props.timeline && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 3
   let changed = false
@@ -101,7 +101,6 @@ function measure(changes: ResizeObserverEntry[]) {
   }
   if (!changed) { scroll(); return }
   layout(keys.value)
-  if (!large.value) return
   // ResizeObserver runs after layout. Mounted rows have already contributed
   // their real height. Applying the estimate delta again shifts a prepended
   // anchor by hundreds of pixels when the first virtual window is created.
@@ -116,14 +115,22 @@ const vMeasure = {
   mounted(el: HTMLElement) { observer?.observe(el) },
   unmounted(el: HTMLElement) { observer?.unobserve(el) },
 }
+// Small lists render every row. Observing the editor viewport in that mode
+// can feed a question panel's height change back into the same layout pass.
+function syncObserver() {
+  observer?.disconnect()
+  observer = undefined
+  if (!large.value || !root.value || !scroller || typeof ResizeObserver === 'undefined') return
+  observer = new ResizeObserver(measure)
+  observer.observe(scroller)
+  for (const el of root.value.children) if (el.hasAttribute('data-row-key')) observer.observe(el)
+  scroll()
+}
+watch(large, syncObserver, { flush: 'post' })
 onMounted(() => {
   scroller = root.value!.closest('.history, .inbox')
   scroller?.addEventListener('scroll', scroll, { passive: true })
-  if (typeof ResizeObserver !== 'undefined') {
-    observer = new ResizeObserver(measure)
-    if (scroller) observer.observe(scroller)
-    for (const el of root.value!.children) if (el.hasAttribute('data-row-key')) observer.observe(el)
-  }
+  syncObserver()
   range()
 })
 onUnmounted(() => {

@@ -123,6 +123,15 @@ test('审批中排队、刷新后调整再按序执行', async ({ page, browserN
   })
 })
 test('分步问答可返回、选择和自定义后确认提交', async ({ page, browserName }) => {
+  await page.addInitScript(() => {
+    const observe = ResizeObserver.prototype.observe
+    ResizeObserver.prototype.observe = function (element, options) {
+      if (element.matches('.history, .history .window-row')) {
+        document.documentElement.dataset.measuredHistory = 'yes'
+      }
+      return observe.call(this, element, options)
+    }
+  })
   await lab(page, async () => {
     await send(page, '确认设计选项')
     await expect(page.locator('.questions')).toBeVisible({ timeout: 8000 })
@@ -137,6 +146,7 @@ test('分步问答可返回、选择和自定义后确认提交', async ({ page,
     await expect(page.getByLabel('外观', { exact: true })).toHaveValue('自定义验证')
     await button(page, '提交回答').click()
     await expect(page.getByText('已收到两项选择。')).toBeVisible()
+    expect(await page.locator('html').getAttribute('data-measured-history')).toBeNull()
   })
 })
 test('执行期间排队，中断后不自动提交', async ({ page, browserName }) => {
