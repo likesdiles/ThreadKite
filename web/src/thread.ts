@@ -456,11 +456,15 @@ export function useThread() {
         dismissReceipt()
         if (result.thread && mode.value === 'new') open('chat', result.thread, true)
         else refresh()
+        // open() clears the previous view's notices. Protect the recovered
+        // receipt in the destination view until dismissal or the next action.
+        pendingReview = true
         notice.value = r.queue ? '已确认加入队列' : '已确认 Codex 收到消息'
         return
       }
       if (result.status === 'rejected') {
         dismissReceipt()
+        pendingReview = true
         notice.value = 'Codex 未接受这条消息，草稿已保留。'
         return
       }

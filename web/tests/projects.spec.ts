@@ -687,7 +687,7 @@ test('直连通知无需推送服务，跨标签去重、冻结后接替并补�
 
 test('弱网丢失发送响应后从电脑取回原会话，仅提交一次', async ({ page }, testInfo) => {
   test.setTimeout(40000)
-  await withProjects(async (url) => {
+  await withProjects(async (url, finish) => {
     const btn = (name: string) => page.getByRole('button', { name, exact: true })
     await page.setViewportSize({ width: 360, height: 780 })
     await page.goto(url)
@@ -719,11 +719,17 @@ test('弱网丢失发送响应后从电脑取回原会话，仅提交一次', as
     await btn('新建会话').click()
     await btn('项目甲').click()
     const draft = page.getByLabel('继续对话')
-    await draft.fill('回执测试' + '这是同一条消息'.repeat(48))
+    await draft.fill('检查回执测试' + '这是同一条消息'.repeat(48))
     const dispatches = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('test-dispatches') || '[]'))
     await btn('发送').click()
     await expect(page.getByText('已确认 Codex 收到消息')).toBeVisible({ timeout: 12000 })
+    // Complete the turn only after the recovered thread has rendered as
+    // running. Its completion must not overwrite the delivery confirmation.
+    await expect(btn('中断任务')).toBeVisible()
+    finish()
     await expect(page.getByText('已处理完成', { exact: true })).toBeVisible()
+    await expect(btn('中断任务')).toHaveCount(0)
+    await expect(page.getByText('已确认 Codex 收到消息')).toBeVisible()
     await expect(draft).toHaveValue('')
     expect(await dispatches()).toEqual([200])
     await btn('连接详情').click()
