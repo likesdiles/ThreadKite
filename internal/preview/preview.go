@@ -4,8 +4,10 @@ package preview
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -359,8 +361,9 @@ func (g *grant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: name, Value: g.secret, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, Expires: time.Unix(g.Until, 0)})
 		if !g.Public && r.URL.Query().Get("fast") == "1" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; frame-ancestors "+g.parent)
-			io.WriteString(w, `<!doctype html><meta charset="utf-8"><script src="/.threadline/setup.js"></script>`)
+			hash := sha256.Sum256([]byte(bootstrap))
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'; worker-src 'self'; frame-ancestors "+g.parent)
+			io.WriteString(w, `<!doctype html><meta charset="utf-8"><script>`+bootstrap+`</script>`)
 			return
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
