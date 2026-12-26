@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: 'tests',
-  workers: 1,
+  workers: process.env.CI_WEB_WORKERS === '2' ? 2 : 1,
   reporter: 'line',
   timeout: 35000,
   projects: [

@@ -59,6 +59,12 @@ until compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$qa/root.crt"
  if [ "$n" -gt 20 ];then compose logs --tail 20 caddy;exit 1;fi
  sleep 1
 done
+# Trust the isolated issuer in the test process only. WebKitGTK opens
+# cross-origin frame connections in a separate network process.
+if [ "$(uname -s)" = Linux ]; then
+  cat /etc/ssl/certs/ca-certificates.crt "$qa/root.crt" > "$qa/trust.crt"
+  export SSL_CERT_FILE="$qa/trust.crt"
+fi
 export TL_QA_PORT=$(compose port caddy 443 | sed 's/.*://')
 [ -n "$TL_QA_PORT" ]
 if [ -d "$PWD/.local/browsers" ];then export PLAYWRIGHT_BROWSERS_PATH="$PWD/.local/browsers";fi

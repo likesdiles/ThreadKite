@@ -78,6 +78,23 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
       ignoreHTTPSErrors: true,
       viewport: { width: 390, height: 844 },
     })
+    // Never log the preview URL or the invite, even on a failed hosted run.
+    const loads: string[] = []
+    const previewHost = (url: string) => new URL(url).hostname.endsWith('.view.threadline.test')
+    page.on('response', r => {
+      if (previewHost(r.url())) loads.push(r.request().resourceType() + ' ' + r.status())
+    })
+    page.on('requestfailed', r => {
+      if (previewHost(r.url())) loads.push(r.resourceType() + ' failed')
+    })
+    async function ready() {
+      try {
+        await expect(button('点选元素')).toBeEnabled({ timeout: 12000 })
+      } catch (e) {
+        console.error('Private preview responses', loads, 'child frames', page.frames().length - 1)
+        throw e
+      }
+    }
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     if (qa) {
       for (const address of [origin, otherOrigin]) {
@@ -107,10 +124,10 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     }
     await button('网页预览').click()
     await button('打开私有预览').click()
-    await expect(button('点选元素')).toBeEnabled()
+    await ready()
     await button('返回').click()
     await button('查看').click()
-    await expect(button('点选元素')).toBeEnabled()
+    await ready()
     await button('返回').click()
     await button('撤销预览').click()
     await expect(button('撤销预览')).toHaveCount(0)

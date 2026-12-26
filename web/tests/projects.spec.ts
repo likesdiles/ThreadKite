@@ -44,6 +44,11 @@ const diagrams = [
   '```mermaid\ngraph LR\n  A["<img src=https://example.org/tracker.png>"] --> B\n```',
   '```js\nconst ok = true\n```',
 ].join('\n\n')
+// WebKitGTK normalizes spaces when it chooses the file name. Assert the exact
+// browser-specific name as well as the unchanged bytes, including large files.
+function downloadName(browser: string, name: string) {
+  return browser === 'webkit' && process.platform === 'linux' ? name.replaceAll(' ', '_') : name
+}
 const qa = process.env.TL_QA_DIR
 const relayOrigin = 'https://desk.threadline.test:' + process.env.TL_QA_PORT
 if (qa) {
@@ -1304,7 +1309,7 @@ test.describe('宽屏工作区', () => {
         const wait = page.waitForEvent('download', { timeout: qa ? 25000 : 10000 })
         await btn('下载 ' + name).click()
         const file = await wait
-        expect(file.suggestedFilename()).toBe(name)
+        expect(file.suggestedFilename()).toBe(downloadName(browserName, name))
         expect(readFileSync(await file.path()).equals(expected)).toBe(true)
       }
       await download('交付 结果.zip', output)
@@ -1502,7 +1507,7 @@ test('机主项目动态加入和移除，保留现有配对和草稿', async ({
   }, true)
 })
 
-test('附件粘贴、取消传输保留草稿、切换隔离和图片原件', async ({ page }) => {
+test('附件粘贴、取消传输保留草稿、切换隔离和图片原件', async ({ page, browserName }) => {
   test.setTimeout(55000)
   await page.setViewportSize({ width: 1180, height: 790 })
   await withProjects(async (url, _, temp) => {
@@ -1549,7 +1554,7 @@ test('附件粘贴、取消传输保留草稿、切换隔离和图片原件', as
     const wait = page.waitForEvent('download', { timeout: 9000 })
     await btn('下载图片').click()
     const file = await wait
-    expect(file.suggestedFilename()).toBe('样图 1.png')
+    expect(file.suggestedFilename()).toBe(downloadName(browserName, '样图 1.png'))
     expect(
       readFileSync(await file.path()).equals(readFileSync(resolve('public/icon-512.png'))),
     ).toBeTruthy()
