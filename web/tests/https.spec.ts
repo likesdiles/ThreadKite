@@ -86,6 +86,23 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     })
     // Never log the preview URL or the invite, even on a failed hosted run.
     const loads: string[] = []
+    const boot: string[] = []
+    let posted = false
+    let lostAsset = false
+    // Keep diagnostics free of invitations, resource paths and request bodies.
+    page.on('request', r => {
+      if (new URL(r.url()).origin === origin && r.method() === 'POST') posted = true
+    })
+    page.on('response', r => {
+      if (new URL(r.url()).origin === origin && boot.length < 32)
+        boot.push(r.request().resourceType() + ' ' + r.status())
+    })
+    page.on('requestfailed', r => {
+      if (new URL(r.url()).origin !== origin) return
+      const code = r.failure()?.errorText.match(/net::ERR_[A-Z_]+/)?.[0] || 'transport'
+      if (boot.length < 32) boot.push(r.resourceType() + ' failed ' + code)
+      if (r.resourceType() === 'script') lostAsset = true
+    })
     const previewHost = (url: string) => new URL(url).hostname.endsWith('.view.threadline.example.com')
     page.on('response', r => {
       if (!previewHost(r.url())) return
@@ -120,12 +137,18 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     }
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     if (qa) {
+      // Probe with a separate request client. Loading the workspace here
+      // can start workers and outstanding subresource requests on the page
+      // that will subsequently consume a single-use enrollment.
       for (const address of [origin, otherOrigin]) {
         await expect
           .poll(
             async () => {
               try {
-                return (await page.goto(address))?.status()
+                const probe = await page.request.get(address, { timeout: 5000, maxRedirects: 0 })
+                const status = probe.status()
+                await probe.dispose()
+                return status
               } catch {
                 return 0
               }
@@ -134,22 +157,35 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
           )
           .toBe(200)
       }
-      await page.goto('about:blank')
     }
     // Docker network changes can interrupt Chromium before the initial
     // document loads. Retry only that navigation, never a pairing response.
     for (let attempt = 0; ; attempt++) {
       try {
-        await page.goto(url, { waitUntil: 'commit' })
+        const response = await page.goto(url, { waitUntil: 'domcontentloaded' })
+        if (response?.status() !== 200) throw Error('Unexpected status')
+        if (qa && attempt === 0 && lostAsset && !posted && page.url() === url) {
+          // The entry module never ran: the original fragment is still
+          // present and no encrypted request was sent.
+          lostAsset = false
+          await page.goto('about:blank')
+          continue
+        }
         break
       } catch (error) {
-        if (qa && attempt === 0 &&
+        if (qa && attempt === 0 && !posted &&
             String(error).includes('net::ERR_NETWORK_CHANGED')) continue
         const reason = String(error).match(/net::ERR_[A-Z_]+/)?.[0] || 'navigation failed'
         throw new Error('Initial HTTPS document unavailable: ' + reason)
       }
     }
-    await expect(button('允许一次')).toBeVisible()
+    try {
+      // A cold relay session may take up to the normal encrypted API timeout.
+      await expect(button('允许一次')).toBeVisible({ timeout: qa ? 22000 : 8000 })
+    } catch (error) {
+      console.error('Initial HTTPS responses', boot, 'request submitted', posted)
+      throw error
+    }
     await button('连接详情').click()
     if (qa) {
       await page.getByText('切换电脑').click()
