@@ -21,6 +21,7 @@ android/src/main/kotlin/org/threadline/mobile/DocumentSave.kt
 android/src/main/kotlin/org/threadline/mobile/Link.kt
 android/src/main/kotlin/org/threadline/mobile/MainActivity.kt
 android/src/main/kotlin/org/threadline/mobile/Monitor.kt
+android/src/main/kotlin/org/threadline/mobile/ReminderChannels.kt
 android/src/main/kotlin/org/threadline/mobile/ScannerActivity.kt
 android/src/main/kotlin/org/threadline/mobile/Stations.kt
 android/src/main/kotlin/org/threadline/mobile/WorkspacePolicy.kt

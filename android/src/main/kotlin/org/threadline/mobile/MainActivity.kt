@@ -54,15 +54,10 @@ class MainActivity : Activity() {
     private var diagnostics: TextView? = null
     private var inbox: LinearLayout? = null
     private var inboxVersion: String? = null
-    private val channels =
-        linkedMapOf(
-            "requests" to "审批与提问",
-            "errors" to "任务失败",
-            "results" to "本轮结束",
-            "checks" to "连接测试",
-            "quota" to "Codex 额度",
-            "connection" to "常驻连接",
-        )
+    private val channels = ReminderPolicy.types.mapValues { it.value.name }
+    private val reminders by lazy { ReminderChannels(this) }
+    private var soundInfo: TextView? = null
+    private val soundRows = linkedMapOf<String, TextView>()
     private val channelButtons = linkedMapOf<String, Button>()
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private val good get() = if (dark) Color.rgb(101,214,174) else Color.rgb(10, 120, 88)
@@ -144,6 +139,8 @@ class MainActivity : Activity() {
         startButton = null
         reconnectButton = null
         channelButtons.clear()
+        soundInfo = null
+        soundRows.clear()
         val scroll = ScrollView(this).also { panel = it }
         scheduleRefresh()
         scroll.setBackgroundColor(bg)
@@ -228,6 +225,7 @@ class MainActivity : Activity() {
             when {
                 inbox != null -> recent()
                 diagnostics != null -> diagnose()
+                soundInfo != null -> sounds()
                 else -> settings()
             }
             panel?.let { scroll -> scroll.post { scroll.scrollTo(0, offset) } }
@@ -358,6 +356,10 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         if (panel == null || link == null) return
+        if (soundInfo != null) {
+            refreshSounds()
+            return
+        }
         if (inbox != null) {
             refreshRecent()
             return
@@ -442,7 +444,7 @@ class MainActivity : Activity() {
             return
         }
         if (
-            nm.getNotificationChannel("checks")?.importance == NotificationManager.IMPORTANCE_NONE
+            reminders.current("checks")?.importance == NotificationManager.IMPORTANCE_NONE
         ) {
             channelSettings("checks")
             return
@@ -802,7 +804,8 @@ class MainActivity : Activity() {
             .start()
     }
 
-    private fun channelSettings(id: String) {
+    private fun channelSettings(key: String) {
+        val id = reminders.id(key)
         if (nm.getNotificationChannel(id) == null) {
             systemNotifications()
             return
@@ -815,6 +818,91 @@ class MainActivity : Activity() {
                 )
             }
             .onFailure { systemNotifications() }
+    }
+
+    private fun chooseReminders() {
+        if (!nm.areNotificationsEnabled()) return systemNotifications()
+        val keys = reminders.choices()
+        if (keys.isEmpty()) {
+            say("请先在系统设置中开启需要的通知类别")
+            return
+        }
+        val checked = BooleanArray(keys.size) { reminders.suggested(keys[it]) }
+        AlertDialog.Builder(this)
+            .setTitle("选择使用加强提醒的类别")
+            .setMultiChoiceItems(keys.map { channels.getValue(it) }.toTypedArray(), checked) { _, i, on ->
+                checked[i] = on
+            }
+            .setNegativeButton("取消", null)
+            .setPositiveButton("应用选择") { _, _ ->
+                if (!lock.locked && soundInfo != null) {
+                    reminders.select(keys, checked)
+                    refreshSounds()
+                }
+            }
+            .present()
+    }
+
+    private fun sounds() {
+        reminders.register()
+        page().apply {
+            add(text("声音与振动", 27, ink, true), 20)
+            val info = card()
+            soundInfo = text("").also { info.add(it) }
+            info.add(text("点击类别调整铃声和振动。测试仅在本机显示，连续提醒可能被系统减弱。", 14, muted), 8)
+            if (reminders.legacy.isNotEmpty()) {
+                info.add(text("升级后保留原设置。选中的类别将使用新的系统通知类别，取消勾选可切回原类别。已关闭的类别不会切换。此选择对所有站点生效。", 14, muted), 10)
+                info.add(button("选择加强提醒", true) { chooseReminders() }, 12, 48)
+            }
+            for ((key, title) in channels) {
+                val group = card()
+                val row = button(title + "   ›") { channelSettings(key) }
+                row.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                row.setPadding(0, 0, 0, 0)
+                group.add(row, 0, 48)
+                soundRows[key] = text("", 14, muted).also { group.add(it, 2) }
+                if (key != "connection") {
+                    val testTitle = when (key) {
+                        "checks" -> "测试连接提醒"
+                        "quota" -> "测试额度提醒"
+                        else -> "测试" + title
+                    }
+                    group.add(button(testTitle) {
+                        when {
+                            !nm.areNotificationsEnabled() -> systemNotifications()
+                            !prefs.getBoolean(key, true) -> say("请先在「任务提醒」中开启此类别")
+                            reminders.current(key)?.importance == NotificationManager.IMPORTANCE_NONE ->
+                                channelSettings(key)
+                            else -> say(reminders.preview(key))
+                        }
+                    }, 8, 48)
+                }
+            }
+            add(button("系统通知设置") { systemNotifications() }, 14, 48)
+            add(button("返回连接设置") { settings() }, 8, 48)
+        }
+        refreshSounds()
+    }
+
+    private fun refreshSounds() {
+        val defaultMuted = reminders.defaultMuted()
+        val status = reminders.deviceStatus() + if (defaultMuted) "\n系统默认通知铃声为空" else ""
+        soundInfo?.let { if (it.text != status) it.text = status }
+        for ((key, row) in soundRows) {
+            val channel = reminders.current(key)
+            val disabled = key != "connection" && !prefs.getBoolean(key, true)
+            val mode = when {
+                key !in reminders.legacy -> ""
+                reminders.selected(key) -> "加强 · "
+                else -> "原类别 · "
+            }
+            val state = if (disabled) "当前站点已关闭此类任务提醒"
+                else mode + reminders.describe(channel, defaultMuted)
+            if (row.text != state) row.text = state
+            row.setTextColor(if (disabled || channel?.importance == NotificationManager.IMPORTANCE_NONE ||
+                (key != "connection" && (channel == null || channel.importance < NotificationManager.IMPORTANCE_DEFAULT ||
+                    channel.sound == null || !channel.shouldVibrate()))) warning else muted)
+        }
     }
 
     private fun diagnose() {
@@ -843,6 +931,7 @@ class MainActivity : Activity() {
             add(text("OPPO 用户请检查「耗电管理」里的后台活动权限和自启动设置。系统可能在锁屏后限制网络。", 14, muted), 12)
             val system = card()
             system.add(text("系统通知类别", 16, ink, true))
+            system.add(button("声音与振动") { sounds() }, 8, 48)
             system.add(text("点击一行调整声音、横幅或锁屏显示。", 13, muted), 5)
             for ((id, _) in channels) {
                 val b = button("") { channelSettings(id) }
@@ -878,7 +967,7 @@ class MainActivity : Activity() {
         lines.add("电池优化  " + if (pm.isIgnoringBatteryOptimizations(packageName)) "已豁免" else "未豁免")
         diagnostics?.text = lines.joinToString("\n")
         for ((id, b) in channelButtons) {
-            val level = nm.getNotificationChannel(id)?.importance
+            val level = reminders.current(id)?.importance
             val state =
                 when {
                     !nm.areNotificationsEnabled() -> "系统未授权"
@@ -923,6 +1012,9 @@ class MainActivity : Activity() {
                 quick.addView(View(this@MainActivity), dp(10), 1)
                 action(button("连接诊断") { diagnose() })
                 add(quick, 10)
+                add(button("声音与振动") { sounds() }, 10, 48)
+                if (reminders.legacy.any { !reminders.selected(it) } && !reminders.configured)
+                    add(text("升级后保留原通知设置。点「声音与振动」选择加强提醒。", 14, muted), 8)
                 val test = card()
                 testButton = button("测试原生推送", true) { probe(current) }.also { test.add(it, 0, 48) }
                 testNote = text("", 14, ink).also { test.add(it, 10) }
@@ -1186,6 +1278,8 @@ class MainActivity : Activity() {
         main.removeCallbacks(tick)
         inbox = null
         diagnostics = null
+        soundInfo = null
+        soundRows.clear()
         if (web != null && !reload) {
             web?.visibility = View.VISIBLE
             shareHint()
@@ -1368,7 +1462,7 @@ class MainActivity : Activity() {
     private fun back() {
         if (lock.locked) { moveTaskToBack(true); return }
         if (pairingPage && link != null) { if (!pairing) settings(); return }
-        if (inbox != null || diagnostics != null || (panel == null && web != null)) settings()
+        if (inbox != null || diagnostics != null || soundInfo != null || (panel == null && web != null)) settings()
         else moveTaskToBack(true)
     }
 

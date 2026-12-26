@@ -56,6 +56,30 @@ def tap(label, scroll=False):
     locate(label, True, scroll)
 
 
+def check_reminders():
+    # On the clean API 36 emulator inspect the installed system channels.
+    # No assertion here implies a physical speaker or vibration motor.
+    dump = sh("dumpsys", "notification")
+    for key, level, pattern in [
+        ("requests.v2", 4, [0, 220, 150, 220]),
+        ("errors.v2", 4, [0, 650]),
+        ("results.v2", 4, [0, 180]),
+        ("checks.v2", 4, [0, 250]),
+        ("quota.v2", 3, [0, 200]),
+        ("connection", 2, None),
+    ]:
+        line = next((row for row in dump.splitlines() if "NotificationChannel{mId='" + key + "'" in row), "")
+        if f"mImportance={level}," not in line or "mBypassDnd=false" not in line:
+            raise RuntimeError("Unexpected importance or DND policy for " + key)
+        if pattern:
+            if (f"mVibrationPattern={pattern}" not in line or "mVibrationEnabled=true" not in line or
+                    "mSound=content://settings/system/notification_sound" not in line):
+                raise RuntimeError("Unexpected sound or vibration policy for " + key)
+        elif "mSound=null" not in line or "mVibrationEnabled=false" not in line:
+            raise RuntimeError("Connection must stay quiet")
+    print("Verified reminder channels, vibration patterns and quiet connection", flush=True)
+
+
 def pair(invite):
     value = invite.read_text()
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{32}\.[0-9a-f]{64}", value):
@@ -117,6 +141,14 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         sh("am", "start", "-W", "-n", package+"/.MainActivity")
         pair(invite)
         tap("开启后台通知")
+        tap("声音与振动", scroll=True)
+        tap("测试审批与提问")
+        time.sleep(1)
+        check_reminders()
+        if not any("tag=preview:requests " in row and "channel=requests.v2 " in row
+                   for row in sh("dumpsys", "notification").splitlines()):
+            raise RuntimeError("Approval preview used the wrong channel")
+        sh("input", "keyevent", "BACK")
         tap("打开会话")
         tap("添加文件")
         tap("attachment.txt")
@@ -128,6 +160,10 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         scenario.write_text("history-native-notice")
         time.sleep(2)
         sh("cmd", "statusbar", "expand-notifications")
+        locate("点按返回对应会话")
+        if not any("tag=task:history " in row and "channel=results.v2 " in row
+                   for row in sh("dumpsys", "notification").splitlines()):
+            raise RuntimeError("Task completion used the wrong channel")
         tap("点按返回对应会话")
         locate("移除 attachment.txt")
         tap("连接详情")

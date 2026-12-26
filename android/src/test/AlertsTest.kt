@@ -55,7 +55,35 @@ private fun connectionTests() {
     println("Android offline wait, handoff, stale calls, manual retry and shutdown passed")
 }
 
+private fun reminderTests() {
+    with(ReminderPolicy) {
+        val r = types.getValue("requests")
+        val error = types.getValue("errors")
+        val done = types.getValue("results")
+        check(r.urgent && error.urgent && done.urgent)
+        check(r.pattern == listOf(0L, 220L, 150L, 220L))
+        check(error.pattern.last() > done.pattern.last() && done.pattern.last() > 0L)
+        check(types.getValue("connection").pattern.isEmpty())
+        for (key in types.keys) {
+            val target = if (key == "connection") key else "$key.v2"
+            check(channel(key, legacy = true, selected = false) == key)
+            check(channel(key, legacy = false, selected = false) == target)
+            check(channel(key, legacy = true, selected = true) == target)
+        }
+        check(summary(0, "默认铃声", true, r.pattern) == "系统已关闭")
+        check(summary(2, "默认铃声", true, r.pattern) == "静默")
+        check(summary(3, null, false, r.pattern) == "常规 · 无铃声 · 振动关")
+        check(summary(4, "默认铃声", true, r.pattern) == "高优先级 · 默认铃声 · 双振动")
+        check(summary(4, null, true, error.pattern).endsWith("长振动"))
+        check(summary(4, null, true, done.pattern).endsWith("短振动"))
+        check(summary(4, null, true, listOf(0L, 123L)).endsWith("振动开"))
+        check(runCatching { channel("unknown", false, false) }.isFailure)
+    }
+    println("Android reminder routing, patterns, quiet channel and diagnostics passed")
+}
+
 fun main() {
+    reminderTests()
     val site = "https://desk.test"
     with(WorkspacePolicy) {
         check(releaseMessage("0.10.1", "0.9.9").contains("有新版"))

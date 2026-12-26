@@ -20,6 +20,7 @@ class Monitor : Service() {
     private val prefs by lazy { profile.prefs }
     private val stations by lazy { Stations(this) }
     private fun active() = !stopped && stations.current == profile.slot
+    private val reminders by lazy { ReminderChannels(this) }
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private val net by lazy { getSystemService(ConnectivityManager::class.java) }
     @Volatile private var stopped = false
@@ -53,16 +54,7 @@ class Monitor : Service() {
     override fun onCreate() {
         super.onCreate()
         profile = Profile(this)
-        val channels =
-            listOf(
-                NotificationChannel("connection", "常驻连接", NotificationManager.IMPORTANCE_LOW),
-                NotificationChannel("requests", "审批与提问", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel("errors", "任务失败", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel("results", "本轮结束", NotificationManager.IMPORTANCE_DEFAULT),
-                NotificationChannel("checks", "连接测试", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel("quota", "Codex 额度", NotificationManager.IMPORTANCE_DEFAULT),
-            )
-        nm.createNotificationChannels(channels)
+        reminders.register()
     }
 
     private fun intentFor(
@@ -229,7 +221,7 @@ class Monitor : Service() {
                                 else -> "多项任务已结束"
                             }
                         val n =
-                            Notification.Builder(this, channel)
+                            Notification.Builder(this, reminders.id(channel))
                                 .setSmallIcon(R.drawable.ic_notice)
                                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                                 .setContentTitle(title)
@@ -253,7 +245,7 @@ class Monitor : Service() {
         )
             return
         val n =
-            Notification.Builder(this, "quota")
+            Notification.Builder(this, reminders.id("quota"))
                 .setSmallIcon(R.drawable.ic_notice)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentTitle(title)
@@ -286,7 +278,7 @@ class Monitor : Service() {
         if (!prefs.getBoolean(channel, true)) return
         val blocked =
             !nm.areNotificationsEnabled() ||
-                nm.getNotificationChannel(channel)?.importance ==
+                reminders.current(channel)?.importance ==
                     NotificationManager.IMPORTANCE_NONE
         if (blocked) {
             prefs.edit().putString("notice", "系统已关闭该类通知").apply()
@@ -299,7 +291,7 @@ class Monitor : Service() {
             return
         }
         val n =
-            Notification.Builder(this, channel)
+            Notification.Builder(this, reminders.id(channel))
                 .setSmallIcon(R.drawable.ic_notice)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentTitle(title)
@@ -324,7 +316,7 @@ class Monitor : Service() {
         }
         if (
             !nm.areNotificationsEnabled() ||
-                nm.getNotificationChannel("checks")?.importance ==
+                reminders.current("checks")?.importance ==
                     NotificationManager.IMPORTANCE_NONE
         ) {
             report("$info\n系统测试通知已关闭")
@@ -332,7 +324,7 @@ class Monitor : Service() {
         }
         val token = event.getLong("seq").toString() + "-" + SystemClock.elapsedRealtime()
         val n =
-            Notification.Builder(this, "checks")
+            Notification.Builder(this, reminders.id("checks"))
                 .setSmallIcon(R.drawable.ic_notice)
                 .setContentTitle("原生通知连接正常")
                 .setContentText(info)

@@ -178,7 +178,7 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			health["android"] = buildinfo.Android
 			if buildinfo.AndroidSigner != "" {
 				health["androidSigner"] = buildinfo.AndroidSigner
-				health["androidChanges"] = "修复应用锁下的弹窗遮挡，改进附件草稿保护和正式版检查。"
+				health["androidChanges"] = "新增分类型铃声与振动测试。升级后在「连接与通知 → 声音与振动」中选择加强提醒。"
 			}
 		}
 		if a.Energy != nil {

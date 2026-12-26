@@ -80,3 +80,36 @@ class AlertBudget {
         return true
     }
 }
+
+// Keep existing station preferences and burst budgets keyed by logical event.
+internal data class Reminder(val name: String, val pattern: List<Long>, val urgent: Boolean = true)
+
+internal object ReminderPolicy {
+    val types = linkedMapOf(
+        "requests" to Reminder("审批与提问", listOf(0, 220, 150, 220)),
+        "errors" to Reminder("任务失败", listOf(0, 650)),
+        "results" to Reminder("本轮结束", listOf(0, 180)),
+        "checks" to Reminder("连接测试", listOf(0, 250)),
+        "quota" to Reminder("Codex 额度", listOf(0, 200), urgent = false),
+        "connection" to Reminder("常驻连接", emptyList(), urgent = false),
+    )
+
+    fun channel(key: String, legacy: Boolean, selected: Boolean): String {
+        require(key in types)
+        return if (key == "connection" || (legacy && !selected)) key else "$key.v2"
+    }
+
+    fun summary(level: Int?, sound: String?, vibration: Boolean, pattern: List<Long>?): String {
+        if (level == null) return "尚未创建"
+        if (level == 0) return "系统已关闭"
+        if (level < 3) return "静默"
+        val buzz = when {
+            !vibration -> "振动关"
+            pattern == types.getValue("requests").pattern -> "双振动"
+            pattern == types.getValue("errors").pattern -> "长振动"
+            pattern == types.getValue("results").pattern -> "短振动"
+            else -> "振动开"
+        }
+        return listOf(if (level >= 4) "高优先级" else "常规", sound ?: "无铃声", buzz).joinToString(" · ")
+    }
+}
