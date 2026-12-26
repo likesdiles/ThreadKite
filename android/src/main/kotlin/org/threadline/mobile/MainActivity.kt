@@ -5,6 +5,7 @@ import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -27,13 +28,16 @@ class MainActivity : Activity() {
     private val lock by lazy { AppLock(this) }
     private lateinit var shield: LinearLayout
     private var pendingLaunch: Intent? = null
+    private var pendingScan: String? = null
+    private val dialogs = mutableSetOf<AlertDialog>()
     private var repairing = false
     private var pairingPage = false
     private var incoming: Intent? = null
     private var shareText: String? = null
-    private val dark by lazy { resources.configuration.uiMode and
-        android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES }
-    private val surface by lazy { if (dark) Color.rgb(31,33,46) else Color.WHITE }
+    private var nightMode = false
+    private val dark get() = resources.configuration.uiMode and
+        Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val surface get() = if (dark) Color.rgb(31,33,46) else Color.WHITE
     private var link: Link? = null
     private var web: WebView? = null
     private val documents = DocumentSave(this)
@@ -61,15 +65,15 @@ class MainActivity : Activity() {
         )
     private val channelButtons = linkedMapOf<String, Button>()
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
-    private val good by lazy { if (dark) Color.rgb(101,214,174) else Color.rgb(10, 120, 88) }
-    private val warning by lazy { if (dark) Color.rgb(255,176,128) else Color.rgb(165, 74, 12) }
+    private val good get() = if (dark) Color.rgb(101,214,174) else Color.rgb(10, 120, 88)
+    private val warning get() = if (dark) Color.rgb(255,176,128) else Color.rgb(165, 74, 12)
     private var panel: ScrollView? = null
     private var resumed = false
     private var pairing = false
-    private val ink by lazy { if (dark) Color.rgb(237,238,248) else Color.rgb(28, 30, 52) }
-    private val accent by lazy { if (dark) Color.rgb(181,177,255) else getColor(R.color.kite_indigo) }
-    private val muted by lazy { if (dark) Color.rgb(181,186,209) else Color.rgb(86, 95, 117) }
-    private val bg by lazy { if (dark) Color.rgb(17,19,28) else Color.rgb(246, 247, 252) }
+    private val ink get() = if (dark) Color.rgb(237,238,248) else Color.rgb(28, 30, 52)
+    private val accent get() = if (dark) Color.rgb(181,177,255) else getColor(R.color.kite_indigo)
+    private val muted get() = if (dark) Color.rgb(181,186,209) else Color.rgb(86, 95, 117)
+    private val bg get() = if (dark) Color.rgb(17,19,28) else Color.rgb(246, 247, 252)
     private val main = Handler(Looper.getMainLooper())
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -165,6 +169,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        nightMode = dark
         root = FrameLayout(this)
         root.setBackgroundColor(bg)
         if (Build.VERSION.SDK_INT >= 30) {
@@ -182,14 +187,8 @@ class MainActivity : Activity() {
             }
         }
         profile = Profile(this)
-        shield = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(32), dp(32), dp(32), dp(32))
-            setBackgroundColor(bg)
-            add(text("ThreadKite 已锁定", 22, ink, true))
-            add(button("解锁", true) { unlock() }, 24, 52)
-        }
+        shield = LinearLayout(this)
+        styleShield()
         setContentView(FrameLayout(this).apply { addView(root); addView(shield) })
         privacy()
         if (Build.VERSION.SDK_INT >= 33)
@@ -198,11 +197,73 @@ class MainActivity : Activity() {
         if (!lock.locked) resumeContent()
     }
 
+    private fun styleShield() {
+        shield.apply {
+            removeAllViews()
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+            setBackgroundColor(bg)
+            add(text("ThreadKite 已锁定", 22, ink, true))
+            add(button("解锁", true) { unlock() }, 24, 52)
+        }
+    }
+
+    // Keep the WebView, file grants and pending picker intact on a night-mode
+    // change. Only rebuild native panels with no editable invitation field.
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        if (nightMode == dark) return
+        nightMode = dark
+        theme.applyStyle(R.style.AppTheme, true)
+        root.setBackgroundColor(bg)
+        styleShield()
+        if (Build.VERSION.SDK_INT >= 30) {
+            val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+        }
+        if (panel != null && !pairingPage) {
+            val offset = panel?.scrollY ?: 0
+            when {
+                inbox != null -> recent()
+                diagnostics != null -> diagnose()
+                else -> settings()
+            }
+            panel?.let { scroll -> scroll.post { scroll.scrollTo(0, offset) } }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        pendingScan = null
+        dismissDialogs()
         pendingLaunch = intent
         if (!lock.locked) resumeContent()
+    }
+
+    // AlertDialog has its own window. Hiding the Activity content alone still
+    // leaves site names, confirmation buttons and share previews accessible.
+    private fun AlertDialog.Builder.present(onDismiss: () -> Unit = {}): AlertDialog {
+        val dialog = create()
+        if (lock.locked || isFinishing || isDestroyed) {
+            onDismiss()
+            return dialog
+        }
+        if (lock.enabled) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialogs.add(dialog)
+        dialog.setOnDismissListener {
+            dialogs.remove(dialog)
+            onDismiss()
+        }
+        dialog.show()
+        return dialog
+    }
+
+    private fun dismissDialogs() {
+        dialogs.toList().forEach { it.dismiss() }
+        dialogs.clear()
     }
 
     private fun privacy() {
@@ -218,6 +279,10 @@ class MainActivity : Activity() {
     }
 
     private fun resumeContent() {
+        pendingScan?.let {
+            pendingScan = null
+            if (pairingPage && pendingLaunch == null) confirmPair(it)
+        }
         val next = pendingLaunch ?: return
         pendingLaunch = null
         if (link == null) link = profile.read()
@@ -230,6 +295,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         lock.background()
+        if (lock.locked) dismissDialogs()
         privacy()
         super.onStop()
     }
@@ -475,7 +541,10 @@ class MainActivity : Activity() {
         super.onActivityResult(code, result, data)
         if (code == AppLock.REQUEST) lock.result(result)
         if (code == DocumentSave.REQUEST) documents.selected(result, data)
-        if (code == 3 && result == RESULT_OK) confirmPair(data?.getStringExtra("invite") ?: "")
+        if (code == 3 && result == RESULT_OK && pairingPage) {
+            val invite = data?.getStringExtra("invite").orEmpty()
+            if (lock.locked) pendingScan = invite else confirmPair(invite)
+        }
         if (code == 5) {
             val callback = picker ?: return
             if (result != RESULT_OK || data == null) {
@@ -486,18 +555,26 @@ class MainActivity : Activity() {
             readPicker(callback, data, screenshot)
         }
     }
-    private fun readPicker(callback: ValueCallback<Array<Uri>>, data: Intent, image: Boolean) {
-            // Cloud-backed providers can block even for a size query.
-            pickerIO.execute {
-                val files = runCatching { selectedFiles(data, image) }.getOrNull()
-                main.post {
-                    if (picker !== callback || isDestroyed) return@post
-                    picker = null
-                    if (files == null) say(if (image) "请选取 12 MiB 以内的 PNG、JPEG 或 WebP 图片" else
-                        "请选择最多 8 个可读取的文件，单个不超过 512 MiB，合计不超过 1 GiB。云文件请先保存到本机。")
-                    callback.onReceiveValue(files)
+    private fun readPicker(callback: ValueCallback<Array<Uri>>, data: Intent, image: Boolean, shared: Boolean = false) {
+        // Cloud-backed providers can block even for a size query.
+        pickerIO.execute {
+            val files = runCatching { selectedFiles(data, image) }.getOrNull()
+            main.post {
+                if (picker !== callback || isDestroyed) return@post
+                picker = null
+                if (shared && data !== incoming) {
+                    callback.onReceiveValue(null)
+                    return@post
+                }
+                if (files == null) say(if (image) "请选取 12 MiB 以内的 PNG、JPEG 或 WebP 图片" else
+                    "请选择最多 8 个可读取的文件，单个不超过 512 MiB，合计不超过 1 GiB。云文件请先保存到本机。")
+                callback.onReceiveValue(files)
+                if (shared && files != null && data === incoming) {
+                    incoming = null
+                    shareHint()
                 }
             }
+        }
     }
 
     private fun selectedFiles(data: Intent, image: Boolean): Array<Uri> {
@@ -593,7 +670,7 @@ class MainActivity : Activity() {
                     }
                     .start()
             }
-            .show()
+            .present()
     }
 
     private fun startMonitor(reconnect: Boolean = false) {
@@ -715,7 +792,7 @@ class MainActivity : Activity() {
                                     channels.keys.forEach { nm.cancel("summary:" + it, 4) }
                                     refreshRecent()
                                 }
-                                .show()
+                                .present()
                         },
                         18,
                         48,
@@ -830,7 +907,7 @@ class MainActivity : Activity() {
             add(button("打开会话", true) { workspace() }, 18, 52)
             add(button("电脑与站点") { sites() }, 10, 46)
             add(button("版本与更新") { updates(current) }, 8, 46)
-            add(button("应用锁  ·  " + if (lock.enabled) "已开启" else "未开启") { lock.toggle { settings() } }, 8, 46)
+            add(button("应用锁  ·  " + if (lock.enabled) "已开启" else "未开启") { lock.toggle { privacy(); settings() } }, 8, 46)
             if (prefs.getString("role", "") != "reader") {
                 startButton =
                     button("") {
@@ -879,7 +956,7 @@ class MainActivity : Activity() {
                             getSystemService(NotificationManager::class.java).cancelAll()
                             getSystemService(ActivityManager::class.java).clearApplicationUserData()
                         }
-                        .show()
+                        .present()
                 },
                 18,
                 48,
@@ -898,7 +975,7 @@ class MainActivity : Activity() {
                 .setMessage("未发送的附件和截图不会保留，当前传输会中断。文字草稿已在此站点本地保存。")
                 .setNegativeButton("留在这里") { _, _ -> workspace() }
                 .setPositiveButton("继续") { _, _ -> if (view === web && !lock.locked) next() }
-                .show()
+                .present()
         }
     }
 
@@ -929,14 +1006,14 @@ class MainActivity : Activity() {
                                 link = null
                                 pairScreen()
                             }
-                        } }.show()
+                        } }.present()
                     else -> {
                         val (saved, site) = options[i]
                         if (saved.slot == here) workspace()
                         else guarded { changeSite(saved, site, null) }
                     }
                 }
-            }.setNegativeButton("关闭", null).show()
+            }.setNegativeButton("关闭", null).present()
     }
 
     private fun disconnectSite() {
@@ -980,12 +1057,12 @@ class MainActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this).setTitle(title)
             .setView(ScrollView(this).apply { addView(content) })
-            .setNegativeButton("关闭", null).show()
-        if (!owner) return
+            .setNegativeButton("关闭", null).present()
+        if (!owner || !dialog.isShowing) return
         Thread {
             val health = runCatching { site.call("connection.health").getJSONObject("value") }.getOrNull()
             runOnUiThread {
-                if (!dialog.isShowing || site !== link || isDestroyed) return@runOnUiThread
+                if (!dialog.isShowing || site !== link || isDestroyed || lock.locked) return@runOnUiThread
                 val apk = health?.optString("android").orEmpty()
                 val matches = signer != null && signer == health?.optString("androidSigner")
                 val changes = health?.optString("androidChanges").orEmpty().take(500)
@@ -1004,17 +1081,27 @@ class MainActivity : Activity() {
                 }
                 val releases = health?.optString("releases").orEmpty()
                 if (Regex("https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/latest").matches(releases)) {
-                    content.add(button("检查 GitHub 上的 Android 版本") {
-                        note.text = "电脑正在检查最新正式版…"
+                    val result = text("", 15, ink)
+                    result.visibility = View.GONE
+                    content.add(result, 12)
+                    lateinit var check: Button
+                    check = button("检查 GitHub 上的 Android 版本") {
+                        if (!check.isEnabled) return@button
+                        check.isEnabled = false
+                        check.alpha = .6f
+                        result.visibility = View.VISIBLE
+                        result.text = "电脑正在检查最新正式版…"
                         Thread {
                             val version = runCatching { site.call("release.android").getString("value") }.getOrNull()
                             runOnUiThread {
-                                if (dialog.isShowing && site === link)
-                                    note.text = if (version != null) "GitHub 正式版 Android $version\n电脑随附 " + apk.ifBlank { "未知" }
-                                    else "无法获取公开版本，请登录 GitHub 查看发布页。"
+                                if (!dialog.isShowing || site !== link || isDestroyed || lock.locked) return@runOnUiThread
+                                check.isEnabled = true
+                                check.alpha = 1f
+                                result.text = WorkspacePolicy.releaseMessage(version, installed.versionName.orEmpty())
                             }
                         }.start()
-                    }, 10, 48)
+                    }
+                    content.add(check, 10, 48)
                     content.add(button("查看更新说明") {
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releases))) }
                             .onFailure { say("找不到浏览器") }
@@ -1028,6 +1115,9 @@ class MainActivity : Activity() {
     // in a writable conversation; no URI or invitation is passed to JavaScript.
     @Suppress("DEPRECATION")
     private fun acceptShare(intent: Intent) {
+        // An invalid replacement must never offer the previous sender's data.
+        incoming = null
+        shareText = null
         val files = runCatching {
             val items = linkedSetOf<Uri>()
             if (intent.action == Intent.ACTION_SEND_MULTIPLE)
@@ -1041,19 +1131,17 @@ class MainActivity : Activity() {
             items.toList()
         }.getOrNull()
         if (files.isNullOrEmpty()) {
-            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+            val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim() }.getOrNull().orEmpty()
             if (files == null || text.isEmpty() || text.toByteArray().size > 32000 ||
                 Regex("[a-fA-F0-9]{32}\\.[a-fA-F0-9]{64}").containsMatchIn(text)) {
                 say("请选择不超过 8 个本机文件或一段普通文字")
                 return
             }
             shareText = text
-            incoming = null
         } else {
             val clip = ClipData.newRawUri("shared", files.first())
             files.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
             incoming = Intent().apply { clipData = clip }
-            shareText = null
         }
         say("选择目标会话后点「导入分享」，核对草稿后再发送")
     }
@@ -1075,7 +1163,7 @@ class MainActivity : Activity() {
                     shareText = null
                     shareHint()
                 }
-            }.show()
+            }.present()
     }
 
     private fun workspace(thread: String? = null, usage: Boolean = false, devices: Boolean = false,
@@ -1138,22 +1226,22 @@ class MainActivity : Activity() {
                     screenshot = image
                     val shared = incoming
                     if (!image && shared != null && params.acceptTypes.contains("application/x-threadkite-import")) {
+                        var accepted = false
                         AlertDialog.Builder(this@MainActivity).setTitle("把分享文件添加到当前草稿？")
                             .setMessage(current.origin + " · " + shared.clipData!!.itemCount + " 个文件")
                             .setPositiveButton("添加") { _, _ ->
                                 if (v === web && !lock.locked && callback === picker && shared === incoming) {
-                                    incoming = null
-                                    shareHint()
-                                    readPicker(callback, shared, false)
+                                    accepted = true
+                                    readPicker(callback, shared, false, shared = true)
                                 } else if (callback === picker) { picker = null; callback.onReceiveValue(null) }
                             }
                             .setNegativeButton("取消", null)
-                            .setOnDismissListener {
-                                if (incoming === shared && picker === callback) {
+                            .present {
+                                if (!accepted && picker === callback) {
                                     picker = null
                                     callback.onReceiveValue(null)
                                 }
-                            }.show()
+                            }
                         return true
                     }
                     val pick =
@@ -1179,25 +1267,40 @@ class MainActivity : Activity() {
                     if (v === web && v.isShown && !lock.locked && r.hasGesture() && r.method == "GET") {
                         when (r.url.toString()) {
                             current.origin + "/app/repair" -> { guarded { pairScreen(true) }; return true }
-                            current.origin + "/app/retry" -> { workspace(reload = true); return true }
+                            current.origin + "/app/retry", current.origin + "/" -> {
+                                guarded { workspace(reload = true) }
+                                return true
+                            }
+                            current.origin + "/app/notifications" -> { settings(); return true }
                             current.origin + "/app/import-text" -> { importText(v); return true }
                             current.origin + "/app/discard-share" -> {
                                 shareText = null; incoming = null; shareHint(); return true
                             }
                         }
                     }
-                    if (r.url.toString() == current.origin + "/app/notifications") {
-                        settings()
-                        return true
-                    }
                     val url = r.url.toString()
-                    if (url == current.origin + "/") return false
-                    if (v === web && v.isShown && r.method == "GET" && !r.isRedirect &&
+                    if (v === web && !lock.locked && v.isShown && r.method == "GET" && !r.isRedirect &&
                         WorkspacePolicy.external(current.origin, url, r.hasGesture())) {
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, r.url).addCategory(Intent.CATEGORY_BROWSABLE))
                         }.onFailure { say("找不到可打开此链接的浏览器") }
                     } else if (r.hasGesture()) say("此链接无法在工作区打开")
+                    return true
+                }
+
+                override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (v === web) {
+                        web = null
+                        picker = null
+                        documents.detach()
+                        dismissDialogs()
+                        root.removeView(v)
+                        v.destroy()
+                        if (!isDestroyed && !isFinishing) {
+                            settings()
+                            say("工作区已被系统关闭，请重新打开会话并核对未发送的附件")
+                        }
+                    }
                     return true
                 }
 
@@ -1273,6 +1376,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         lock.close()
+        dismissDialogs()
         pickerIO.shutdownNow()
         documents.destroy()
         main.removeCallbacksAndMessages(null)

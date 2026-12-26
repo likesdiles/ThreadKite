@@ -165,6 +165,8 @@ internal/bridge/transfers_test.go
 internal/buildinfo/VERSION
 internal/buildinfo/build.go
 internal/buildinfo/build_test.go
+internal/buildinfo/release.go
+internal/buildinfo/release_test.go
 internal/codex/account.go
 internal/codex/account_test.go
 internal/codex/async.go

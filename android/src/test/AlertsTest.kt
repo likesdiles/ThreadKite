@@ -58,6 +58,10 @@ private fun connectionTests() {
 fun main() {
     val site = "https://desk.test"
     with(WorkspacePolicy) {
+        check(releaseMessage("0.10.1", "0.9.9").contains("有新版"))
+        check(releaseMessage("0.4.2", "0.4.2").contains("已安装最新"))
+        check(releaseMessage("0.4.1", "0.4.2").contains("本机版本高于"))
+        check(releaseMessage("bad", "0.4.2") == releaseMessage(null, "0.4.2"))
         check(newer("0.10.1","0.9.9"))
         check(!newer("1.1.0","1.1.0"))
         check(!newer("whatever","1.1.0"))

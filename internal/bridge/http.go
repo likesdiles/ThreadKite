@@ -178,7 +178,7 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			health["android"] = buildinfo.Android
 			if buildinfo.AndroidSigner != "" {
 				health["androidSigner"] = buildinfo.AndroidSigner
-				health["androidChanges"] = "保留同一会话的附件草稿，支持多站点、分享导入、深色模式和系统应用锁。"
+				health["androidChanges"] = "修复应用锁下的弹窗遮挡，改进附件草稿保护和正式版检查。"
 			}
 		}
 		if a.Energy != nil {

@@ -11,6 +11,17 @@ internal object WorkspacePolicy {
         return a.indices.firstOrNull { a[it] != b[it] }?.let { a[it] > b[it] } ?: false
     }
 
+    fun releaseMessage(version: String?, installed: String): String {
+        if (version == null || !Regex("[0-9]{1,5}(\\.[0-9]{1,5}){2}").matches(version))
+            return "暂时无法获取 Android 正式版。请稍后重试或查看更新说明。"
+        return when {
+            newer(version, installed) -> "GitHub 有新版 Android $version。覆盖安装前请核对签名。"
+            version == installed -> "已安装最新正式版 Android $version"
+            newer(installed, version) -> "本机版本高于 GitHub 正式版 Android $version"
+            else -> "GitHub 正式版 Android $version"
+        }
+    }
+
     val imageTypes = arrayOf("image/jpeg", "image/png", "image/webp")
     const val maxFiles = 8
 

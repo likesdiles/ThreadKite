@@ -96,7 +96,7 @@ async function save() {
     <p v-if="nativeAndroid && !app && health?.android">当前应用未报告版本。多文件上传需要 Android 0.4.0 或更新版本。请在「设备与通知」下载新版 APK，核对签名后覆盖安装。</p>
     <p v-if="newer(health?.android, app)">有新版安卓客户端。在「设备与通知」下载 APK，核对签名后覆盖安装。</p>
     <p v-if="nativeAndroid && health?.androidChanges">{{ health.androidChanges }}</p>
-    <p v-if="releasePage">检查时电脑会访问 GitHub。升级会短暂断开连接，请先完成传输并保留原安装包。Mac 安装器会备份旧版。</p>
+    <p v-if="releasePage">手动检查时电脑会访问 GitHub，结果缓存 2 分钟。升级会短暂断开连接，请先完成传输并保留原安装包。Mac 安装器会备份旧版。</p>
     <p v-else>此构建未指定发布仓库。请在安装包来源核对最新版本和 SHA-256。</p>
     <div v-if="releasePage" class="controls">
       <button :disabled="checking" @click="checkUpdate">{{ checking ? '正在检查…' : '检查更新' }}</button>

@@ -121,6 +121,10 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         tap("添加文件")
         tap("attachment.txt")
         locate("移除 attachment.txt")
+        for mode in ("yes", "no"):
+            sh("cmd", "uimode", "night", mode)
+            time.sleep(1)
+            locate("移除 attachment.txt")
         scenario.write_text("history-native-notice")
         time.sleep(2)
         sh("cmd", "statusbar", "expand-notifications")

@@ -24,6 +24,10 @@ internal class AppLock(private val host: Activity) {
 
     fun background() {
         if (enabled) locked = true
+        // A late biometric success must not reopen a backgrounded app.
+        // The legacy device-credential Activity returns via result() instead.
+        signal?.cancel()
+        signal = null
     }
 
     fun toggle(done: () -> Unit) {

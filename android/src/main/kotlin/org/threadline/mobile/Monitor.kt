@@ -18,6 +18,8 @@ import org.json.JSONObject
 class Monitor : Service() {
     private lateinit var profile: Profile
     private val prefs by lazy { profile.prefs }
+    private val stations by lazy { Stations(this) }
+    private fun active() = !stopped && stations.current == profile.slot
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private val net by lazy { getSystemService(ConnectivityManager::class.java) }
     @Volatile private var stopped = false
@@ -91,7 +93,8 @@ class Monitor : Service() {
             PendingIntent.getService(
                 this,
                 0,
-                Intent(this, Monitor::class.java).setAction("stop"),
+                Intent(this, Monitor::class.java).setAction("stop")
+                    .setData(Uri.Builder().scheme("threadline").authority("stop").appendPath(profile.slot).build()),
                 PendingIntent.FLAG_IMMUTABLE,
             )
         return Notification.Builder(this, "connection")
@@ -107,7 +110,8 @@ class Monitor : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "stop" || !prefs.getBoolean("enabled", false)) {
+        val stop = intent?.action == "stop" && intent.data?.lastPathSegment == profile.slot
+        if (stop || !prefs.getBoolean("enabled", false)) {
             stopped = true
             gate.close()
             prefs
@@ -177,7 +181,7 @@ class Monitor : Service() {
     }
 
     private fun status(value: String, reason: String? = null) {
-        if (stopped || !prefs.getBoolean("enabled", false)) return
+        if (!active() || !prefs.getBoolean("enabled", false)) return
         if (
             value == previous &&
                 (reason == null || prefs.getString("disconnectReason", null) == reason)
@@ -213,7 +217,7 @@ class Monitor : Service() {
                 {
                     scheduled.remove(channel)
                     if (
-                        !stopped &&
+                        active() &&
                             prefs.getBoolean("enabled", false) &&
                             prefs.getBoolean(channel, true) &&
                             grouped.containsValue(channel)
@@ -371,7 +375,7 @@ class Monitor : Service() {
             .put("latest", true)
 
     private fun receive(ticket: Long, response: JSONObject, transport: String) {
-        if (!gate.current(ticket) || !prefs.getBoolean("enabled", false)) return
+        if (!gate.current(ticket) || !active() || !prefs.getBoolean("enabled", false)) return
         val b = response.getJSONObject("value")
         val events = b.getJSONArray("events")
         val latest = linkedMapOf<String, Alert>()
@@ -392,7 +396,7 @@ class Monitor : Service() {
                 latest[thread] = Alert(thread, kind, item.getLong("at"))
         }
         if (latest.isNotEmpty()) {
-            for (item in latest.values) if (!stopped && prefs.getBoolean("enabled", false))
+            for (item in latest.values) if (active() && prefs.getBoolean("enabled", false))
                 dispatch(item)
             if (!stopped)
                 runCatching { profile.remember(latest.values.toList()) }
@@ -509,14 +513,16 @@ class Monitor : Service() {
                 }
             } catch (e: Denied) {
                 if (!gate.current(ticket)) continue
-                profile.clearRecent()
-                nm.cancelAll()
-                prefs
-                    .edit()
-                    .putBoolean("enabled", false)
-                    .putString("notice", "配对无效或时间不准，请检查电脑授权")
-                    .apply()
-                stopSelf()
+                // Serialize global notification cleanup with foreground site switches.
+                main.post {
+                    if (!active()) return@post
+                    profile.clearRecent()
+                    nm.cancelAll()
+                    prefs.edit().putBoolean("enabled", false)
+                        .putString("notice", "配对无效或时间不准，请检查电脑授权")
+                        .apply()
+                    stopSelf()
+                }
                 return
             } catch (e: Exception) {
                 if (!gate.current(ticket)) continue
