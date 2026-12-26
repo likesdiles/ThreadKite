@@ -22,8 +22,9 @@ def sh(*args):
     return adb("shell", *args)
 
 
-def locate(text, click=False, scroll=False):
-    deadline = time.monotonic() + 35
+def locate(text, click=False, scroll=False, timeout=45):
+    deadline = time.monotonic() + timeout
+    packages = set()
     while time.monotonic() < deadline:
         time.sleep(.5)
         try:
@@ -33,6 +34,7 @@ def locate(text, click=False, scroll=False):
         if "dumped" not in result:
             continue
         for n in ET.fromstring(sh("cat", "/sdcard/window.xml")).iter("node"):
+            packages.add(n.get("package", ""))
             label = n.get("text") or n.get("content-desc") or ""
             if n.get("class").endswith("EditText"):
                 label = "INPUT"
@@ -47,7 +49,7 @@ def locate(text, click=False, scroll=False):
             return
         if scroll:
             sh("input", "swipe", str(width//2), str(height*8//10), str(width//2), str(height*4//10), "500")
-    raise RuntimeError("Missing control " + text)
+    raise RuntimeError("Missing control " + text + " in " + str(sorted(packages)))
 
 
 def tap(label, scroll=False):
@@ -55,15 +57,33 @@ def tap(label, scroll=False):
 
 
 def pair(invite):
-    locate("INPUT", True)
     value = invite.read_text()
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{32}\.[0-9a-f]{64}", value):
         raise RuntimeError("Expected a local fixture")
-    sh("input", "text", value)
-    if "mInputShown=true" in sh("dumpsys", "input_method"):
-        sh("input", "keyevent", "BACK")
-    tap("连接电脑")
-    tap("确认连接")
+    # A newly booted emulator can finish binding its input method late.
+    # Only enter the fixture invite into the focused native password field.
+    for attempt in range(3):
+        locate("INPUT", True)
+        time.sleep(1)
+        if package not in next((line for line in sh("dumpsys","window").splitlines() if "mCurrentFocus=" in line), ""):
+            raise RuntimeError("Pairing screen lost focus")
+        if attempt:
+            sh("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        try:
+            sh("input", "text", value)
+        except sp.SubprocessError:
+            raise RuntimeError("Could not enter the fixture link") from None
+        time.sleep(.7)
+        if "mInputShown=true" in sh("dumpsys", "input_method"):
+            sh("input", "keyevent", "BACK")
+        tap("连接电脑")
+        try:
+            locate("确认连接", True, timeout=15)
+            break
+        except RuntimeError:
+            if attempt == 2:
+                raise
+
     locate("打开会话")
 
 
@@ -75,6 +95,7 @@ if sh("getprop", "ro.kernel.qemu") != "1" or sh("pm", "list", "packages", packag
 width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm", "size"))[-1])
 sh("input", "keyevent", "KEYCODE_WAKEUP")
 sh("wm", "dismiss-keyguard")
+sh("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
 adb("install", "-g", ".local/droid/qa.apk")
 with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
     root = Path(temp).resolve()

@@ -89,13 +89,22 @@ jobs:
         run: |
           sudo chmod 666 /dev/kvm
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          system="system-images;android-36;google_apis;x86_64"
+          system="system-images;android-36;default;x86_64"
           "$tools/sdkmanager" "platforms;android-36" "build-tools;36.0.0" platform-tools emulator "$system"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n Smoke -k "$system" -d pixel_6 -p "$ANDROID_AVD_HOME/Smoke.avd"
-          test -s "$ANDROID_AVD_HOME/Smoke.avd/config.ini"
+          config="$ANDROID_AVD_HOME/Smoke.avd/config.ini"
+          test -s "$config"
+          sed -i -E '/^hw\.(keyboard|ramSize|lcd\.(width|height|density)) *=/d' "$config"
+          cat >> "$config" <<'AVD'
+          hw.keyboard = yes
+          hw.ramSize = 3072
+          hw.lcd.width = 1080
+          hw.lcd.height = 2340
+          hw.lcd.density = 440
+          AVD
           # Recent command-line tools and emulator images can use different
           # XDG directories. Supply the same explicit index to both steps.
           printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n' "$ANDROID_AVD_HOME/Smoke.avd" > "$ANDROID_AVD_HOME/Smoke.ini"
