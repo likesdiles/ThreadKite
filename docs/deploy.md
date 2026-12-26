@@ -75,7 +75,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 ./deploy/setup.sh example.com
 ```
 
-请把生成的 `deploy/.env` 用安全方式传到 Mac，确保为当前账户所有且权限为 600。选择「跨网访问 · 手动导入站点文件…」。新文件会自动带入预览域名，旧版需手动填入 `view.example.com`。已运行新脚本时无需再次登记主站。
+请将生成的 `deploy/.env` 安全传到工作电脑的私有目录，放在授权项目之外。Windows 上仅允许当前用户读取，Linux 和 macOS 上确保归当前用户所有且权限为 600。Windows、Linux 用户在[常驻客户端](resident.md)安装时按提示输入文件路径。Mac 用户选择「跨网访问 · 手动导入站点文件…」。新文件会自动带入预览域名，旧版需手动填入 `view.example.com`。已运行新脚本时无需再次登记主站。
 
 如果要分步部署，在服务器的完整源代码目录执行以下命令。脚本首次生成权限为 600 的 `deploy/.env`，后续保留已有密钥。`--check` 只生成配置和校验，无该参数时构建并启动中继。
 
