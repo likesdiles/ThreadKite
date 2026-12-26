@@ -1,0 +1,28 @@
+services:
+  agent:
+    build:
+      context: ..
+      dockerfile: deploy/Workerfile
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    tmpfs:
+      - /tmp:mode=1777
+    mem_limit: 4g
+    pids_limit: 384
+    environment:
+      DESK_HOST: ${DESK_HOST:?Worker hostname required}
+      THREADLINE_RELAY_KEY: ${THREADLINE_RELAY_KEY:?Worker key required}
+      PREVIEW_DOMAIN: ${PREVIEW_DOMAIN:?Worker preview domain required}
+      ENABLE_TERMINAL: ${ENABLE_TERMINAL:-no}
+      THREADLINE_CONTACT: ${THREADLINE_CONTACT:-}
+    volumes:
+      - home:/home/node
+      - work:/work
+volumes:
+  home:
+  work:

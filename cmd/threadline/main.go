@@ -1,0 +1,624 @@
+// ThreadKite runs either the project agent or its dedicated forwarder.
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	qr "github.com/skip2/go-qrcode"
+	"threadline/internal/bridge"
+	"threadline/internal/codex"
+	"threadline/internal/lan"
+	"threadline/internal/link"
+	"threadline/internal/platform"
+	"threadline/internal/preview"
+	"threadline/internal/relay"
+	"threadline/internal/workspace"
+	"threadline/web"
+)
+
+// Set only by a local release build bundling a signed Android package.
+var androidSHA string
+
+func bundledAPK() []byte {
+	if len(androidSHA) != 64 {
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	path := filepath.Join(filepath.Dir(exe), "ThreadKite-android.apk")
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != androidSHA {
+		return nil
+	}
+	return b
+}
+
+func main() {
+	if e := run(); e != nil {
+		log.Fatal(e)
+	}
+}
+func run() error {
+	residentMode := flag.String("resident", "", "per-user service: setup, start, check, pair")
+	site := flag.String("site", "", "ThreadKite deployment file for -resident setup")
+	discover := flag.Bool("discover", false, "discover LAN HTTPS agents via DNS-SD")
+	announce := flag.Bool("announce", true, "advertise LAN HTTPS address with DNS-SD")
+	doctor := flag.Bool("doctor", false, "check the official local App Server without joining any thread")
+	provider := flag.Bool("check-provider", false, "send one minimal paid model request from an ephemeral read-only thread")
+	lab := flag.Bool("lab", false, "use an isolated real CLI with a scripted Responses server")
+	labNames := flag.String("lab-preview-labels", "", "single-use TLS preview host labels for a lab with a multi-name certificate")
+	names := flag.String("preview-labels", "", "single-use preview labels on a multi-name certificate for a relay project")
+	labPair := flag.String("lab-pair-dir", "", "create a private local pairing page for an isolated five-hour relay demo")
+	project := flag.String("project", "", "exact authorized workspace directory")
+	projectsFile := flag.String("projects", "", "private JSON list of authorized local projects on one shared server")
+	ownerProjects := flag.String("owner-projects", "", "private live list of additional projects for owner devices only")
+	sock := flag.String("socket", "", "shared App Server socket (optional with -project)")
+	thread := flag.String("thread", "", "authorize one loaded thread only, instead of a project")
+	initial := flag.String("initial-thread", "", "attach to this thread on startup; multi-project phones still open the overview")
+	control := flag.Bool("control", false, "enable control of loaded threads")
+	shell := flag.Bool("terminal", false, "grant owner devices a full local shell (not sandboxed)")
+	port := flag.Int("port", 0, "local port")
+	origin := flag.String("origin", "", "trusted external HTTPS origin, without trailing slash")
+	localNet := flag.Bool("lan", false, "detect LAN IP, create one-device TLS certificate and use private preview ports")
+	lanInfo := flag.Bool("lan-certificate", false, "show an existing public LAN certificate and fingerprint")
+	bind := flag.String("bind", "127.0.0.1", "listen IP; LAN mode needs -cert, -key and -origin")
+	cert := flag.String("cert", "", "TLS certificate chain")
+	tlsKey := flag.String("key", "", "TLS key")
+	domain := flag.String("preview-domain", "", "reserved preview wildcard base under the same site")
+	list := flag.String("ports", "", "explicit authorized HTTP ports, comma separated")
+	server := flag.Bool("relay-server", false, "run dedicated relay behind TLS")
+	relayIP := flag.String("relay-ip", "", "optional fixed dial IP for private DNS, still verify TLS hostname")
+	ca := flag.String("relay-ca", "", "PEM trust root for a private HTTPS relay")
+	stun := flag.String("stun", os.Getenv("THREADLINE_STUN"), "own ICE server as stun:hostname:port, host for local candidates only, off to disable direct data")
+	remote := flag.Bool("relay", false, "connect outbound to the relay at -origin")
+	dbdir := flag.String("data", "", "private enrollment directory")
+	dist := flag.String("web", "", "static web build directory")
+	printSocket := flag.Bool("print-socket", false, "print the socket of this running project agent for codex --remote")
+	inviteOnly := flag.Bool("invite-only", false, "print a fresh enrollment for an existing service with the same scope")
+	requireRunning := flag.Bool("require-running", false, "only pair against the registered shared project endpoint")
+	quiet := flag.Bool("quiet", false, "start without printing or creating an enrollment")
+	energyPath := flag.String("energy-policy", "", "local macOS idle sleep policy file (managed menu)")
+	reset := flag.Bool("reset-devices", false, "revoke all paired devices in this scope and exit")
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *residentMode != "" {
+		if *residentMode != "setup" && len(os.Args) != 3 {
+			return errors.New("use -resident start, check or pair without other options")
+		}
+		args, e := resident(ctx, *residentMode, *project, *site, *list, *sock)
+		if e != nil || len(args) == 0 {
+			return e
+		}
+		if e = flag.CommandLine.Parse(args); e != nil {
+			return e
+		}
+	}
+	if *discover {
+		return lan.Browse(ctx, func(addr string) { fmt.Println(addr) })
+	}
+	var projects []projectEntry
+	if *ownerProjects != "" && (*projectsFile == "" || *ownerProjects == *projectsFile) {
+		return errors.New("-owner-projects requires a separate, fixed -projects list")
+	}
+	if *projectsFile != "" {
+		if *project != "" || *thread != "" || *sock == "" || *lab || *server || *list != "" || *provider {
+			return errors.New("-projects requires a shared -socket without -project, -thread, -lab, -relay-server or manual ports")
+		}
+		var err error
+		projects, err = readProjects(*projectsFile)
+		if err != nil {
+			return err
+		}
+		*project = projects[0].Path
+		if *doctor {
+			fmt.Printf("本机授权清单有效 · %d 个项目\n", len(projects))
+			check, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			roots := make([]string, len(projects))
+			for i, p := range projects {
+				roots[i] = p.Path
+			}
+			return codex.Doctor(check, roots...)
+		}
+	}
+	if *labPair != "" {
+		if !*lab || !*remote || *server || *provider || *doctor {
+			return errors.New("-lab-pair-dir requires an isolated -lab -relay")
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Hour)
+		defer cancel()
+	}
+	secret := os.Getenv("THREADLINE_RELAY_KEY")
+	contact := os.Getenv("THREADLINE_CONTACT")
+	hook := os.Getenv("THREADLINE_WEBHOOK")
+	for _, k := range []string{"THREADLINE_RELAY_KEY", "THREADLINE_CONTACT", "THREADLINE_WEBHOOK"} {
+		os.Unsetenv(k)
+	}
+	if *doctor || *provider {
+		check, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		if *doctor {
+			if *project != "" {
+				return codex.ProjectStatus(check, *project)
+			}
+			return codex.Doctor(check)
+		}
+		return codex.CheckProvider(check)
+	}
+	if *lanInfo {
+		addr, e := lan.Address("")
+		if e != nil {
+			return e
+		}
+		dir, e := os.UserConfigDir()
+		if e != nil {
+			return e
+		}
+		base := filepath.Join(dir, "Threadline")
+		if _, e = os.Lstat(filepath.Join(base, "lan-"+addr, "Threadline-LAN.cer")); e != nil {
+			return e
+		}
+		b, e := lan.Prepare(base, addr)
+		if e != nil {
+			return e
+		}
+		fmt.Println(b.Root)
+		fmt.Println(b.Fingerprint)
+		return nil
+	}
+	if (*server || *remote) && len(secret) < 32 {
+		return errors.New("set a private THREADLINE_RELAY_KEY of 32+ characters")
+	}
+	if *server {
+		addr := net.JoinHostPort(*bind, strconv.Itoa(*port))
+		if *port == 0 {
+			addr = net.JoinHostPort(*bind, "8080")
+		}
+		routes, e := relay.ReadRoutes(os.Getenv("THREADLINE_ROUTES_DIR"), os.Getenv("DESK_HOST"), secret)
+		if e != nil {
+			return e
+		}
+		srv := &http.Server{Addr: addr, Handler: routes, ReadHeaderTimeout: 7 * time.Second, IdleTimeout: 60 * time.Second}
+		defer context.AfterFunc(ctx, func() { srv.Close() })()
+		log.Print("relay listening behind TLS proxy on ", addr)
+		if e := srv.ListenAndServe(); e != http.ErrServerClosed {
+			return e
+		}
+		return nil
+	}
+	assets := web.Assets()
+	if *dist != "" {
+		assets = os.DirFS(*dist)
+	}
+	if assets == nil {
+		return errors.New("web assets missing, run make build")
+	}
+	if _, e := fs.Stat(assets, "index.html"); e != nil {
+		return e
+	}
+	if *relayIP != "" && (!*remote || net.ParseIP(*relayIP) == nil) {
+		return errors.New("-relay-ip requires -relay and an IP address")
+	}
+	if *ca != "" && !*remote {
+		return errors.New("-relay-ca requires -relay")
+	}
+	if *localNet {
+		if *origin != "" || *domain != "" || *remote || *cert != "" || *tlsKey != "" {
+			return errors.New("-lan configures its own origin, certificate and private preview addresses")
+		}
+		chosen := ""
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "bind" {
+				chosen = *bind
+			}
+		})
+		addr, e := lan.Address(chosen)
+		if e != nil {
+			return e
+		}
+		*bind = addr
+		if *port == 0 {
+			*port = 8787
+		}
+		if *port < 1024 || *port > 65535 {
+			return errors.New("invalid LAN port")
+		}
+		*origin = "https://" + net.JoinHostPort(addr, strconv.Itoa(*port))
+	}
+	if *origin != "" {
+		u, e := url.Parse(*origin)
+		if e != nil || u.Host == "" || u.User != nil || "https://"+u.Host != *origin {
+			return errors.New("expected https://hostname")
+		}
+		if *domain != "" && (strings.ContainsAny(*domain, "/:* ") || !strings.Contains(*domain, ".") || strings.HasSuffix(u.Hostname(), "."+*domain) || *domain == u.Hostname()) {
+			return errors.New("use a separate preview domain")
+		}
+	} else if *remote || *domain != "" || *cert != "" {
+		return errors.New("configure a stable https -origin")
+	}
+	if !*localNet && *bind != "127.0.0.1" && (*origin == "" || *cert == "" || *tlsKey == "") {
+		return errors.New("LAN access requires TLS")
+	}
+	if *lab && (*printSocket || *inviteOnly || *reset || *quiet || *project != "" || *thread != "" || *sock != "" || *shell || *list != "") {
+		return errors.New("lab cannot use real workspace resources")
+	}
+	if *sock == "stdio" && (*thread != "" || *initial != "" || *requireRunning || *printSocket) {
+		return errors.New("stdio requires a project and manages a separate Codex process")
+	}
+	if *sock == "auto" {
+		path, e := codex.SharedSocket()
+		if e != nil {
+			return errors.New("官方共享端点不可用，请执行 -doctor 检查。不会切换至其他会话。")
+		}
+		*sock = path
+	}
+	if *thread != "" && (*project != "" || *sock == "") {
+		return errors.New("single thread requires -socket and no project")
+	}
+	if *initial != "" && (*project == "" || *sock == "" || *thread != "") {
+		return errors.New("-initial-thread requires -project and -socket")
+	}
+	if *names != "" && (!*remote || *project == "" || *domain == "" || *lab) {
+		return errors.New("-preview-labels requires -relay, -project and -preview-domain")
+	}
+	if *shell && (!*control || *project == "") {
+		return errors.New("terminal requires explicit project and control")
+	}
+	space := &codex.Workspace{Only: *thread, Initial: *thread, Control: *control, Lab: *lab, Shared: *sock != "" && *sock != "stdio"}
+	space.Host, _ = os.Hostname()
+	ph := &preview.Hub{Domain: *domain}
+	if *labNames != "" {
+		if !*lab || !*remote {
+			return errors.New("-lab-preview-labels requires -lab and -relay")
+		}
+		if err := ph.UseCertificateNames(*labNames, nil); err != nil {
+			return err
+		}
+	}
+	if *list != "" {
+		for _, t := range strings.Split(*list, ",") {
+			p, e := strconv.Atoi(t)
+			if e != nil || p < 1024 || p > 65535 {
+				return errors.New("invalid service port")
+			}
+			ph.Ports = append(ph.Ports, p)
+		}
+	}
+	if *lab {
+		contact, hook = "", ""
+		fixture, e := codex.StartLab(ctx)
+		if e != nil {
+			return e
+		}
+		defer fixture.Close()
+		go func() {
+			for range fixture.Client.Events() {
+			}
+		}()
+		space.Root = codex.Root(fixture.Dir)
+		space.Initial = fixture.ID
+		space.Host = "本机演练"
+		space.Control = true
+		*sock = fixture.Socket
+		demo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#e8f1eb;color:#18322d;font:16px system-ui;margin:12% 8%}h1{font-size:42px;letter-spacing:-2px}button{border:none;background:#21594d;color:white;border-radius:12px;padding:15px 22px;font-size:16px}</style><body><p>ThreadKite / 本地预览</p><h1>雨后的小径</h1><p>这是一页运行在本机独立端口的示例。打开点选，试着选中下面的按钮。</p><button id="explore" onclick="this.innerText='已打开'">沿途探索</button></body></html>`)
+		}))
+		defer demo.Close()
+		ph.Ports = []int{demo.Listener.Addr().(*net.TCPAddr).Port}
+	} else if *project != "" {
+		p, e := filepath.Abs(*project)
+		if e != nil {
+			return e
+		}
+		space.Root = codex.Root(p)
+		info, e := os.Stat(space.Root)
+		if e != nil || !info.IsDir() || filepath.Dir(space.Root) == space.Root {
+			return errors.New("project directory required")
+		}
+		ph.Root = space.Root
+	} else if *thread == "" {
+		return errors.New("select -lab, -project DIR, or -socket PATH -thread ID")
+	}
+	var l net.Listener
+	if *printSocket || *inviteOnly || *reset {
+		if *origin == "" {
+			if *port == 0 {
+				return errors.New("specify the original stable origin or loopback port")
+			}
+			*origin = "http://127.0.0.1:" + strconv.Itoa(*port)
+		}
+	} else if !*remote {
+		var e error
+		l, e = net.Listen("tcp", net.JoinHostPort(*bind, strconv.Itoa(*port)))
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		if *origin == "" {
+			*origin = "http://" + l.Addr().String()
+		}
+	}
+	ph.Origin = *origin
+	defer ph.CloseOwner("")
+	database := ":memory:"
+	if !*lab || *localNet {
+		if *dbdir == "" {
+			cfg, e := os.UserConfigDir()
+			if e != nil {
+				return e
+			}
+			*dbdir = filepath.Join(cfg, "Threadline")
+		}
+		if e := os.MkdirAll(*dbdir, 0700); e != nil {
+			return e
+		}
+		info, e := os.Lstat(*dbdir)
+		if e != nil || !info.IsDir() || !platform.Private(*dbdir, info) {
+			return errors.New("private data directory must have mode 0700")
+		}
+		if !*lab {
+			database = filepath.Join(*dbdir, "devices.sqlite")
+		}
+		if *localNet && (!*inviteOnly || *residentMode == "pair") && !*printSocket && !*reset {
+			bundle, e := lan.Prepare(*dbdir, *bind)
+			if e != nil {
+				return e
+			}
+			*cert = bundle.Cert
+			*tlsKey = bundle.Key
+			ph.LANIP = *bind
+			ph.Cert = bundle.Cert
+			ph.Key = bundle.Key
+			fmt.Fprintf(os.Stderr, "首次使用请通过可信渠道传输并信任这份公开证书  %s\nSHA-256  %s\n", bundle.Root, bundle.Fingerprint)
+		}
+	}
+	scope := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q %q %q %q %t %t %q %q", *origin, space.Root, *thread, *sock, *control, *shell, *domain, *list))))
+	if len(projects) > 0 {
+		keys := []string{scope, "projects"}
+		for _, v := range projects {
+			keys = append(keys, v.ID)
+		}
+		scope = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(keys, "/"))))
+	}
+	db, e := link.Open(database, scope)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	if *names != "" {
+		if err := ph.UseCertificateNames(*names, db.ReservePreviewHost); err != nil {
+			return err
+		}
+	}
+	if *reset {
+		return db.Reset()
+	}
+	if *printSocket {
+		path, e := db.Socket()
+		if e != nil {
+			return errors.New("no active socket for this scope")
+		}
+		fmt.Println(path)
+		return nil
+	}
+	if *inviteOnly {
+		if *requireRunning {
+			path, err := db.Socket()
+			if err != nil || path != *sock || *sock == "" {
+				return errors.New("此项目未连接共享服务")
+			}
+		}
+		return enrollment(db, *origin)
+	}
+	if *sock == "" {
+		dir, err := os.MkdirTemp("", "tl-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		*sock = filepath.Join(dir, "server.sock")
+		cmd := exec.CommandContext(ctx, "codex", "app-server", "--listen", "unix://"+*sock)
+		cmd.Dir = space.Root
+		cmd.Stderr = os.Stderr
+		if err = cmd.Start(); err != nil {
+			return err
+		}
+		defer func() { cmd.Process.Kill(); cmd.Wait() }()
+		for i := 0; i < 160; i++ {
+			if _, e := os.Stat(*sock); e == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		fmt.Fprintf(os.Stderr, "电脑端可连接  codex --remote 'unix://%s'\n", *sock)
+	}
+	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if *sock == "stdio" {
+		space.Client, e = codex.StartStdio(initCtx, space.Root)
+	} else {
+		space.Client, e = codex.Dial(initCtx, *sock)
+	}
+	if e != nil {
+		return e
+	}
+	defer space.Client.Close()
+	if !*lab && *sock != "stdio" {
+		cleanup, e := db.RegisterSocket(*sock)
+		if e != nil {
+			return e
+		}
+		defer cleanup()
+	}
+	push, e := db.Notifications(contact, hook)
+	if e != nil {
+		return e
+	}
+	space.Notify = push.Notify
+	space.Native = push.NativeSender("", false)
+	if !*lab {
+		space.Usage = codex.NewUsageMonitor(space.Client, db.AnyQuotaAlerts, push.NotifyQuota, push.ClearQuotas)
+	}
+	var others []*codex.Workspace
+	var catalog []bridge.Project
+	for i, entry := range projects {
+		s := space
+		if i > 0 {
+			s = &codex.Workspace{Root: entry.Path, Host: space.Host, Control: *control, Shared: space.Shared, Client: space.Client, Notify: push.Notify}
+			s.Native = push.NativeSender(entry.ID, false)
+			others = append(others, s)
+		}
+		t := &workspace.Tools{Root: entry.Path, Terminal: *shell}
+		defer t.Close("")
+		catalog = append(catalog, bridge.Project{ID: entry.ID, Name: entry.Name, Space: s, Tools: t})
+	}
+	space.RecoverOnTimeout = *quiet && space.Shared
+	var energyState func() string
+	if managedEnergy(*energyPath) && space.Shared && space.Control && !*lab {
+		power := newEnergy(*energyPath)
+		space.Activity = power.update
+		energyState = power.status
+		go power.watch(ctx)
+	}
+	space.StartGroup(others)
+	if *initial != "" {
+		space.Initial = *initial
+	}
+	if space.Initial != "" {
+		// Open validates the exact project before joining or reporting an ID.
+		if _, e = space.Open(initCtx, space.Initial); e != nil {
+			if *initial == "" {
+				return e
+			}
+			space.Initial = ""
+			log.Print("暂时无法读取指定会话。请在共享桌面打开原对话，然后在手机会话列表选择。")
+		}
+	}
+	tools := &workspace.Tools{Terminal: *shell}
+	if !*lab {
+		tools.Root = space.Root
+	}
+	defer tools.Close("")
+	app := &bridge.App{Remote: *remote, Origin: *origin, Store: db, Push: push, Space: space, Preview: ph, Tools: tools, Projects: catalog}
+	app.Energy = energyState
+	if apk := bundledAPK(); len(apk) != 0 {
+		app.APK, app.APKHash = apk, androidSHA
+	}
+	if *remote && *stun != "off" {
+		if *stun == "" {
+			u, _ := url.Parse(*origin)
+			*stun = "stun:" + net.JoinHostPort(u.Hostname(), "3478")
+		}
+		if *stun == "host" {
+			*stun = ""
+		}
+		if *stun != "" {
+			host, port, e := net.SplitHostPort(strings.TrimPrefix(*stun, "stun:"))
+			n, err := strconv.Atoi(port)
+			if !strings.HasPrefix(*stun, "stun:") || e != nil || err != nil || n < 1 || n > 65535 || host == "" || strings.ContainsAny(host, "/@?# ") {
+				return errors.New("invalid STUN endpoint")
+			}
+		}
+		app.Peers = &link.Peers{STUN: *stun}
+		defer app.Peers.Close()
+	}
+	watchCtx, endWatch := context.WithCancel(ctx)
+	defer endWatch()
+	if *ownerProjects != "" {
+		app.SyncProjects = true
+		watchOwnerFolders(watchCtx, app, *ownerProjects)
+	}
+	go app.WatchRevocation(watchCtx)
+	if !*lab {
+		go app.MaintainUploads(watchCtx)
+	}
+	if space.Usage != nil {
+		go space.Usage.Watch(watchCtx)
+	}
+	go space.Watch(watchCtx)
+	handler := app.Handler(web.Static(assets))
+	if *labPair != "" {
+		if err := startLabPairing(ctx, db, *origin, *labPair); err != nil {
+			return err
+		}
+	} else if !*quiet {
+		if e := enrollment(db, *origin); e != nil {
+			return e
+		}
+	}
+	if *localNet && *announce && !*lab && !net.ParseIP(*bind).IsLoopback() {
+		if shutdown, err := lan.Announce(*bind, *port); err == nil {
+			defer shutdown()
+		} else {
+			log.Print("局域网发现不可用，仍可扫码配对")
+		}
+	}
+	done := make(chan error, 1)
+	if *remote {
+		roots, e := relay.RootCAs(*ca)
+		if e != nil {
+			return e
+		}
+		go relay.Loop(ctx, *origin, secret, handler, roots, *relayIP)
+	} else {
+		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 45 * time.Second}
+		defer srv.Close()
+		go func() {
+			if *cert != "" {
+				done <- srv.ServeTLS(l, *cert, *tlsKey)
+			} else {
+				done <- srv.Serve(l)
+			}
+		}()
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-space.Client.Done():
+		return errors.New("App Server disconnected")
+	case e := <-done:
+		return e
+	}
+}
+
+func enrollment(db *link.Store, origin string) error {
+	token, e := db.Invite("机主", "owner")
+	if e != nil {
+		return e
+	}
+	address := origin + "/#" + token
+	fmt.Println("ThreadKite · 五分钟内仅可配对一次，请勿转发")
+	fmt.Println(address)
+	if info, e := os.Stdout.Stat(); e == nil && info.Mode()&os.ModeCharDevice != 0 {
+		if code, e := qr.New(address, qr.Medium); e == nil {
+			fmt.Print(code.ToSmallString(false))
+		}
+	}
+	return nil
+}

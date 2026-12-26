@@ -1,0 +1,69 @@
+ifneq (,$(wildcard .local/browsers))
+export PLAYWRIGHT_BROWSERS_PATH ?= $(CURDIR)/.local/browsers
+endif
+
+.PHONY: build check verify lab
+build:
+	npm --prefix web run build
+	go build -tags webui -o .local/threadline ./cmd/threadline
+check:
+	go vet ./...
+	go test -race ./...
+	npm --prefix web run check
+verify: build
+	go vet ./...
+	THREADLINE_LIVE=1 go test -race -count=1 ./...
+	npm --prefix web test
+lab: build
+	.local/threadline -lab
+
+.PHONY: portable package relay-check android test-android
+portable: build
+	./scripts/portable.sh
+test-android:
+	./scripts/test-android.sh
+android:
+	./scripts/android.sh
+package: build
+	./scripts/package.sh
+	./scripts/source.sh
+relay-check:
+	DESK_HOST=desk.example.com THREADLINE_RELAY_KEY=compose-validation-placeholder-only docker compose -f deploy/compose.yaml config --quiet
+
+.PHONY: verify-relay
+verify-relay: build
+	./scripts/verify-relay.sh
+
+.PHONY: verify-workers
+verify-workers:
+	./scripts/verify-workers.sh
+
+.PHONY: verify-mac-ui
+verify-mac-ui:
+	./scripts/verify-mac-ui.sh
+
+.PHONY: verify-native
+verify-native: build
+	@test "$$(uname -s)" = Darwin || { echo 'Requires macOS with the supported ChatGPT.app'; exit 1; }
+	go vet -tags nativeqa ./internal/codex
+	THREADLINE_NATIVE=1 go test -race -count=1 -tags nativeqa -timeout 150s -v ./internal/codex -run '^TestNativeDesktopHandoff$$'
+
+.PHONY: verify-all
+verify-all:
+	$(MAKE) verify
+	$(MAKE) verify-mac-ui
+	$(MAKE) verify-native
+	$(MAKE) relay-check verify-relay verify-workers
+	$(MAKE) package
+	./scripts/verify-package.sh
+
+# A maintainer build must never create a replacement key or silently omit Android.
+.PHONY: release
+release: export THREADKITE_OFFICIAL=1
+release: export THREADKITE_REQUIRE_APK=1
+release:
+	$(MAKE) test-android android
+	$(MAKE) package
+	./scripts/verify-package.sh
+	./scripts/portable.sh
+	./scripts/verify-release.sh

@@ -1,0 +1,194 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"threadline/internal/codex"
+	"threadline/internal/link"
+	"threadline/internal/preview"
+	"threadline/internal/workspace"
+)
+
+func TestOnlyRegisteredProjects(t *testing.T) {
+	a := App{Preview: &preview.Hub{}, Push: &link.Notifier{}}
+	for _, id := range []string{"project-a", "project-b"} {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "info.txt"), []byte(id), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a.Projects = append(a.Projects, Project{ID: id, Name: id, Space: &codex.Workspace{Root: root, Control: true}, Tools: &workspace.Tools{Root: root, Terminal: true}})
+	}
+	owner := link.Device{Role: "owner"}
+	ctx := context.Background()
+	home, err := a.Process(ctx, owner, "home", json.RawMessage("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(home)
+	if strings.Contains(string(b), a.Projects[0].Space.Root) || !strings.Contains(string(b), "project-b") {
+		t.Fatal("incorrect catalog")
+	}
+	for _, id := range []string{"project-a", "project-b", "", "../outside", "unknown"} {
+		body, _ := json.Marshal(map[string]string{"projectId": id, "path": "info.txt"})
+		v, err := a.Process(ctx, owner, "files", body)
+		if id == "project-a" || id == "project-b" {
+			if err != nil || v != id {
+				t.Fatal("wrong project")
+			}
+		} else if err == nil {
+			t.Fatal("invalid project accepted")
+		}
+		if _, err := a.Process(ctx, link.Device{Role: "operator"}, "files", body); err == nil {
+			t.Fatal("operator gained tools")
+		}
+	}
+}
+
+func TestOnlyScopedPost(t *testing.T) {
+	s, e := link.Open(":memory:", "fixture")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	h := s.Handler("https://phone.example", http.NotFoundHandler(), nil)
+	for _, tt := range []struct{ host, origin, path string }{
+		{"phone.example", "https://phone.example", "/api/link/fake"},
+		{"phone.example", "https://other.example", "/api/link/fake"},
+		{"other.example", "https://phone.example", "/api/link/fake"},
+		{"phone.example", "https://phone.example", "/api/action"},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "https://"+tt.host+tt.path, strings.NewReader("{}"))
+		r.Header.Set("Origin", tt.origin)
+		r.Header.Set("Content-Type", "application/octet-stream")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 403 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal(tt)
+		}
+	}
+}
+func TestReaderCannotWrite(t *testing.T) {
+	for _, op := range []string{"peer.offer", "preview.asset", "codex.compatibility", "upload.status", "connection.health", "operation.receipt", "codex.usage", "codex.usage.alerts", "thread.restore"} {
+		for _, role := range []string{"operator", "reader"} {
+			if _, err := (&App{}).Process(context.Background(), link.Device{Role: role}, op, json.RawMessage(`{"enabled":true}`)); !errors.Is(err, link.Denied) {
+				t.Fatal("usage exposed", role, op)
+			}
+		}
+	}
+	for _, role := range []string{"operator", "reader"} {
+		if _, e := (&App{}).Process(context.Background(), link.Device{Role: role}, "codex.account", json.RawMessage("{}")); !errors.Is(e, link.Denied) {
+			t.Fatal("account exposed to", role)
+		}
+	}
+	for _, op := range []string{"machines", "audit", "reopen", "close", "open", "action", "start", "revoke", "devices", "invite", "shell", "git", "files", "subscribe", "push.test", "push.active", "push.status", "models"} {
+		if _, e := (&App{}).Process(context.Background(), link.Device{Role: "reader"}, op, json.RawMessage("{}")); !errors.Is(e, link.Denied) {
+			t.Fatal(op)
+		}
+	}
+}
+
+func TestProjectImageRequiresOwner(t *testing.T) {
+	root := t.TempDir()
+	app := App{Tools: &workspace.Tools{Root: root}, Space: &codex.Workspace{Root: root}}
+	ctx := context.Background()
+	for _, role := range []string{"reader", "operator"} {
+		for _, body := range []string{`{"path":"image.png"}`, `{"toolIndex":0}`, `{"inputIndex":0,"thumbnail":true}`, `{"path":"example.png","thumbnail":true}`, `{"path":"/.local/screen.png","thread":"t","turn":"u","id":"v"}`} {
+			if _, err := app.Process(ctx, link.Device{Role: role}, "image", json.RawMessage(body)); !errors.Is(err, link.Denied) {
+				t.Fatal("exposed file or tool", role)
+			}
+		}
+	}
+}
+
+func TestOperatorBoundaries(t *testing.T) {
+	for _, op := range []string{"peer.offer", "preview.asset", "codex.compatibility", "upload.status", "connection.health", "shell", "git", "files", "member.add", "member.revoke", "machines", "devices", "invite", "revoke", "audit", "open", "ports"} {
+		if _, err := (&App{}).Process(context.Background(), link.Device{Role: "operator"}, op, json.RawMessage("{}")); !errors.Is(err, link.Denied) {
+			t.Fatal(op)
+		}
+	}
+}
+
+// The owner-only manifest is a local grant, independent of paired collaborator capabilities.
+func TestOwnerProjectCatalog(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	extra, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(filepath.Join(extra, "note.txt"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := &codex.Workspace{Root: base, Control: true, Shared: true}
+	a := App{Space: w, Tools: &workspace.Tools{Root: base}, Push: &link.Notifier{}, Preview: &preview.Hub{}, SyncProjects: true}
+	a.Projects = []Project{{ID: "static", Name: "Base", Space: w, Tools: a.Tools}}
+	grant := []LocalFolder{{ID: "new", Name: "Secret", Path: extra}}
+	a.SetOwnerFolders(grant)
+	ctx := context.Background()
+	body := json.RawMessage(`{"projectId":"new","path":"note.txt"}`)
+	for _, role := range []string{"reader", "operator", "owner"} {
+		device := link.Device{Role: role, ID: "test"}
+		want := role == "owner"
+		home, err := a.Process(ctx, device, "home", json.RawMessage("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blob, _ := json.Marshal(home)
+		if strings.Contains(string(blob), "Secret") != want || strings.Contains(string(blob), extra) {
+			t.Fatal("bad catalog", role)
+		}
+		for _, op := range []string{"home", "catalog", "files"} {
+			result, err := a.Process(ctx, device, op, body)
+			if (err == nil) != want || (op == "files" && want && result != "private") {
+				t.Fatal("bad permissions", role, op)
+			}
+		}
+		if !want {
+			for _, op := range []string{"list", "timeline", "action", "start", "image", "shell", "open"} {
+				if _, err := a.Process(ctx, device, op, body); err != codex.ErrStale {
+					t.Fatal("cross-scope operation", role, op)
+				}
+			}
+		}
+	}
+	first := a.catalog(true)[1].Space
+	a.SetOwnerFolders(grant)
+	if a.catalog(true)[1].Space != first {
+		t.Fatal("reset a running workspace")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 80; i++ {
+			a.SetOwnerFolders(nil)
+			a.SetOwnerFolders(grant)
+		}
+	}()
+	for i := 0; i < 100; i++ {
+		if len(a.catalog(false)) != 1 || len(a.catalog(true)) < 1 {
+			t.Fatal("invalid simultaneous update")
+		}
+	}
+	<-done
+	a.SetOwnerFolders(nil)
+	if _, err := a.Process(ctx, link.Device{Role: "owner"}, "files", body); err == nil {
+		t.Fatal("removed folder still accessible")
+	}
+}
+
+func TestChannelManagementRequiresRealOwner(t *testing.T) {
+	for _, op := range []string{"channels.list", "channels.save", "channels.test", "channels.delete"} {
+		for _, role := range []string{"owner", "reader", "operator"} {
+			a := App{Space: &codex.Workspace{Lab: role == "owner"}, Push: &link.Notifier{}}
+			if _, err := a.Process(t.Context(), link.Device{Role: role}, op, json.RawMessage("{}")); !errors.Is(err, link.Denied) {
+				t.Fatal(op, role, err)
+			}
+		}
+	}
+}

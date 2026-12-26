@@ -1,0 +1,34 @@
+FROM node:24-alpine AS ui
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY web/index.html web/tsconfig.json web/vite.config.ts ./
+COPY web/public ./public
+COPY web/src ./src
+COPY internal/buildinfo/VERSION /src/internal/buildinfo/VERSION
+RUN npm run build
+
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+COPY web/*.go ./web/
+COPY --from=ui /src/web/dist ./web/dist
+RUN CGO_ENABLED=0 go build -trimpath -tags webui -ldflags="-s -w" -o /out/threadline ./cmd/threadline
+
+FROM node:24-alpine
+RUN apk add --no-cache ca-certificates git lsof \
+ && npm install -g --ignore-scripts --no-audit --no-fund @openai/codex@0.180.0 \
+ && codex --version \
+ && mkdir -p /work /home/node/.config/Threadline /home/node/.codex \
+ && chmod 700 /home/node/.config/Threadline /home/node/.codex \
+ && chown -R node:node /work /home/node
+COPY --from=build /out/threadline /usr/local/bin/threadline
+COPY --chmod=755 deploy/worker-entry.sh /usr/local/bin/worker-entry
+ENV HOME=/home/node
+WORKDIR /work
+USER node
+ENTRYPOINT ["worker-entry"]
+CMD ["run"]

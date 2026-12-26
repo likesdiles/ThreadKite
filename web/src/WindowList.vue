@@ -1,0 +1,148 @@
+<script setup lang="ts" generic="T">
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+
+// A group can be preceded by a variable-height toolbar or another group.
+// Observe mounted rows only, keeping precise heights until their page expires.
+const props = defineProps<{
+  items: T[]
+  rowKey: (item: T, index: number) => string
+  estimate: number
+  timeline?: boolean
+}>()
+const root = ref<HTMLElement>()
+const heights = new Map<string, number>()
+const keys = computed(() => props.items.map(props.rowKey))
+const start = ref(0)
+const end = ref(40)
+const offsets = shallowRef<number[]>([0])
+const large = computed(() => keys.value.length > (props.timeline ? 100 : 60))
+const rows = computed(() => {
+  const from = large.value ? start.value : 0
+  return props.items.slice(from, large.value ? end.value : undefined).map((item, n) => ({
+    item, index: n + from, key: keys.value[n + from],
+  }))
+})
+let scroller: HTMLElement | null
+let observer: ResizeObserver | undefined
+let frame = 0
+function layout(ids: string[]) {
+  const sums = [0]
+  for (const key of ids) sums.push(sums[sums.length - 1] + (heights.get(key) ?? props.estimate))
+  offsets.value = sums
+}
+function locate(y: number) {
+  const sums = offsets.value
+  let lo = 0, hi = Math.max(0, sums.length - 2)
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (sums[mid + 1] <= y) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+function viewport() {
+  return scroller && root.value
+    ? scroller.getBoundingClientRect().top - root.value.getBoundingClientRect().top : 0
+}
+function range(y = viewport()) {
+  if (!large.value) return
+  const first = locate(y)
+  start.value = Math.max(0, first - 10)
+  end.value = Math.min(keys.value.length, locate(y + (scroller?.clientHeight || 900)) + 12)
+}
+function remember(key: string | undefined, size: number) {
+  if (!key || size <= 0 || heights.get(key) === size) return false
+  heights.set(key, size)
+  return true
+}
+let pendingLayout = false
+function scroll() {
+  if (!frame && large.value) frame = requestAnimationFrame(() => {
+    frame = 0
+    // A scroll frame can precede ResizeObserver after a prepend. Save the
+    // rendered heights before replacing those rows with a top spacer.
+    if (pendingLayout && root.value && scroller?.clientHeight) {
+      pendingLayout = false
+      let changed = false
+      for (const el of root.value.children) {
+        const key = (el as HTMLElement).dataset.rowKey
+        if (key && remember(key, el.getBoundingClientRect().height)) changed = true
+      }
+      if (changed) layout(keys.value)
+    }
+    range()
+  })
+}
+watch(keys, (ids, old) => {
+  const current = new Set(ids)
+  for (const key of heights.keys()) if (!current.has(key)) heights.delete(key)
+  const y = viewport()
+  const oldIndex = locate(y)
+  const anchor = old?.[oldIndex]
+  const oldTop = offsets.value[oldIndex]
+  layout(ids)
+  const index = anchor ? ids.indexOf(anchor) : -1
+  const delta = index >= 0 ? offsets.value[index] - oldTop : 0
+  // Keep the old anchor mounted through a prepend. The parent corrects the
+  // final visual offset after the new page and its controls have rendered.
+  pendingLayout = !!props.timeline && large.value
+  range(y + (props.timeline ? delta : 0))
+  void nextTick(scroll)
+}, { immediate: true })
+
+function measure(changes: ResizeObserverEntry[]) {
+  if (!scroller || !scroller.clientHeight) return
+  const y = viewport()
+  const bottom = props.timeline && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 3
+  let changed = false
+  for (const entry of changes) {
+    const el = entry.target as HTMLElement
+    if (el.isConnected && remember(el.dataset.rowKey, entry.contentRect.height)) changed = true
+  }
+  if (!changed) { scroll(); return }
+  layout(keys.value)
+  if (!large.value) return
+  // ResizeObserver runs after layout. Mounted rows have already contributed
+  // their real height. Applying the estimate delta again shifts a prepended
+  // anchor by hundreds of pixels when the first virtual window is created.
+  range(y)
+  void nextTick(() => {
+    if (!scroller) return
+    if (bottom) scroller.scrollTop = scroller.scrollHeight
+    scroll()
+  })
+}
+const vMeasure = {
+  mounted(el: HTMLElement) { observer?.observe(el) },
+  unmounted(el: HTMLElement) { observer?.unobserve(el) },
+}
+onMounted(() => {
+  scroller = root.value!.closest('.history, .inbox')
+  scroller?.addEventListener('scroll', scroll, { passive: true })
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(measure)
+    if (scroller) observer.observe(scroller)
+    for (const el of root.value!.children) if (el.hasAttribute('data-row-key')) observer.observe(el)
+  }
+  range()
+})
+onUnmounted(() => {
+  scroller?.removeEventListener('scroll', scroll)
+  scroller = null
+  observer?.disconnect()
+  cancelAnimationFrame(frame)
+})
+</script>
+<template>
+  <div ref="root" class="window-list">
+    <div v-if="large" aria-hidden="true" :style="{ height: offsets[start] + 'px' }"></div>
+    <div v-for="row in rows" :key="row.key" v-measure :data-row-key="row.key" class="window-row">
+      <slot :item="row.item" :index="row.index" />
+    </div>
+    <div v-if="large" aria-hidden="true" :style="{ height: (offsets[items.length] - offsets[end]) + 'px' }"></div>
+  </div>
+</template>
+<style scoped>
+.window-row { display: flow-root; min-width: 0; }
+.window-list { overflow-anchor: none; }
+</style>

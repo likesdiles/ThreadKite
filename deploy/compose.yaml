@@ -1,0 +1,34 @@
+name: threadline
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      DESK_HOST: ${DESK_HOST:?Set a DNS name}
+      THREADLINE_ROUTES_DIR: /routes
+      THREADLINE_RELAY_KEY: ${THREADLINE_RELAY_KEY:?Generate the agent key with up.sh}
+    restart: unless-stopped
+    volumes:
+      - ./routes:/routes:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+  caddy:
+    image: caddy:2-alpine
+    depends_on: [relay]
+    environment:
+      DESK_HOST: ${DESK_HOST:?Set a DNS name}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+    restart: unless-stopped
+volumes:
+  certificates:
+  caddy_config:

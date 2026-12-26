@@ -1,0 +1,340 @@
+//go:build ignore
+
+// Local Codex stand-in with synthetic account and sparse history scenarios.
+// Pairing, encrypted requests, the monitor and the notification feed are real.
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"threadline/internal/bridge"
+	"threadline/internal/codex"
+	"threadline/internal/link"
+	"threadline/internal/preview"
+	"threadline/internal/workspace"
+	"threadline/web"
+)
+
+type M = codex.M
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+func scenario() string {
+	b, _ := os.ReadFile("scenario")
+	return strings.TrimSpace(string(b))
+}
+
+// Return only one visible message in each raw window. The rest are
+// unlabelled reasoning entries and tools collapsed by the mobile UI.
+func historyResult(q codex.Message, short bool) M {
+	root, err := os.Getwd()
+	check(err)
+	switch q.Method {
+	case "thread/loaded/list":
+		if strings.HasPrefix(scenario(), "history-native") {
+			return M{"data": []string{"history"}}
+		}
+		return M{"data": []string{}}
+	case "thread/resume", "thread/read":
+		provider, status := "custom", "notLoaded"
+		if scenario() == "history-openai" || strings.HasPrefix(scenario(), "history-native") {
+			provider, status = "openai", "idle"
+		}
+		return M{"thread": M{"id": "history", "cwd": root, "modelProvider": provider, "model": "sample-model", "name": "分页验证", "preview": "对话", "status": M{"type": status}}}
+	case "thread/turns/list":
+		return M{"data": []M{{"id": "turn", "status": "completed"}}}
+	case "thread/items/list":
+		var p struct{ Cursor string }
+		check(json.Unmarshal(q.Params, &p))
+		n := 16
+		if scenario() == "history-long" {
+			n = 49
+		}
+		if scenario() == "history-stress" {
+			n = 145
+		}
+		if p.Cursor != "" {
+			n, err = strconv.Atoi(p.Cursor)
+			check(err)
+		}
+		text := fmt.Sprintf("对话编号 %02d", n)
+		if scenario() == "history-stress" {
+			text += "\n\n" + strings.Repeat("滚动段落", n%15) + "\n\n" + "```go\nconst n = " + fmt.Sprint(n) + "\n```"
+		}
+		if n == 16 && !short {
+			// Fill the viewport so the scroll anchor isn't clamped by its lower bound.
+			text += strings.Repeat("\n\n正在阅读的段落。", 24)
+		}
+		if n == 9 {
+			text += strings.Repeat("历史内容", 480) + "完整结尾"
+		}
+		data := []M{{"turnId": "turn", "item": M{"id": fmt.Sprint(n), "type": "agentMessage", "text": text}}}
+		for i := 1; i < 24; i++ {
+			kind := "reasoning"
+			if i%2 == 0 {
+				kind = "webSearch"
+			}
+			data = append(data, M{"turnId": "turn", "item": M{"id": fmt.Sprintf("%d-%d", n, i), "type": kind}})
+		}
+		response := M{"data": data}
+		if n > 1 {
+			response["nextCursor"] = fmt.Sprint(n - 1)
+		}
+		return response
+	}
+	return M{"data": []M{}}
+}
+
+// Same encrypted pipeline as a real conversation, with multiple native
+// image blocks and enough space between them to exercise viewport loading.
+func imageResult(q codex.Message) M {
+	if q.Method != "thread/items/list" && q.Method != "thread/items/read" {
+		return historyResult(q, true)
+	}
+	data, err := os.ReadFile("kite.png")
+	check(err)
+	if q.Method == "thread/items/read" {
+		data = append(data, make([]byte, 1024*1024)...)
+	}
+	png := base64.StdEncoding.EncodeToString(data)
+	tool := M{"type": "image", "data": png, "mimeType": "image/png"}
+	rows := []M{
+		{"type": "agentMessage", "id": "caption", "text": "新版图标已同步到 Web 和安卓。\n\n![纸鸢图标](kite.png)\n\n![同一图标](kite.png)"},
+		{"type": "mcpToolCall", "id": "tools", "status": "completed", "server": "演练", "tool": "图片", "result": M{"content": []M{tool, tool}}},
+		{"type": "userMessage", "id": "link", "content": codex.Text("![项目图片](kite.png) ![外站](https://example.invalid/skip.png)")},
+		{"type": "agentMessage", "id": "description", "text": strings.Repeat("正在核对各端的显示效果。\n\n", 42)},
+		{"type": "userMessage", "id": "sent", "content": []M{{"type": "image", "url": "data:image/png;base64," + png}, {"type": "image", "url": "https://example.invalid/skip.png"}}},
+	}
+	if scenario() == "android" {
+		root, err := os.Getwd()
+		check(err)
+		path := filepath.Join(root, ".local/packages/ThreadKite-android-0.3.3.apk")
+		rows = []M{{"type": "agentMessage", "id": "delivery", "text": "![图标](kite.png)\n\n[📥 下载 ThreadKite 安卓最新版（APK）](" + path + ")\n\n[下载测试文件](example.bin)\n\n```mermaid\nflowchart TD\nA-->B\n```"}}
+	}
+	var p struct{ ItemIDs []string }
+	check(json.Unmarshal(q.Params, &p))
+	var items []M
+	for _, row := range rows {
+		if q.Method == "thread/items/list" || len(p.ItemIDs) == 1 && p.ItemIDs[0] == row["id"] {
+			items = append(items, M{"turnId": "turn", "item": row, "completedAtMs": time.Now().UnixMilli()})
+		}
+	}
+	return M{"data": items}
+}
+
+func serve(w http.ResponseWriter, r *http.Request) {
+	up := websocket.Upgrader{}
+	ws, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	for {
+		var q codex.Message
+		if ws.ReadJSON(&q) != nil {
+			return
+		}
+		if len(q.ID) == 0 {
+			continue
+		}
+		mode := scenario()
+		res := M{"data": []M{}}
+		switch q.Method {
+		case "thread/list":
+			if mode == "many" {
+				list := make([]M, 0, 100)
+				var p struct{ Cursor string }
+				json.Unmarshal(q.Params, &p)
+				start, _ := strconv.Atoi(p.Cursor)
+				for i := start; i < start+100; i++ {
+					cwd, _ := os.Getwd()
+					list = append(list, M{"id": fmt.Sprint(i), "name": fmt.Sprintf("测试会话-%04d", i), "cwd": cwd, "preview": "message", "status": M{"type": "idle"}})
+				}
+				res["data"] = list
+				if start < 900 {
+					res["nextCursor"] = fmt.Sprint(start + 100)
+				}
+			}
+		case "account/read":
+			res = M{"requiresOpenaiAuth": true, "account": M{"type": "chatgpt", "email": "private@example.invalid", "planType": "pro"}}
+			if mode == "signedout" {
+				res = M{"requiresOpenaiAuth": true}
+			}
+			if mode == "provider" {
+				res = M{"requiresOpenaiAuth": false}
+			}
+		case "account/rateLimits/read":
+			five, week := 18, 54
+			if mode == "low" {
+				five, week = 82, 92
+			}
+			if mode == "blocked" {
+				five, week = 100, 92
+			}
+			if mode == "restored" {
+				five, week = 0, 0
+			}
+			now := time.Now().Unix()
+			bucket := M{"limitId": "codex", "credits": M{"balance": "12.50", "hasCredits": true, "unlimited": false},
+				"primary":   M{"usedPercent": week, "windowDurationMins": 10080, "resetsAt": now + 3*86400},
+				"secondary": M{"usedPercent": five, "windowDurationMins": 300, "resetsAt": now + 7200}}
+			if mode == "partial" {
+				delete(bucket, "primary")
+			}
+			res = M{"rateLimits": bucket, "accountId": "private-account-id", "ordinaryUsageAllowed": mode != "blocked"}
+			if mode == "offline" {
+				res = nil
+			}
+		}
+		if strings.HasPrefix(mode, "history") && strings.HasPrefix(q.Method, "thread/") {
+			res = historyResult(q, mode == "history-short")
+		}
+		if (mode == "images" || mode == "android") && strings.HasPrefix(q.Method, "thread/") {
+			res = imageResult(q)
+		}
+		if ws.WriteJSON(M{"id": q.ID, "result": res}) != nil {
+			return
+		}
+	}
+}
+
+func main() {
+	temp, err := os.Getwd()
+	check(err)
+	info, err := os.Stat(temp)
+	check(err)
+	if !strings.HasPrefix(filepath.Base(temp), "tl-usage-") || filepath.Dir(temp) != codex.Root("/tmp") || info.Mode().Perm() != 0700 {
+		panic("expected private temporary directory")
+	}
+	socket := filepath.Join(temp, "test.sock")
+	unix, err := net.Listen("unix", socket)
+	check(err)
+	defer unix.Close()
+	go http.Serve(unix, http.HandlerFunc(serve))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	client, err := codex.Dial(ctx, socket)
+	check(err)
+	defer client.Close()
+	store, err := link.Open(":memory:", "test")
+	check(err)
+	defer store.Close()
+	push, err := store.Notifications("", "")
+	check(err)
+	space := &codex.Workspace{Client: client, Root: temp, Host: "Test Mac", Control: true, Shared: true, Usage: codex.NewUsageMonitor(client, store.AnyQuotaAlerts, push.NotifyQuota, push.ClearQuotas)}
+	if scenario() == "images" || scenario() == "android" {
+		data, err := os.ReadFile(filepath.Join(os.Args[1], "icon-512.png"))
+		check(err)
+		check(os.WriteFile("kite.png", data, 0600))
+	}
+	if strings.HasPrefix(scenario(), "history") || scenario() == "images" || scenario() == "android" {
+		space.Initial = "history"
+	}
+	space.Start()
+	go space.Usage.Watch(ctx)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	check(err)
+	defer ln.Close()
+	origin := "http://" + ln.Addr().String()
+	app := bridge.App{Origin: origin, Store: store, Space: space, Push: push, Preview: &preview.Hub{}, Tools: &workspace.Tools{Root: temp}}
+	if scenario() == "android" || scenario() == "history-native" {
+		data := make([]byte, 1<<20+37)
+		for i := range data {
+			data[i] = byte(i >> 19)
+		}
+		check(os.WriteFile("example.bin", data, 0600))
+		if len(os.Args) == 3 {
+			data, err = os.ReadFile(os.Args[2])
+			check(err)
+		}
+		check(os.MkdirAll(".local/packages", 0700))
+		check(os.WriteFile(".local/packages/ThreadKite-android-0.3.3.apk", data, 0600))
+		app.APK = data
+		app.APKHash = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	if scenario() == "peer" || scenario() == "transfer" || scenario() == "relay" {
+		content := make([]byte, 3<<20+37)
+		if scenario() == "relay" {
+			app.Peers = &link.Peers{}
+			defer app.Peers.Close()
+			for i := range content {
+				content[i] = byte(i >> 19)
+			}
+		}
+		check(os.WriteFile("bulk.bin", content, 0600))
+		if scenario() == "peer" {
+			pic, err := os.ReadFile(filepath.Join(os.Args[1], "icon-512.png"))
+			check(err)
+			check(os.WriteFile("direct.png", append(pic, make([]byte, 1024*1024)...), 0600))
+			app.Peers = &link.Peers{}
+			defer app.Peers.Close()
+			service, e := net.Listen("tcp4", "127.0.0.1:0")
+			check(e)
+			defer service.Close()
+			go http.Serve(service, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/test.js" {
+					w.Header().Set("Content-Type", "text/javascript")
+					fmt.Fprint(w, `document.body.dataset.loaded='yes'`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/html")
+				fmt.Fprint(w, `<!doctype html><body><button id="check" onclick="document.body.appendChild(Object.assign(document.createElement('script'),{src:'/test.js'}))">Load</button></body>`)
+			}))
+			app.Preview = &preview.Hub{Origin: origin, Ports: []int{service.Addr().(*net.TCPAddr).Port}}
+			defer app.Preview.CloseOwner("")
+		}
+	}
+	token, err := store.Invite("Lab", "owner")
+	check(err)
+	check(os.WriteFile("invite", []byte(origin+"/#"+token), 0600))
+	defer os.Remove("invite")
+	go func() {
+		prev := scenario()
+		for {
+			select {
+			case <-ctx.Done():
+				ln.Close()
+				return
+			case <-time.After(250 * time.Millisecond):
+				next := scenario()
+				if next == "stop" {
+					ln.Close()
+					return
+				}
+				if next != prev {
+					prev = next
+					if next == "history-native-revoke" {
+						devices, err := store.Devices()
+						check(err)
+						for _, d := range devices {
+							check(store.Revoke(d.ID))
+						}
+						fresh, err := store.Invite("Lab", "owner")
+						check(err)
+						check(os.WriteFile("replacement", []byte(origin+"/#"+fresh), 0600))
+					}
+					if next == "history-native-notice" {
+						push.NativeSender("", false)("done", "history")
+					}
+					space.Usage.Changed()
+				}
+			}
+		}
+	}()
+	http.Serve(ln, app.Handler(web.Static(os.DirFS(os.Args[1]))))
+}

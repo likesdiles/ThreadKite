@@ -1,0 +1,5 @@
+ThreadKite Android includes the following Apache License 2.0 components.
+Kotlin standard library, Copyright JetBrains s.r.o. and contributors (https://kotlinlang.org/)
+OkHttp 4.12.0 and Okio 3.6.0, Copyright Square, Inc. and contributors (https://square.github.io/okhttp/)
+ZXing Core 3.5.3, Copyright ZXing authors (https://github.com/zxing/zxing)
+The Apache License is included in assets/LICENSE.

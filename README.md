@@ -1,0 +1,430 @@
+# ThreadKite
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/threadkite/horizontal-dark.svg">
+    <img src="brand/threadkite/horizontal-light.svg" width="360" alt="ThreadKite">
+  </picture>
+</p>
+
+<p align="center">在手机上继续电脑里的 Codex 会话，处理审批，查看产物，预览本地网页。</p>
+
+<p align="center">
+  开源自托管 · macOS 原生控制窗口 · 手机 Web · Android 通用客户端
+</p>
+
+ThreadKite 为你电脑上的 Codex 提供远程工作台。手机和远程浏览器可以连接同一套共享服务，继续对话、补充任务、回答问题、下载文件，并把网页中的点选反馈带回原会话。
+
+电脑继续使用自己的 ChatGPT 登录、API Key 或自定义供应商配置。手机无需填写模型密钥。每位用户使用自己的项目、站点和配对，默认不连接项目方的公共中继。
+
+[一键部署](#一键部署) · [局域网使用](#局域网使用) · [安卓客户端](#安卓客户端) · [通知](#通知) · [常见问题](#常见问题) · [开发与构建](#开发与构建)
+
+> 当前为预览版本。macOS 官方桌面接入依赖实验性共享接口，需要通过客户端兼容性检测。已在独立进程中运行的任务无法直接迁移，请保存工作并按提示接入共享服务。具体版本与验证边界见[验证记录](docs/verification.md)和[原生接入说明](docs/native.md)。
+
+## 可以做什么
+
+| 能力 | 使用方式 |
+| --- | --- |
+| 继续原会话 | 查看历史，在已接入的会话里继续对话、审批、补充和中断任务 |
+| 提示词队列 | 在兼容的 Codex 共享服务上使用原生队列，查看、编辑和调整待发消息 |
+| 回答问题 | 逐题选择选项或输入回答，支持受支持的 MCP 表单 |
+| 管理多个项目 | 汇总置顶与最近会话，切换项目查看该项目的全部未归档会话 |
+| 传送文件 | 浏览器可拖放文件，安卓可多选附件，传到工作电脑后交给 Codex，远程下载产物 |
+| 查看图片与图表 | 对话内显示图片和 Mermaid，支持放大、查看原图和导出 PNG |
+| 预览本地网站 | 选择开发端口，转发网页与 WebSocket，点选元素或圈选截图后放入草稿 |
+| 及时处理任务 | 接收待审批、待回答、任务失败和任务结束通知 |
+| 查看官方额度 | ChatGPT 登录时查看五小时与每周窗口，以及可用的额度提醒 |
+| 保持后台连接 | Mac 菜单栏常驻，可选登录启动和任务期间防睡眠 |
+
+<p>
+  <img src="docs/screens/mobile-markdown.png" width="245" alt="手机查看 Markdown 对话">
+  <img src="docs/screens/mobile-prompts.png" width="245" alt="任务运行中编辑待发提示词">
+  <img src="docs/screens/preview.png" width="245" alt="手机预览本地网页并点选反馈">
+</p>
+
+## 下载与平台支持
+
+从 [GitHub Releases](https://github.com/likesdiles/ThreadKite/releases/latest) 下载对应平台安装包和同名 `.sha256`。Android 选 `ThreadKite-android.apk`，Mac 选文件名含 `darwin-arm64` 的压缩包。Windows 和 Linux 按系统架构选择 amd64 或 arm64。下载后在同一目录运行 `shasum -a 256 -c 文件名.sha256`，Windows 使用 PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256` 比对。
+
+[版本记录与回滚](CHANGELOG.md) · [贡献指南](https://github.com/likesdiles/ThreadKite/blob/main/CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
+
+| 使用设备 | 安装方式 | 要求 |
+| --- | --- | --- |
+| Mac | 解压 Mac 包，运行 `Install.command` | Apple Silicon，macOS 13+，兼容的官方 Codex 桌面客户端 |
+| Android | 安装统一的正式签名 APK | Android 9+，建议更新系统 WebView |
+| iPhone / iPad | 浏览器打开自己的 HTTPS 站点 | 无需专用 App，后台 Web Push 需 iOS / iPadOS 16.4+ 并添加到主屏幕 |
+| Windows | 运行包内的 `install-windows.ps1` | Windows 10 / 11，本机 Codex CLI |
+| Linux | 运行包内的 `install-linux.sh` | 本机 Codex CLI、`systemctl --user` |
+| 其他电脑 | 浏览器打开已部署站点 | 首次使用需独立配对 |
+
+普通用户使用预编译 Mac 包，无需安装 Go、Node.js 或单独的 Codex CLI。Mac 包含官方桌面内置 CLI 的接入逻辑。
+
+**Mac 当前使用本地签名，未经 Apple 公证。** 下载后核对来源与校验值。系统拦截时，先确认来源，再按 macOS 的应用安全提示操作。Windows 和 Linux 包也属于未做系统发行签名的预览版。
+
+Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的完整目录结构。跨网部署会读取应用内的部署资源。
+
+## 一键部署
+
+推荐从 Mac 安装包部署。流程如下。
+
+**准备服务器和 DNS → 双击部署助手 → 选择自己的项目 → 手机扫码**
+
+手机和电脑在同一网络时，可以先跳到[局域网使用](#局域网使用)。
+
+### 1. 准备服务器与域名
+
+准备一台 Linux x86_64 或 ARM64 服务器，以及可以管理 DNS 的域名。SSH 登录账号需要能直接使用 Docker。
+
+| 准备项 | 要求 |
+| --- | --- |
+| 服务端软件 | Docker、Docker Compose v2 插件、OpenSSL、tar |
+| SSH | 可以登录目标服务器，密码或密钥认证由系统 SSH 处理 |
+| DNS | 控制域名和预览通配域名均指向服务器公网 IPv4 |
+| 防火墙与安全组 | 放行入站 TCP 80、443 |
+| 端口占用 | TCP 80、443 和部署配置中的 UDP 443 不得被其他服务占用 |
+| 下载网络 | 服务器可以拉取 `caddy:2-alpine` 镜像 |
+
+以你持有的 `example.com` 为例，添加以下两条 A 记录。
+
+| 主机记录 | 完整域名 | 记录值 | 用途 |
+| --- | --- | --- | --- |
+| `desk` | `desk.example.com` | 服务器公网 IPv4 | 手机控制与 Mac 连接 |
+| `*.view` | `*.view.example.com` | 同一个公网 IPv4 | 为每个网页预览分配独立地址 |
+
+域名服务商若自动补全后缀，只填写「主机记录」列。预览使用独立子域名，避免直接与控制页共用来源。
+
+部署助手面向有空闲端口的服务器。已有 Nginx、Caddy 或其他站点使用这些端口时，先阅读[外部反向代理与多站点部署](docs/deploy.md#多台电脑)，保留已有服务。
+
+### 2. 双击部署助手
+
+在 Mac 安装包的解压目录中双击 `Deploy.command`。
+
+1. 输入基础域名，例如 `example.com`。
+2. 按提示核对 DNS，输入 SSH 地址，例如 `ubuntu@desk.example.com` 或 `ubuntu@服务器公网IP`。
+3. 核对域名和目标服务器，输入 `y` 确认部署。
+4. 首次 SSH 登录先核对服务器指纹，再完成系统要求的认证，等待部署结束。
+
+助手会自动执行以下操作。
+
+- 上传随安装包提供的预编译 Linux 中继和部署文件。
+- 在服务器 `~/threadline-relay` 建立 Docker Compose 部署，启动中继与 Caddy。
+- 通过 Caddy 申请控制站点证书，并为有效预览地址按需签发证书。
+- 自动生成站点密钥，通过 SSH 将站点配置保存到当前 Mac 的私有目录。
+- 在 Mac 设置中提供「跨网访问 · desk.example.com」选项。
+
+无需将完整源码上传到服务器，也无需手动复制中继密钥。相同站点再次运行助手会校验并复用原有安装和密钥，不会自动升级现有中继。
+
+**部署助手不会安装 Docker、购买域名、修改 DNS 或开放云安全组。** 这些步骤需要先准备好。助手不会保存 SSH 密码。
+
+### 3. 安装 Mac 客户端并授权项目
+
+1. 双击 `Install.command`，核对后输入 `y`。应用安装到当前用户的「应用程序」目录。
+2. 打开 ThreadKite，选择自己希望远程访问的项目。缺少的项目可以用「添加文件夹」补充。
+3. 连接方式选择「跨网访问 · 你的站点」。
+4. 点击「一键启用并配对」。
+5. 如果 Codex 正在独立窗口里运行，先等待任务结束并保存工作，按提示正常退出并重开共享窗口。
+
+可按需勾选「自动同步新增项目（仅机主设备）」和「登录 Mac 后自动启动」。完整终端权限默认关闭，开启后具备当前 Mac 账号的 Shell 权限。
+
+![ThreadKite 原生控制窗口，展示示例项目](docs/screens/mac-control.png)
+
+### 4. 手机扫码
+
+使用手机浏览器打开配对二维码，或在 Android 客户端中扫码。邀请五分钟内有效，且只能使用一次。新设备和新浏览器需要单独生成邀请。
+
+Mac 菜单栏「配对手机…」可以随时生成新码。完成配对后，日常打开原站点或安卓应用即可，无需重复部署。
+
+首次签发证书可能需要等待 DNS 生效。中继已启动但 Mac 尚未接入时，站点可能返回 503。遇到证书错误请先排查，确认后再配对。
+
+### 服务器状态检查
+
+使用部署助手安装时，在服务器运行以下命令查看服务状态。
+
+```sh
+cd ~/threadline-relay
+docker compose --env-file deploy/.env -f deploy/compose.yaml ps
+```
+
+完整流程、失败恢复和现有反向代理配置见[自托管中继手册](docs/deploy.md#自托管中继)。
+
+<details>
+<summary>从源码在服务器启动</summary>
+
+下载本仓库源码并进入仓库根目录。服务器需要 Docker、Compose v2 和 OpenSSL，首次构建还需要能获取构建依赖。
+
+```sh
+# 查看 DNS 和端口计划，不创建站点或启动容器
+./deploy/setup.sh example.com --plan
+
+# 生成站点配置、登记路由并启动 Caddy 和中继
+./deploy/setup.sh example.com
+```
+
+自定义控制域名与预览域名时使用。
+
+```sh
+./deploy/setup.sh desk.example.com view.example.com personal
+```
+
+将生成的 `deploy/.env` 通过安全方式传到 Mac 的私有目录，确认文件归当前用户所有，并设置权限。
+
+```sh
+chmod 600 "$HOME/.threadline-relay"
+```
+
+上述路径表示你在 Mac 上保存的站点文件。打开 ThreadKite，选择「跨网访问 · 手动导入站点文件…」，导入该文件并授权项目。
+
+检查配置可以使用以下命令。它会初始化缺失的配置，但不会启动容器。
+
+```sh
+./deploy/setup.sh example.com --check
+```
+
+查看状态时，在源码根目录执行。
+
+```sh
+docker compose --env-file deploy/.env -f deploy/compose.yaml ps
+```
+
+手动部署重复执行启动命令会重建容器，现有连接会短暂中断。请保留 `deploy/.env`、路由和证书数据。详见[从源码手动部署](docs/deploy.md#从源码手动部署)。
+
+</details>
+
+### 可选的 STUN 直连优化
+
+基础部署通过 HTTPS 中继即可跨网使用，不要求打洞成功。配对后，支持 WebRTC 的机主页面会尝试建立直连，失败时继续使用中继。
+
+如需自托管 STUN，在服务器解压匹配架构的 Linux 发布包，在该解压目录执行。
+
+```sh
+sudo sh ./stun.sh ./threadline-stun
+```
+
+在云安全组和主机防火墙放行入站 UDP 3478，再从另一网络测试。
+
+```sh
+./threadline-stun -check desk.example.com:3478
+```
+
+STUN 只响应地址查询，不承担文件转发。NAT 类型、浏览器和 UDP 限制仍可能阻止 P2P 直连。此步骤独立于 `Deploy.command`，不会自动包含在基础部署中。详见[连接与维护](docs/resident.md#连接与维护)。
+
+## 局域网使用
+
+局域网自签证书建议用支持该证书的浏览器打开。Android 原生应用要求系统信任的 HTTPS 证书。仅手动安装用户证书可能无法连接。
+
+同一可信 Wi-Fi 下，无需服务器、域名或公网入口。
+
+1. 安装并打开 Mac 客户端，在菜单栏选择「免服务器连接向导」，勾选项目。
+2. 选择「局域网 · 同一 Wi-Fi 下使用」，启用并配对。
+3. 首次连接按「显示证书」提示，将公开的 `.cer` 证书通过可信方式传给手机。
+4. 核对指纹并在接收设备和浏览器中信任证书，再扫码。iPhone 安装后还需开启根证书信任。
+
+访客 Wi-Fi、路由器隔离和 Mac 防火墙可能阻止互访。请只传输公开证书，不要传输私钥。原生 Android 客户端需要系统信任站点证书，建议使用有效的自托管 HTTPS 站点。
+
+局域网模式可以私有预览，没有公网时不能创建外网可访问的分享链接。模型 API 和外部通知是否可用，仍取决于电脑能否访问相应服务。详见[局域网说明](docs/deploy.md#局域网)。
+
+## 安卓客户端
+
+**同一个正式 APK 可以连接不同用户、不同域名的自托管站点。** 站点地址来自二维码或邀请链接，没有写死服务器域名，用户无需重新编译应用。
+
+下载正式签名 APK，安装后在应用中扫描自己 Mac 的配对码，核对域名后连接。正式桌面发布包附带同一 APK，机主也可从已配对网页的「… → 设备与通知 → 下载安卓客户端」获取。
+
+- 正式包只连接 HTTPS，证书需受 Android 系统信任。
+- 原生后台连接不依赖 Google FCM、手机厂商推送账号或应用商店。
+- 开启后有一条常驻通知。系统省电、后台限制、强停和断网仍会影响实时触达。
+- Android 0.4.0 配合电脑端 0.7.0 起支持[系统多文件选择](docs/screens/android-attachments.png)，对话网页链接可交给外部浏览器打开。
+- Android 0.3.3 配合电脑端 0.6.5 起支持系统文件保存窗口，可保存文件、APK、图片和 Mermaid PNG。
+- 当前每次安装只保存一个站点的配对，不支持同时管理多个独立站点。
+- 覆盖升级需沿用相同包名和签名。先不要卸载，以便保留配对和通知偏好。
+
+安装、升级和后台设置见[Android 手册](docs/android.md)。
+
+## 会话提供方与版本检查
+
+打开会话后，点「…」或输入框旁的模型名。会话模型和提供方来自 Codex 对该会话的报告。旧会话可能保留自定义提供方，即使默认认证显示已登录 ChatGPT。未加载的历史会话会标注「会话记录的提供方」。这项检查不发送模型请求，不能证明每次请求的最终网络地址。
+
+机主可在「… → 连接详情」展开「版本与更新」，分别查看电脑端、网页、Android 安装包、原生客户端和 Codex 的版本。绑定了发布仓库的构建支持手动检查 GitHub 正式版。自建包可在构建时设置 `THREADKITE_REPOSITORY=组织名/仓库名`。检查更新不会自动安装。
+
+需要反馈问题时，先点「预览脱敏诊断包」查看导出内容，再决定是否保存 JSON。仅包含版本、连接与接口可用状态，不导出项目、账号、站点、消息、操作日志或配对信息。
+
+## 通知
+
+机主打开「… → 设备与通知」配置通知。无需修改代码。
+
+| 接收方式 | 适用场景与限制 |
+| --- | --- |
+| Android 原生连接 | 希望关闭网页后继续接收。需允许通知并保持后台连接 |
+| 浏览器直连通知 | 无需 Google 推送服务。至少保留一个可运行的本站标签页 |
+| Web Push | 页面关闭后也可能收到。依赖浏览器推送服务、系统权限和网络 |
+| 自定义通知渠道 | 由工作电脑向接收服务发送，浏览器关闭后仍可用 |
+
+自定义渠道支持飞书、钉钉、企业微信、PushPlus、Server 酱 Turbo、ntfy、Gotify、Bark、Telegram、SMTP 邮件及 Webhook。可分别选择待审批、待回答、任务失败和任务结束事件。额度提醒使用独立设置。
+
+大陆网络下，Chrome 推送注册或收取可能受 Google 服务可达性影响。iOS / iPadOS 16.4+ 的后台 Web Push 需要 Safari 添加到主屏幕后授权。选择能在接收网络访问的通知方式，并分别测试本机显示和远程触达。
+
+渠道显示「服务已受理」只代表服务成功响应，仍需在接收端确认实际通知。高频场景可使用原生连接或自托管 ntfy / Gotify，同时核对系统限频与省电策略。详见[渠道配置](docs/deploy.md#自定义通知渠道)。
+
+## 文件与网页预览
+
+**文件**可从浏览器拖入对话，发送时才上传到工作电脑。项目文件和 Codex 回复中的有效产物链接支持下载。Android 使用系统保存窗口。浏览器下载可按存储能力使用磁盘续传或有界内存缓冲，原生 Android 保留当前页面内的暂停进度。
+
+**图片**在滚动接近时读取预览，远离时释放。点图读取原件，可放大或保存。图片最大 12 MiB，预览像素存在上限。外站图片不会自动抓取。Mermaid 在本地绘制，可直接在对话中查看。
+
+**网页预览**支持选择本机 HTTP 开发端口，按需转发 `/api` 与 `/ws`。默认五小时到期，可提前撤销。私有预览与访客分享分开授权，公开链接需机主主动创建。持有公开链接的人可访问对应开发服务的接口，请只分享可安全公开的测试环境。
+
+具体格式、权限、文件大小、断点恢复和端口发现条件见[文件传输](docs/deploy.md#文件传输)与[网页预览](docs/deploy.md#网页预览)。
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    browser["手机 / 远程浏览器"]
+    android["通用 Android 客户端"]
+    relay["自己的服务器<br/>Caddy HTTPS + Go Relay"]
+    agent["工作电脑<br/>ThreadKite Agent"]
+    codex["官方 Codex App Server"]
+    desktop["官方 Codex 桌面客户端"]
+    files["本地项目 / Git / 终端"]
+    preview["本地 Web 开发服务"]
+
+    browser <-->|HTTPS| relay
+    android <-->|HTTPS / WebSocket| relay
+    relay <-->|WSS + Yamux 反向隧道| agent
+    agent <-->|本机协议| codex
+    desktop <-->|共享服务| codex
+    codex --> files
+    agent --> files
+    agent <-->|端口代理| preview
+    browser <-.->|可用时直连部分文件与预览资源| agent
+```
+
+Web 工作台由工作电脑提供。手机通过可信 HTTPS 站点取得页面，再与 Agent 交换加密控制请求。跨网时，工作电脑主动连接服务器，无需给工作电脑开放公网入站端口。模型请求仍由电脑上的 Codex 按原供应商配置发起。
+
+局域网模式可以不经过公网服务器。跨网 WebRTC 只优化支持的部分数据操作，首次加载、协商、控制命令和无法直连的请求仍使用原站点。
+
+## 安全与权限
+
+- 配对邀请五分钟内有效，一次使用后换发独立设备密钥。不要公开二维码或邀请链接。
+- 控制请求与响应通过 HTTPS 传输，并使用设备级 AES-GCM 加密。浏览器前端分发方仍必须可信。
+- 中继可以观察主机名、流量时间与大小。HTTPS 终止方能看到预览流量，请自行管理服务器与访问日志。
+- 机主、任务控制和只读设备拥有不同权限，文件工具会校验设备和项目授权。项目列表不能替代操作系统隔离。
+- Codex 执行权限由工作电脑配置决定。开启完整终端后，Shell 可访问当前账号有权访问的其他目录。
+- 新增项目仅在明确开启自动同步后向机主设备开放，协作者保留既有授权范围。
+- 手机撤销、预览关闭和账号退出分别处理。切换 Codex 账号不会自动撤销已配对设备。
+- 数据库和站点凭据保存在工作电脑私有目录，建议启用系统磁盘加密。不要提交 `.env`、`.threadline`、签名、私钥或配对数据库。
+
+当前尚未完成独立第三方安全审计。团队共享执行环境前请阅读[协作与权限](docs/deploy.md#协作与权限)。安全模型详见[权限范围](docs/scope.md)。
+
+## 常见问题
+
+### Mac 和 Android 要按每位用户重新打包吗
+
+不需要。统一 Mac 包在用户自己的电脑上发现项目，选择局域网或导入自己的站点文件。统一 Android 包从配对链接读取站点地址。服务器域名、项目路径与设备密钥不随安装包分发。
+
+### 能否直接填写服务器域名和密钥
+
+目前 Mac 图形界面支持选择已部署站点或导入私有站点文件。域名、预览域和中继密钥由部署助手生成并导入，尚未提供独立的「填写域名与密钥」表单。
+
+### 手机能看到历史，为什么不能继续
+
+历史可见不代表任务已接入当前共享服务。原独立窗口仍占用会话时，先等任务结束，保存工作并按提示重开共享桌面。没有写入权限时会保持只读，详见[历史接续说明](docs/native.md#登录后能看历史但不能操作)。
+
+### 电脑需要一直开着吗
+
+需要。Mac 要保持登录、联网和唤醒，ThreadKite 在菜单栏运行。关闭控制窗口会退出界面进程，手机代理仍运行。可开启任务期间防自动睡眠，合盖、手动睡眠和系统强制睡眠仍可能断线。
+
+### 项目更新会同步到手机吗
+
+已授权会话通过同一服务同步状态。选择「自动同步新增项目（仅机主设备）」后，之后发现的新项目自动向机主开放。未选择的已有项目不会因此开放。调整固定项目或站点可能要求重新配对。
+
+### 没有安装包，可以先试界面吗
+
+可以从源码构建并运行本地演练。它需要官方 Codex CLI，使用临时项目、真实 CLI 和本地模拟模型，浏览器连接终端显示的回环地址。回环地址不能给其他手机直接访问。
+
+### 升级时如何保留配对
+
+退出旧菜单栏应用，运行新 Mac 包的 `Install.command`。安装器会保留旧版备份。Android 使用同签名 APK 覆盖安装。不要清空浏览器站点数据、私有配置目录或中继密钥。详见[升级与运维](docs/deploy.md#运维)。
+
+## 开发与构建
+
+### 环境与本地演练
+
+需要 Go 1.26+、Node.js 22.12+ 和 npm，建议使用 Node.js 24。实际运行和会话测试还需要可正常使用的官方 Codex CLI。Mac 原生 GUI 构建需要 Apple Silicon、Swift 和 Xcode Command Line Tools。
+
+在仓库根目录执行。
+
+```sh
+npm --prefix web ci
+make build
+.local/threadline -lab
+```
+
+安装 Chromium 与 WebKit 后运行常规回归。
+
+```sh
+(cd web && npx playwright install chromium webkit)
+make verify
+```
+
+`make verify` 包括前端检查与构建、Go 静态检查和竞态测试，以及浏览器回归。测试使用专用临时数据，仍需安装 Git、OpenSSL、lsof 等本机工具。原生桌面验证、中继和协作容器验证需要各自的系统环境。
+
+### 发布构建
+
+```sh
+# Apple Silicon Mac 上构建 GUI 安装包和源码包
+make package
+
+# 交叉构建 Windows / Linux 的 amd64、arm64 包
+make portable
+
+# 检查本地 Mac 安装包及其下载流程
+./scripts/verify-package.sh
+```
+
+产物位于 `.local/packages/`，同目录生成 SHA-256 文件。Mac 包包含 `Install.command` 和 `Deploy.command`。`make package` 不会自动构建 Android。
+
+需要分发 Android 时，按[Android 构建说明](docs/android.md#从源码构建)配置 JDK 21、Kotlin CLI、Android SDK Platform 36 和 Build Tools 36.0.0，再执行。
+
+```sh
+make android
+```
+
+普通构建仅生成开发包，位于 .local/development。正式 APK 由维护者单独签名，打包脚本验证版本、证书和文件摘要后才嵌入。发布者必须安全保存并持续使用原签名。自行生成的签名不能覆盖安装维护者签名的客户端，签名私钥不得进入源码包。
+
+[发布工作流](.github/workflows/release.yml)会从源码测试和构建 APK。推送匹配版本的标签后，使用受保护的签名密钥，检查 APK、各桌面包和校验值，通过验证后发布正式 Release。维护者请先按[发布与覆盖升级](docs/android.md#发布与覆盖升级)配置密钥、证书和标签保护。在本地执行 `make release` 同样要求原签名。
+
+### 项目结构
+
+```text
+android/       Kotlin 原生 Android 客户端
+brand/         ThreadKite 品牌资源
+cmd/           Go 主程序与 STUN 命令
+deploy/        Caddy、Docker Compose 与服务器部署
+internal/      Codex 接入、权限、通知、中继和文件传输
+macos/         原生 Mac 控制窗口与菜单栏程序
+scripts/       安装、构建、部署和验证脚本
+web/           Vue + TypeScript 响应式工作台
+docs/          详细手册与验证记录
+```
+
+## 文档与贡献
+
+| 文档 | 内容 |
+| --- | --- |
+| [macOS 接入](docs/native.md) | 共享服务、官方登录、额度、正常重开与恢复 |
+| [部署手册](docs/deploy.md) | 局域网、中继、预览、多电脑、通知和运维 |
+| [Android](docs/android.md) | 安装、升级、系统保存和后台通知 |
+| [Windows / Linux](docs/resident.md) | CLI 常驻、用户服务与 STUN |
+| [权限范围](docs/scope.md) | 授权、协议边界与失败处理 |
+| [设计说明](docs/design.md) | 手机交互与布局设计 |
+| [验证记录](docs/verification.md) | 已验证场景、平台和未覆盖条件 |
+
+欢迎提交 Issue、Pull Request、文档修正和复现用例。提交代码前运行相应测试，涉及权限、配对和文件传输时同时补充授权边界用例。
+
+反馈时请说明版本、操作系统、浏览器、复现步骤和脱敏后的错误信息。不要公开服务器密钥、机器人令牌、配对链接、登录凭据或真实项目内容。
+
+## 许可证
+
+使用 [Apache License 2.0](LICENSE) 开源。第三方依赖声明随发布包附带。
+
+ThreadKite 是独立的开源项目，与 OpenAI、Codex 或 ChatGPT 无官方隶属或背书关系。相关名称归各自权利人所有。

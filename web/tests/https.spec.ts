@@ -1,0 +1,147 @@
+import { test, expect } from '@playwright/test'
+import { spawn, execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { createServer } from 'node:net'
+import { localTLSProxy } from './local-tls'
+import { resolve, join } from 'node:path'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+
+test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, playwright }) => {
+  const base = resolve('..')
+  const dir = mkdtempSync(resolve(base, '.local/tls-'))
+  const key = join(dir, 'key.pem'),
+    cert = join(dir, 'cert.pem')
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=desk.threadline.test',
+    ],
+    { stdio: 'ignore' },
+  )
+  const portPicker = createServer()
+  portPicker.listen(0, '127.0.0.1')
+  await once(portPicker, 'listening')
+  const qa = process.env.TL_QA_DIR
+  const port = qa ? Number(process.env.TL_QA_PORT) : (portPicker.address() as { port: number }).port
+  portPicker.close()
+  await once(portPicker, 'close')
+  const origin = 'https://desk.threadline.test:' + port
+  const { proxy, proxyPort } = await localTLSProxy(port)
+  const browser = await playwright[browserName].launch({
+    proxy: { server: 'http://127.0.0.1:' + proxyPort },
+  })
+  function start(host: string, domain: string, file: string) {
+    const flags = qa
+      ? ['-relay', '-relay-ip', '127.0.0.1', '-relay-ca', join(qa, 'root.crt')]
+      : ['-port', String(port), '-cert', cert, '-key', key]
+    const secret = qa
+      ? readFileSync(join(qa, file), 'utf8').match(/^THREADLINE_RELAY_KEY=(.+)$/m)?.[1]
+      : ''
+    return spawn(
+      resolve(base, '.local/threadline'),
+      ['-lab', '-origin', host, '-preview-domain', domain, ...flags],
+      {
+        cwd: base,
+        env: { ...process.env, THREADLINE_RELAY_KEY: secret },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    )
+  }
+  const app = start(origin, 'view.threadline.test', '.env')
+  const otherOrigin = 'https://dev.threadline.test:' + port
+  const other = qa
+    ? start(otherOrigin, 'second.threadline.test', 'private/dev.threadline.test.env')
+    : undefined
+  try {
+    let url = ''
+    for await (const line of createInterface({ input: app.stdout })) {
+      if (line.startsWith(origin + '/#')) {
+        url = line
+        break
+      }
+    }
+    expect(!!url).toBe(true)
+    const page = await browser.newPage({
+      ignoreHTTPSErrors: true,
+      viewport: { width: 390, height: 844 },
+    })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    if (qa) {
+      for (const address of [origin, otherOrigin]) {
+        await expect
+          .poll(
+            async () => {
+              try {
+                return (await page.goto(address))?.status()
+              } catch {
+                return 0
+              }
+            },
+            { timeout: 15000 },
+          )
+          .toBe(200)
+      }
+      await page.goto('about:blank')
+    }
+    await page.goto(url)
+    await expect(button('允许一次')).toBeVisible()
+    await button('连接详情').click()
+    if (qa) {
+      await page.getByText('切换电脑').click()
+      await expect(page.getByRole('link', { name: /dev.threadline.test.*在线/ })).toBeVisible()
+      await expect(page.getByText(/third.threadline.test/)).toHaveCount(0)
+      await page.getByText('切换电脑').click()
+    }
+    await button('网页预览').click()
+    await button('打开私有预览').click()
+    await expect(button('点选元素')).toBeEnabled()
+    await button('返回').click()
+    await button('查看').click()
+    await expect(button('点选元素')).toBeEnabled()
+    await button('返回').click()
+    await button('撤销预览').click()
+    await expect(button('撤销预览')).toHaveCount(0)
+    page.once('dialog', (d) => d.accept())
+    await button('创建公开链接 · 5 小时').click()
+    const shared = await page.getByLabel('分享链接', { exact: true }).inputValue()
+    const guest = await browser.newPage({ ignoreHTTPSErrors: true })
+    const guestOrigin = new URL(shared).origin
+    expect(guestOrigin).not.toBe(origin)
+    expect((await guest.goto(guestOrigin))?.status()).toBe(403)
+    await guest.goto(shared)
+    await expect(guest.getByText('沿途探索')).toBeVisible()
+    await expect(guest.locator('script[src*="pick.js"]')).toHaveCount(0)
+    await guest.goto(origin)
+    await expect(guest.getByText('连接电脑')).toBeVisible()
+    await button('撤销预览').click()
+    await expect(button('撤销预览')).toHaveCount(0)
+    expect((await guest.goto(guestOrigin))?.status()).toBe(404)
+  } finally {
+    if (other && other.exitCode === null) {
+      const exited = once(other, 'exit')
+      other.kill('SIGTERM')
+      await exited
+    }
+    if (app.exitCode === null) {
+      const closed = once(app, 'exit')
+      app.kill('SIGTERM')
+      await closed
+    }
+    await browser.close()
+    proxy.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

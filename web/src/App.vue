@@ -1,0 +1,1661 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ListPlus,
+  ListChecks,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleSlash,
+  Copy,
+  Ellipsis,
+  Folder,
+  Laptop,
+  LockKeyhole,
+  MessageSquare,
+  MessageCircleQuestion,
+  PanelLeft,
+  RefreshCw,
+  ShieldCheck,
+  Square,
+  SquareTerminal,
+  X,
+  Globe,
+  Pin,
+  PenSquare,
+  Search,
+  Smartphone,
+  GitBranch,
+  Monitor,
+  Plus,
+  Paperclip,
+  FileText,
+} from '@lucide/vue'
+import { useThread, type Item } from './thread'
+import PromptQueue from './PromptQueue.vue'
+import UsageCard from './UsageCard.vue'
+import ConnectionHealth from './ConnectionHealth.vue'
+import QuestionSteps from './QuestionSteps.vue'
+import QuestionHistory from './QuestionHistory.vue'
+import { call, linked, nativeAndroid, type Model, type Summary } from './api'
+import FileDownload from './FileDownload.vue'
+import FileStatus from './FileStatus.vue'
+import { sizeLabel, downloadStatus, recentTransfers } from './transfers'
+import TransferCenter from './TransferCenter.vue'
+import Reply from './Reply.vue'
+import Diff from './Diff.vue'
+import Preview from './Preview.vue'
+import WindowList from './WindowList.vue'
+import Tools from './Tools.vue'
+import Attachment from './Attachment.vue'
+import ProjectPicker from './ProjectPicker.vue'
+import InlineImage from './InlineImage.vue'
+import ImageViewer from './ImageViewer.vue'
+import { isImageFile, type Picture } from './pictures'
+const {
+  changeProject,
+  overview,
+  wide,
+  allProjects,
+  listHome,
+  listError,
+  refreshList,
+  listReady,
+  pinned,
+  pin,
+  openThread,
+  content,
+  archived,
+  latest,
+  hasNewer,
+  before,
+  fetching,
+  loadEarlier,
+  expand,
+  answers,
+  asyncAnswers,
+  home,
+  threads,
+  current,
+  owner,
+  mode,
+  model,
+  effort,
+  image,
+  files,
+  progress,
+  addFiles,
+  pauseUpload,
+  cancelUpload,
+  loading,
+  init,
+  open,
+  data,
+  online,
+  error,
+  busy,
+  receipt,
+  receiptMessage,
+  checking,
+  checkReceipt,
+  dismissReceipt,
+  draft,
+  notice,
+  approval,
+  running,
+  refresh,
+  act,
+} = useThread()
+const sheet = ref<HTMLDialogElement>()
+const picture = ref<Picture>()
+watch([current, () => home.value?.device.id, () => home.value?.projectId], () => {
+  picture.value = undefined
+  panel.value = ''
+})
+function viewFile(path: string) {
+  picture.value = localPicture(path)
+}
+function localPicture(path: string, item?: Item): Picture {
+  return {
+    name: path.split('/').pop() || '图片',
+    path,
+    turn: item?.viewTurn,
+    id: item?.id,
+  }
+}
+function viewable(item: Item) {
+  return (
+    (item.imageTurn && (item.type === 'imageGeneration' || (item.toolImages && owner.value))) ||
+    (owner.value && item.type === 'imageView' && item.text && isImageFile(item.text))
+  )
+}
+const history = ref<HTMLElement>()
+const editor = ref<HTMLTextAreaElement>()
+const away = ref(false)
+const queueOpen = ref(false)
+const waiting = computed(() => !!(approval.value || data.value?.desktop))
+const collapsed = ref(true)
+const optional = computed(() =>
+  !waiting.value && data.value?.writable ? data.value.asyncInput : undefined,
+)
+const answering = computed(() => !!optional.value && !collapsed.value)
+watch(
+  () => data.value?.asyncInput?.key,
+  (key, old) => {
+    if (!key || !old)
+      collapsed.value =
+        !key ||
+        !running.value ||
+        !!draft.value ||
+        !!image.value ||
+        !!files.value.length ||
+        document.activeElement === editor.value
+  },
+)
+watch(running, (active) => {
+  // A response to a completed turn starts a new one. Require a deliberate reopen.
+  if (!active && data.value?.asyncInput) collapsed.value = true
+})
+const asking = computed(() => approval.value?.type === 'input' || approval.value?.type === 'mcp')
+// A numbered question in ordinary prose is not a server request. These
+// shortcuts only put the selected line into the existing draft.
+const suggestions = computed(() => {
+  const last = content.value.at(-1)
+  if (
+    archived.value ||
+    last?.type !== 'agentMessage' ||
+    last.questions?.length ||
+    last.detail ||
+    !last.text ||
+    waiting.value ||
+    !data.value?.writable ||
+    data.value.turns.at(-1)?.status !== 'completed'
+  )
+    return []
+  const lines = last.text
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const choices: string[] = []
+  while (lines.length && choices.length <= 5) {
+    const match = lines.at(-1)?.match(/^([1-5A-E])[.、)）]\s*(.{1,60})$/)
+    if (!match) break
+    choices.unshift(match[2].replace(/\*\*/g, ''))
+    lines.pop()
+  }
+  return choices.length >= 2 && choices.length <= 5 && /[?？]\**$/.test(lines.at(-1) || '')
+    ? choices
+    : []
+})
+function chooseSuggestion(value: string) {
+  insert(value)
+  editor.value?.focus()
+}
+const rows = computed(() => {
+  const result: { work: boolean; items: Item[] }[] = []
+  for (const item of content.value) {
+    const work =
+      (!viewable(item) && !!item.label) ||
+      item.type === 'commandExecution' ||
+      item.type === 'fileChange'
+    if (work && result.at(-1)?.work && result.at(-1)!.items.length < 24) result.at(-1)!.items.push(item)
+    else result.push({ work, items: [item] })
+  }
+  return result
+})
+function bottom() {
+  if (archived.value) {
+    latest()
+    void nextTick(bottom)
+    return
+  }
+  const el = history.value
+  if (el) el.scrollTop = el.scrollHeight
+  away.value = false
+}
+function trackScroll() {
+  const el = history.value
+  away.value = !!el && el.scrollHeight - el.clientHeight - el.scrollTop > 140
+}
+watch([current, waiting], () => {
+  queueOpen.value = false
+  away.value = false
+})
+const panel = ref<'' | 'devices' | 'files' | 'git' | 'shell' | 'preview'>('')
+function fitEditor() {
+  const el = editor.value
+  if (!el || panel.value) return
+  el.style.height = 'auto'
+  // v-show can still be hidden while the return from a tool is committing.
+  const height = el.scrollHeight
+  if (height) el.style.height = height + 'px'
+}
+function resizeContent() {
+  if (panel.value) return
+  fitEditor()
+  // A resize may arrive before the scroll event for a reader moving up.
+  // Measure the new position without forcing the timeline to the bottom.
+  trackScroll()
+}
+watch(
+  [draft, editor],
+  () => {
+    fitEditor()
+    if (editor.value && !panel.value && !away.value && !waiting.value && !archived.value) bottom()
+  },
+  { flush: 'post' },
+)
+watch([wide, panel], () => nextTick(resizeContent))
+onMounted(() => window.addEventListener('resize', resizeContent))
+onUnmounted(() => window.removeEventListener('resize', resizeContent))
+const filePicker = ref<HTMLInputElement>()
+const dragging = ref(false)
+const canDownload = computed(() => owner.value && home.value?.project && !home.value.lab)
+const transfer = computed(() => canDownload.value && (!nativeAndroid || /ThreadlineAndroid\/(?:[4-9]|\d{2,})\b/.test(navigator.userAgent)))
+const canAttach = computed(
+  () =>
+    transfer.value &&
+    !busy.value &&
+    !waiting.value &&
+    !answering.value &&
+    !panel.value &&
+    (mode.value === 'new' || (mode.value === 'chat' && data.value?.writable)),
+)
+const hasDraft = computed(() => !!draft.value.trim() || !!image.value || !!files.value.length)
+function attach(list?: FileList | null) {
+  if (!list?.length || !canAttach.value) return
+  notice.value = addFiles(list)
+  editor.value?.focus()
+}
+function pickFiles(e: Event) {
+  const input = e.target as HTMLInputElement
+  attach(input.files)
+  input.value = ''
+}
+function drag(e: DragEvent) {
+  if (!e.dataTransfer?.types.includes('Files')) return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = canAttach.value ? 'copy' : 'none'
+  dragging.value = !!canAttach.value
+}
+function drop(e: DragEvent) {
+  dragging.value = false
+  if (!e.dataTransfer?.types.includes('Files')) return
+  e.preventDefault()
+  if (!canAttach.value) return
+  if (Array.from(e.dataTransfer.items || []).some((i) => i.webkitGetAsEntry?.()?.isDirectory)) {
+    notice.value = '文件夹请先压缩为 ZIP 再添加。'
+    return
+  }
+  attach(e.dataTransfer.files)
+}
+function paste(e: ClipboardEvent) {
+  if (!canAttach.value || !e.clipboardData?.files.length) return
+  e.preventDefault()
+  attach(e.clipboardData.files)
+}
+watch(canAttach, () => {
+  dragging.value = false
+})
+async function submit() {
+  if (waiting.value) {
+    if (await act('queue')) queueOpen.value = false
+  } else if (await act('send')) bottom()
+}
+// Keep the active heading when the sidebar is filtered to another project.
+const activeName = ref('')
+watch([current, threads], ([id, list], [previous]) => {
+  if (id !== previous) activeName.value = ''
+  const name = list.find((t) => t.id === id)?.name
+  if (name) activeName.value = name
+})
+const host = computed(() => (home.value?.lab ? '演练电脑' : home.value?.host))
+const title = computed(() =>
+  mode.value === 'list'
+    ? '会话'
+    : mode.value === 'new'
+      ? '新建会话'
+      : data.value?.name || activeName.value || '当前会话',
+)
+const provider = computed(() => {
+  const id = data.value?.provider
+  if (!id) return '未报告'
+  if (id === 'openai') return 'OpenAI'
+  return id === 'other' ? '自定义' : '自定义（' + id + '）'
+})
+const status = computed(() =>
+  !online.value
+    ? '离线'
+    : data.value?.external
+      ? running.value ? '电脑运行中 · 只读' : '电脑占用 · 只读'
+    : !home.value?.control || (data.value && !data.value.writable)
+      ? '只读'
+      : approval.value
+        ? asking.value
+          ? '等待回答'
+          : '等待审批'
+        : running.value
+          ? '正在执行'
+          : '已连接',
+)
+const creating = ref(false)
+function selectThread(item: Summary) {
+  if (busy.value) return
+  panel.value = ''
+  if (item.projectId && item.projectId !== home.value?.projectId) models.value = []
+  openThread(item)
+}
+function startNew() {
+  if (busy.value) return
+  if (!allProjects.value) {
+    panel.value = ''
+    models.value = []
+    open('new')
+    return
+  }
+  creating.value = true
+  showModels.value = false
+  sheet.value?.showModal()
+}
+function switchProject(id: string, create = false) {
+  if (busy.value) return
+  sheet.value?.close()
+  renaming.value = false
+  query.value = ''
+  if (create || !wide.value || mode.value === 'list') {
+    models.value = []
+    panel.value = ''
+  }
+  changeProject(id, create)
+}
+let prepending = false
+async function earlier(forward = false) {
+  const el = history.value
+  if (!el || fetching.value || prepending) return
+  let restore: (() => void) | undefined
+  await loadEarlier(() => {
+    // Measure when the reply arrives. The reader and live tail may both
+    // have moved while the Mac was collecting the page.
+    if (history.value !== el) return
+    prepending = true
+    const old = el.scrollHeight
+    const top = el.scrollTop
+    const edge = el.getBoundingClientRect().top
+    const anchor = Array.from(el.querySelectorAll('article .reply, article .outgoing, article .work-group, article .turn-issue')).find(
+      row => row.getBoundingClientRect().bottom > edge,
+    )
+    const y = anchor?.getBoundingClientRect().top
+    restore = () => {
+      if (history.value !== el) return
+      el.scrollTop = anchor?.isConnected && y !== undefined
+        ? el.scrollTop + anchor.getBoundingClientRect().top - y
+        : top + el.scrollHeight - old
+      trackScroll()
+    }
+  }, forward)
+  if (!restore) return
+  try {
+    await nextTick()
+    restore()
+  } finally {
+    prepending = false
+  }
+}
+const copying = ref(''),
+  pair = ref(''),
+  query = ref(''),
+  models = ref<Model[]>([]),
+  showModels = ref(false)
+const modelErr = ref(''),
+  newHost = ref('')
+const showAccount = ref(false)
+let modelsRequest: AbortController | undefined
+function cancelChecks() {
+  showAccount.value = false
+  modelsRequest?.abort()
+}
+onUnmounted(cancelChecks)
+watch([current, () => home.value?.device.id, () => home.value?.projectId], cancelChecks)
+const nativeV5 = /ThreadlineAndroid\/(?:[5-9]|\d{2,})\b/.test(navigator.userAgent)
+const shared = ref(0)
+function onShare(event: Event) {
+  shared.value = Number((event as CustomEvent).detail) || 0
+}
+function onText(event: Event) {
+  const text = (event as CustomEvent).detail
+  if (canAttach.value && typeof text === 'string') insert(text)
+}
+watch([current, () => home.value?.device.id, () => home.value?.projectId], () => {
+  recentTransfers.value = []
+})
+onMounted(() => {
+  if (!nativeV5) return
+  window.addEventListener('threadkite-share', onShare)
+  window.addEventListener('threadkite-text', onText)
+  Object.assign(window, {
+    threadKiteState: {
+      get dirty() {
+        return !!(hasDraft.value || busy.value || receipt.value || progress.value ||
+          downloadStatus.value.active || downloadStatus.value.resume)
+      },
+    },
+    threadKiteOpen(command: string, id: string) {
+      if (!home.value) return false
+      if (command === 'thread' && id && id === current.value && mode.value === 'chat') {
+        full('')
+        picture.value = undefined
+        return true
+      }
+      if (command === 'usage' && owner.value) { void details(); return true }
+      if (command === 'devices' && owner.value) { full('devices'); return true }
+      return false
+    },
+  })
+})
+onUnmounted(() => {
+  window.removeEventListener('threadkite-share', onShare)
+  window.removeEventListener('threadkite-text', onText)
+  if (nativeV5) {
+    Reflect.deleteProperty(window, 'threadKiteOpen')
+    Reflect.deleteProperty(window, 'threadKiteState')
+  }
+})
+const showDevices = nativeV5 && new URLSearchParams(location.search).get('devices') === '1'
+if (showDevices || new URLSearchParams(location.search).get('usage') === '1') {
+  const stop = watch(home, async (cfg) => {
+    if (!cfg) return
+    stop()
+    await nextTick()
+    if (owner.value && !cfg.lab && sheet.value) {
+      if (showDevices) full('devices')
+      else void details()
+    }
+  })
+}
+const peers = ref<{ host: string; online: boolean }[]>([])
+async function fetchPeers() {
+  if (!owner.value) return
+  try {
+    const devices = await call<{ host: string; online: boolean }[] | null>('machines')
+    peers.value = (devices || []).filter((d) => /^[a-z0-9.-]+$/.test(d.host))
+  } catch {
+    peers.value = []
+  }
+}
+function peerURL(host: string) {
+  const url = new URL(location.origin)
+  url.hostname = host
+  return url.origin
+}
+const hosts = ref<string[]>(JSON.parse(localStorage.getItem('tl.hosts') || '[]'))
+watch(home, (h) => {
+  if (!h) {
+    sheet.value?.close()
+    panel.value = ''
+    query.value = ''
+  }
+})
+const projects = computed(() => new Map(home.value?.projects?.map((p) => [p.id, p.name])))
+const projectName = (item: Summary) => projects.value.get(item.projectId || '') || ''
+const folder = computed(() =>
+  home.value?.projectId ? home.value.folder : data.value?.project || home.value?.folder,
+)
+function updatedAt(seconds: number) {
+  const date = new Date(seconds * 1000)
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+    : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+}
+const priority = (item: Summary) => (item.pending ? 2 : item.status?.type === 'active' ? 1 : 0)
+const groups = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  const pins = new Set(pinned.value)
+  const top: Summary[] = [],
+    rest: Summary[] = []
+  for (const t of threads.value) {
+    if (
+      term &&
+      !t.name.toLowerCase().includes(term) &&
+      !(allProjects.value && projectName(t).toLowerCase().includes(term))
+    )
+      continue
+    if (pins.has(t.id)) top.push(t)
+    else rest.push(t)
+  }
+  const result = [{ name: '置顶', items: top }]
+  if (allProjects.value) {
+    rest.sort((a, b) => priority(b) - priority(a))
+    result.push({ name: '最近', items: rest })
+  } else {
+    const today = new Date().setHours(0, 0, 0, 0)
+    result.push(
+      { name: '待处理', items: rest.filter((t) => t.pending) },
+      { name: '今天', items: rest.filter((t) => !t.pending && t.updatedAt * 1000 >= today) },
+      { name: '更早', items: rest.filter((t) => !t.pending && t.updatedAt * 1000 < today) },
+    )
+  }
+  return result.filter(
+    (g) =>
+      g.items.length || (allProjects.value && !term && threads.value.length && g.name === '置顶'),
+  )
+})
+function setHosts(value?: string) {
+  try {
+    if (value) hosts.value = hosts.value.filter((h) => h !== value)
+    else {
+      const u = new URL(newHost.value)
+      if (u.protocol !== 'https:' || u.origin === location.origin || u.username || u.password)
+        throw Error()
+      hosts.value = [...new Set([...hosts.value, u.origin])]
+      newHost.value = ''
+    }
+    localStorage.setItem('tl.hosts', JSON.stringify(hosts.value))
+  } catch {
+    notice.value = '请填写另一台电脑的 HTTPS 站点地址。'
+  }
+}
+function full(p: typeof panel.value) {
+  sheet.value?.close()
+  panel.value = p
+}
+async function details(modelSheet = false) {
+  cancelChecks()
+  creating.value = false
+  showModels.value = modelSheet
+  if (!modelSheet) void fetchPeers()
+  showAccount.value = true
+  if (!sheet.value?.open) sheet.value?.showModal()
+  if (modelSheet) {
+    const req = (modelsRequest = new AbortController())
+    models.value = []
+    modelErr.value = '正在从 Codex 读取模型…'
+    try {
+      const available = await call<Model[]>('models', { thread: current.value }, req.signal)
+      if (req.signal.aborted) return
+      models.value = available
+      modelErr.value = ''
+      const selected = available.find((v) => v.model === model.value)
+      if (model.value && !selected) {
+        model.value = effort.value = ''
+        modelErr.value = '原模型已不在当前列表，已改为跟随 Codex。'
+      } else if (
+        effort.value &&
+        !selected?.supportedReasoningEfforts?.some((e) => e.reasoningEffort === effort.value)
+      ) {
+        effort.value = ''
+        modelErr.value = '当前模型不再支持原思考强度，已恢复默认。'
+      }
+    } catch {
+      if (!req.signal.aborted) modelErr.value = '无法读取模型列表，已保留当前选择。请检查电脑端配置。'
+    }
+  }
+}
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    copying.value = text
+    setTimeout(() => (copying.value = ''), 1800)
+  } catch {
+    notice.value = '无法复制，请长按选择文本。'
+  }
+}
+async function retry() {
+  if (busy.value) return
+  const restore = !!data.value?.resumable && owner.value
+  busy.value = true
+  try {
+    await call(restore ? 'thread.restore' : 'retry', { thread: current.value })
+    notice.value = '已接入原会话'
+  } catch {
+    notice.value = '暂时无法接续。请确认原窗口已释放会话，或在 Mac 菜单栏打开「一键启用 Codex 共享」。'
+  } finally {
+    busy.value = false
+    refresh()
+  }
+}
+function insert(text: string) {
+  draft.value = [draft.value, text].filter(Boolean).join('\n')
+  panel.value = ''
+  notice.value = '已放入草稿，核对后再发送。'
+}
+watch(
+  () => [content.value.length, approval.value?.key, content.value.at(-1)?.text],
+  async () => {
+    if (prepending || archived.value) return
+    const el = history.value
+    const nearBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 110
+    await nextTick()
+    if (
+      nearBottom &&
+      history.value &&
+      mode.value === 'chat' &&
+      (!fetching.value || fetching.value === 'older')
+    )
+      history.value.scrollTop = history.value.scrollHeight
+  },
+)
+function refreshAndClose() {
+  refresh()
+  sheet.value?.close()
+}
+const editingName = ref('')
+const activityStatus: Record<string, string> = {
+  completed: '已完成',
+  failed: '未完成',
+  inProgress: '进行中',
+}
+const renaming = ref(false)
+function startRename() {
+  editingName.value = title.value
+  renaming.value = true
+}
+async function rename() {
+  if (!data.value?.writable || busy.value || !editingName.value.trim()) return
+  busy.value = true
+  try {
+    await call('action', {
+      thread: current.value,
+      action: {
+        kind: 'rename',
+        nonce: crypto.randomUUID(),
+        text: editingName.value.trim(),
+        turn: data.value.turns.at(-1)?.id,
+      },
+    })
+    notice.value = '会话名称已更新'
+  } catch {
+    notice.value = '名称未确认，请刷新后检查。'
+  } finally {
+    renaming.value = false
+    sheet.value?.close()
+    busy.value = false
+    refresh()
+  }
+}
+const approvalTitle = {
+  mcp: '扩展工具询问',
+  command: '允许执行这条命令吗？',
+  file: '允许修改这些文件吗？',
+  checkpoint: '请亲自确认这条命令',
+  stdin: '向运行中的终端写入？',
+  network: '允许这次网络访问吗？',
+  permission: '授予本轮临时权限？',
+  input: '回答问题',
+}
+</script>
+<template>
+  <svg width="0" height="0" aria-hidden="true" class="symbols">
+    <symbol id="kite" viewBox="0 0 32 32">
+      <path fill="currentColor" fill-rule="evenodd" d="M22 1 30.6 11 16.65 22.78 C16.18 26.13 14.06 28.31 9.65 27.61 C6.3 27.11 4.1 28.08 1.4 31 V27.62 C4.2 24.63 6.7 24.55 9.47 25.06 C12.28 25.56 15.3 25.12 16.12 22.19 L10.83 10.82 Z M18.26 5.53 V8.23 L22.96 11 18.26 13.82 V16.53 L25.93 11.68 V10.34 Z" />
+    </symbol>
+    <symbol id="kite-small" viewBox="0 0 32 32">
+      <path fill="currentColor" fill-rule="evenodd" d="M22 0 32 11 17.65 23.5 C16.1 28.61 12.35 28.38 8.85 28.12 C5.65 27.88 3 29.2 0 32 V27.1 C3.6 23.57 6.1 23.45 9.55 24.05 C12 24.4 13.95 24.05 14.9 22.1 L9 10.7 Z M17.3 4.95 V8.85 L21.23 11.35 17.3 13.95 V17.85 L26.15 12.45 V10.25 Z" />
+    </symbol>
+  </svg>
+  <div class="workspace" :class="{ split: wide && home }">
+    <main v-if="!home">
+      <section class="empty pair">
+        <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
+        <h1>ThreadKite</h1>
+        <p v-if="loading">正在连接电脑…</p>
+        <template v-else-if="nativeAndroid">
+          <p role="alert">{{ error || '无法连接电脑，请检查网络与站点。' }}</p>
+          <template v-if="nativeV5">
+            <a class="native-action" href="/app/retry">重新连接</a>
+            <a class="native-action" href="/app/repair">使用新邀请重新配对</a>
+          </template>
+          <p v-else>请返回应用设置重新配对，或升级 Android 客户端。</p>
+        </template>
+        <template v-else>
+          <p>扫描电脑上的二维码，或粘贴本站的配对链接。</p>
+          <input
+            v-model="pair"
+            type="password"
+            autocomplete="off"
+            aria-label="配对链接"
+            placeholder="一次性配对链接"
+            @keydown.enter="init(pair)"
+          />
+          <button class="primary sync" :disabled="!pair && !linked()" @click="init(pair)">
+            连接电脑
+          </button>
+          <p role="alert" v-if="error">{{ error }}</p>
+        </template>
+      </section>
+    </main>
+    <template v-else>
+      <aside v-if="listHome && (wide || (mode === 'list' && !panel))" class="sessions">
+        <template v-if="wide">
+          <div class="sidebar-brand">
+            <svg class="logo" aria-hidden="true"><use href="#kite-small" /></svg>
+            <strong>ThreadKite</strong>
+            <button aria-label="刷新会话" title="刷新会话" @click="refreshList">
+              <RefreshCw />
+            </button>
+          </div>
+          <button
+            v-if="home.project && home.control"
+            class="new-thread"
+            :disabled="busy"
+            @click="startNew"
+          >
+            <PenSquare />新建会话
+          </button>
+        </template>
+        <header v-else>
+          <button
+            v-if="!allProjects && projects.size > 1"
+            aria-label="返回全部项目"
+            @click="switchProject('')"
+          >
+            <ArrowLeft />
+          </button>
+          <button v-else aria-label="刷新会话" @click="refreshList"><RefreshCw /></button>
+          <button class="context" @click="details()">
+            <strong>会话</strong>
+            <small
+              ><i :class="{ off: !online }" /><template v-if="!allProjects"
+                >{{ folder }} · </template
+              >{{ host }}</small
+            >
+          </button>
+          <button aria-label="连接详情" @click="details()"><Ellipsis /></button>
+        </header>
+        <nav class="inbox" aria-label="会话" :key="allProjects ? 'all' : listHome.projectId">
+          <div class="list-controls">
+            <ProjectPicker
+              :home="listHome"
+              :busy="busy"
+              :overview="allProjects"
+              @select="switchProject"
+            />
+            <div class="filter">
+              <Search /><input
+                type="search"
+                v-model="query"
+                aria-label="搜索会话"
+                :placeholder="allProjects ? '按会话或项目名筛选' : '搜索会话'"
+              />
+            </div>
+          </div>
+          <p v-if="listError" class="list-error" role="status">
+            {{ listError }} <button @click="refreshList">重试</button>
+          </p>
+          <section v-for="g in groups" :key="g.name">
+            <h2>{{ g.name }}</h2>
+            <p v-if="!g.items.length" class="pin-tip">点会话右侧的图钉，即可在这里快速打开。</p>
+            <WindowList :items="g.items" :row-key="(t) => t.id" :estimate="wide ? 46 : 54" v-slot="{ item: t }">
+            <div class="row item" :class="{ selected: t.id === current }">
+              <button
+                class="thread-link"
+                :aria-current="t.id === current ? 'page' : undefined"
+                :title="t.name"
+                :disabled="busy"
+                @click="selectThread(t)"
+              >
+                <MessageSquare v-if="!allProjects && !wide" /><span
+                  >{{ t.name
+                  }}<small v-if="allProjects" class="thread-project">{{
+                    projectName(t)
+                  }}</small></span
+                >
+                <small v-if="t.questions" class="pending-count">{{
+                  t.pending === 1 ? t.questions + ' 题待回答' : t.pending + ' 项待处理'
+                }}</small>
+                <small v-else-if="t.pending" class="pending-count">{{ t.pending }} 项审批</small
+                ><small v-else-if="t.status?.type === 'active'" class="good">{{ t.external ? '电脑运行中' : '进行中' }}</small
+                ><small v-else-if="t.external">电脑占用</small
+                ><small v-else>{{ updatedAt(t.updatedAt) }}</small>
+              </button>
+              <button
+                :aria-label="pinned.includes(t.id) ? '取消置顶' : '置顶'"
+                :class="{ pinned: pinned.includes(t.id) }"
+                @click="pin(t.id)"
+              >
+                <Pin />
+              </button>
+            </div>
+            </WindowList>
+          </section>
+          <p v-if="!listReady && !listError && (mode !== 'list' || !error)" class="caption">
+            正在读取会话…
+          </p>
+          <p v-else-if="listReady && !groups.length" class="caption">
+            {{ query ? '没有匹配的会话' : '暂无会话' }}
+          </p>
+        </nav>
+
+        <button v-if="wide" class="machine" @click="details()" aria-label="电脑连接状态">
+          <Laptop /><span
+            >{{ host
+            }}<small><i :class="{ off: !online }" />{{ online ? '已连接' : '离线' }}</small></span
+          ><ChevronRight />
+        </button>
+        <footer v-else>
+          <div role="status" class="message" v-if="error || notice">
+            {{ error || notice
+            }}<button aria-label="关闭提示" v-if="!error" @click="notice = ''"><X /></button>
+          </div>
+          <button v-if="home.project && home.control" class="sync primary" @click="startNew">
+            <PenSquare />新建会话
+          </button>
+        </footer>
+      </aside>
+      <Preview
+        v-if="panel === 'preview'"
+        :folder="folder"
+        :share="home.public"
+        :writable="!!data?.writable || mode === 'new'"
+        @back="full('')"
+        @insert="insert"
+      />
+      <Tools
+        v-else-if="panel"
+        :key="panel"
+        :panel="panel"
+        :home="home"
+        @back="full('')"
+        @picture="viewFile"
+      />
+      <ImageViewer
+        v-if="picture"
+        :picture="picture"
+        :thread="current"
+        @close="picture = undefined"
+      />
+      <div
+        v-if="wide || mode !== 'list'"
+        class="surface conversation"
+        :class="{ compose: mode === 'new' }"
+        v-show="!panel"
+        @dragover="drag"
+        @dragenter="drag"
+        @drop="drop"
+        @dragleave="
+          !($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node | null) &&
+          (dragging = false)
+        "
+      >
+        <div v-if="dragging" class="file-drop">
+          <Paperclip />松开添加到草稿<small>发送时传到 {{ home.folder }}</small>
+        </div>
+        <header>
+          <button v-if="!wide" aria-label="会话列表" :disabled="busy" @click="open('list')">
+            <PanelLeft />
+          </button>
+          <button class="context" @click="details()">
+            <strong>{{
+              wide && mode === 'list' ? (overview ? '全部项目' : folder) : title
+            }}</strong>
+            <small v-if="!wide"><i :class="{ off: !online }" />{{ folder }} · {{ host }}</small>
+            <small v-else-if="mode !== 'list'">{{ folder }}</small>
+          </button>
+          <div class="workspace-actions" v-if="wide && owner && !overview">
+            <button
+              v-if="home.project && !home.lab"
+              aria-label="打开项目文件"
+              title="项目文件"
+              @click="full('files')"
+            >
+              <Folder />
+            </button>
+            <button
+              v-if="home.project && !home.lab"
+              aria-label="查看 Git 改动"
+              title="Git 改动"
+              @click="full('git')"
+            >
+              <GitBranch />
+            </button>
+            <button v-if="home.terminal" aria-label="打开终端" title="终端" @click="full('shell')">
+              <SquareTerminal />
+            </button>
+            <button aria-label="打开网页预览" title="网页预览" @click="full('preview')">
+              <Globe />
+            </button>
+          </div>
+          <button aria-label="连接详情" title="连接详情" @click="details()"><Ellipsis /></button>
+        </header>
+        <main v-if="mode === 'list'" class="welcome">
+          <section>
+            <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
+            <h1>{{ home.control && home.project ? '今天要做什么？' : '选择会话' }}</h1>
+            <template v-if="home.control && home.project">
+              <p v-if="overview">选择一个项目，开始新会话</p>
+              <div v-if="overview" class="project-grid">
+                <button
+                  v-for="p in home.projects"
+                  :key="p.id"
+                  @click="switchProject(p.id, true)"
+                  :title="p.name"
+                >
+                  <Folder /><span>{{ p.name }}</span
+                  ><ChevronRight />
+                </button>
+              </div>
+              <button v-else class="project-start" @click="startNew">
+                <PenSquare />在当前项目新建会话
+              </button>
+            </template>
+            <p v-else>从左侧打开要查看的对话</p>
+          </section>
+        </main>
+        <main v-else ref="history" class="history" @scroll.passive="trackScroll">
+          <section v-if="!data" class="empty">
+            <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
+            <h1>{{ mode === 'new' ? '今天要做什么？' : '正在读取会话' }}</h1>
+            <p v-if="mode === 'new'">
+              {{ home.folder }}<template v-if="!wide"> · {{ host }}</template>
+            </p>
+            <button v-else-if="error" @click="refresh()"><RefreshCw />重新连接</button>
+          </section>
+          <template v-else>
+            <button v-if="before" class="earlier" :disabled="!!fetching" @click="earlier()">
+              {{ fetching === 'older' ? '正在读取上一页…' : '加载更早的记录' }}
+            </button>
+            <div class="caption">
+              <span v-if="data.lab">本地演练 · 模型回复由测试服务提供</span>
+              <span v-else>{{ data.external ? '电脑独立窗口 · 只读同步' : data.writable ? '已连接原会话' : '只读会话' }}</span>
+            </div>
+            <WindowList :key="current" :items="rows" :row-key="(row, i) => row.items[0].id || String(i)"
+              :estimate="112" timeline v-slot="{ item: row, index }">
+            <article :class="{ archived: index < rows.length - 36 }">
+              <div
+                class="author"
+                v-if="
+                  row.items[0].type !== 'userMessage' &&
+                  (!index || rows[index - 1].items[0].type === 'userMessage')
+                "
+              >
+                <svg class="logo" aria-hidden="true"><use href="#kite-small" /></svg>Codex
+              </div>
+              <component
+                :is="row.work && row.items.length > 1 ? 'details' : 'div'"
+                :class="{ 'work-group': row.work }"
+              >
+                <summary v-if="row.work && row.items.length > 1">
+                  <ListChecks />{{
+                    row.items.some((i) => i.status === 'inProgress') ? '正在执行' : '工作记录'
+                  }}
+                  · {{ row.items.length }} 项
+                  <small v-if="row.items.some((i) => i.status === 'failed')">含失败项</small
+                  ><ChevronRight />
+                </summary>
+                <div v-for="item in row.items" :key="item.id">
+                  <div
+                    v-if="item.type === 'turnIssue'"
+                    class="turn-issue"
+                    role="status"
+                    :class="{ retrying: item.status === 'retrying' }"
+                  >
+                    <strong
+                      ><RefreshCw v-if="item.status === 'retrying'" /><CircleSlash v-else />{{
+                        item.status === 'retrying'
+                          ? 'Codex 正在重试'
+                          : item.status === 'failed'
+                            ? '本轮任务失败'
+                            : 'Codex 遇到错误'
+                      }}
+                      <button v-if="item.text" aria-label="复制报错" @click="copy(item.text)">
+                        <Check v-if="copying === item.text" /><Copy v-else />
+                      </button>
+                    </strong>
+                    <p v-if="item.issueHint" class="issue-hint">{{ item.issueHint }}</p>
+                    <p>{{ item.text }}</p>
+                  </div>
+                  <template v-else-if="item.type === 'userMessage'">
+                    <QuestionHistory v-if="item.replies?.length" :item="item" />
+                    <div
+                      v-if="!item.replies?.length || item.content?.some((c) => c.text.trim()) || (owner && item.inputImages)"
+                      class="outgoing"
+                    >
+                      <template v-if="owner && item.inputImages && item.imageTurn">
+                        <InlineImage
+                          v-for="n in item.inputImages"
+                          :key="n"
+                          :thread="current"
+                          :picture="{id: item.id, turn: item.imageTurn, inputIndex: n - 1, name: '发送的图片 ' + n}"
+                          @open="picture = $event"
+                        />
+                      </template>
+                      <Reply
+                        prompt
+                        :text="item.content?.map((c) => c.text).filter(Boolean).join('\n') || ''"
+                        :allow-images="owner"
+                        :thread="current"
+                        :copied="copying"
+                        @picture="picture = $event"
+                      /><span class="sent-file" v-for="(name, i) in item.attachments" :key="i"
+                        ><FileText />{{ name }}</span
+                      >
+                    </div>
+                  </template>
+                  <template v-else>
+                    <QuestionHistory v-if="item.questions?.length" :item="item" />
+                    <Reply
+                      v-else-if="item.type === 'agentMessage' || item.type === 'plan'"
+                      :text="item.text || ''"
+                      :copied="copying"
+                      :allow-images="owner"
+                      :thread="current"
+                      :download="
+                        canDownload
+                          ? { thread: current, turn: item.artifactTurn, id: item.id }
+                          : undefined
+                      "
+                      @picture="picture = $event"
+                      @copy="copy"
+                    />
+                    <button
+                      v-if="
+                        item.type === 'agentMessage' &&
+                        item.text &&
+                        !item.detail &&
+                        !item.questions?.length
+                      "
+                      aria-label="复制回复"
+                      class="copy-reply"
+                      @click="copy(item.text)"
+                    >
+                      <Check v-if="copying === item.text" /><Copy v-else />
+                    </button>
+                    <template v-if="item.toolImages && item.imageTurn && owner">
+                      <InlineImage
+                        v-for="n in item.toolImages"
+                        :key="n"
+                        :thread="current"
+                        :label="'查看工具图片' + (item.toolImages > 1 ? ' ' + n : '')"
+                        :picture="{ id: item.id, turn: item.imageTurn, name: '工具输出图片 ' + n, toolIndex: n - 1 }"
+                        @open="picture = $event"
+                      />
+                    </template>
+                    <InlineImage
+                      v-else-if="viewable(item)"
+                      :thread="current"
+                      :label="item.imageTurn ? '查看生成的图片' : undefined"
+                      :picture="item.imageTurn
+                        ? { id: item.id, turn: item.imageTurn, name: '生成的图片' }
+                        : localPicture(item.text!, item)"
+                      @open="picture = $event"
+                    />
+                    <details v-if="item.label && (!viewable(item) || item.toolImages)">
+                      <summary>
+                        {{ item.label }}<small>{{ activityStatus[item.status || ''] }}</small
+                        ><ChevronRight />
+                      </summary>
+                      <pre>{{ item.text || '更多信息可在电脑端查看。' }}</pre>
+                    </details>
+                    <details
+                      v-if="
+                        item.type === 'commandExecution' &&
+                        (!approval || item.status !== 'inProgress')
+                      "
+                    >
+                      <summary>
+                        <CircleCheck v-if="item.status === 'completed'" class="good" /><CircleSlash
+                          v-else-if="item.status === 'declined'"
+                        /><SquareTerminal v-else />{{
+                          item.status === 'completed'
+                            ? '已执行命令'
+                            : item.status === 'declined'
+                              ? '已拒绝命令'
+                              : item.status === 'inProgress'
+                                ? '正在执行命令'
+                                : '命令未完成'
+                        }}<ChevronRight />
+                      </summary>
+                      <pre>{{item.command}}<template v-if="item.aggregatedOutput">{{'\n'+item.aggregatedOutput}}</template></pre>
+                    </details>
+                    <details v-for="file in item.changes" :key="file.path">
+                      <summary>{{ file.path }}<ChevronRight /></summary>
+                      <FileDownload
+                        v-if="canDownload"
+                        label="下载当前文件"
+                        :source="{ path: file.path }"
+                      />
+                      <Diff :text="file.diff" />
+                    </details>
+                  </template>
+                  <button
+                    v-if="item.detail"
+                    class="expand-item"
+                    :disabled="!!fetching"
+                    @click="expand(item)"
+                  >
+                    {{
+                      fetching === item.id
+                        ? '正在读取…'
+                        : item.type === 'commandExecution'
+                          ? '加载完整命令和输出'
+                          : '加载完整内容'
+                    }}
+                  </button>
+                </div>
+              </component>
+            </article>
+            </WindowList>
+            <button v-if="hasNewer" class="earlier newer" :disabled="!!fetching" @click="earlier(true)">
+              {{ fetching === 'newer' ? '正在读取下一页…' : '加载较新的记录' }}
+            </button>
+            <p v-else-if="archived" class="caption">实时记录已更新，请回到最新消息。</p>
+            <div v-if="suggestions.length" class="suggestions" aria-label="快速回复">
+              <small>点选填入草稿</small>
+              <button
+                v-for="(value, i) in suggestions"
+                :key="i"
+                :disabled="busy"
+                @click="chooseSuggestion(value)"
+              >
+                {{ value }}
+              </button>
+            </div>
+            <details class="planSteps" v-if="data.plan?.length" :open="running">
+              <summary>
+                任务计划 · {{ data.plan.filter((p) => p.status === 'completed').length }} /
+                {{ data.plan.length }}<ChevronDown />
+              </summary>
+              <p v-for="(step, i) in data.plan" :key="i">
+                <CircleCheck v-if="step.status === 'completed'" class="good" /><span v-else>{{
+                  step.status === 'inProgress' ? '进行中' : '待办'
+                }}</span
+                >{{ step.step }}
+              </p>
+            </details>
+            <div v-if="running && !approval && !data.desktop" class="thinking"><i />{{ data.external ? '电脑正在处理 · 同步已保存的进度' : '正在处理' }}</div>
+            <p v-if="data.turns?.at(-1)?.status === 'interrupted'" class="caption">
+              这轮已中断，可以继续发送消息
+            </p>
+          </template>
+        </main>
+        <div v-if="(away || archived) && mode === 'chat' && data" class="jump">
+          <button aria-label="回到最新消息" @click="bottom"><ArrowDown /></button>
+        </div>
+        <footer>
+          <FileStatus />
+          <div v-if="receipt && !busy" class="receipt-bar" role="status">
+            <span>{{ receiptMessage || '消息回执待核对' }}</span>
+            <button :disabled="checking" @click="checkReceipt">查回执</button>
+            <button @click="dismissReceipt">我已核对</button>
+          </div>
+          <PromptQueue
+            v-if="data?.queue?.length"
+            :key="current"
+            :items="data.queue"
+            :native="data.queueMode === 'native'"
+            :more="!!data.queueMore"
+            :disabled="!online || busy"
+            :act="act"
+            @copy="copy"
+          />
+          <small v-if="data?.queueMode === 'unavailable'" class="queue-hint" role="status">
+            暂时无法读取 Codex 队列，排队已停用。请在电脑端核对待发消息。
+          </small>
+          <div role="status" class="message" v-if="error || notice">
+            {{ error || notice
+            }}<button aria-label="关闭提示" v-if="!error" @click="notice = ''"><X /></button>
+          </div>
+          <template v-if="optional">
+            <button v-if="collapsed" class="resume-questions" @click="collapsed = false">
+              <MessageCircleQuestion />{{ optional.questions.length }} 个问题待回答<ChevronRight />
+            </button>
+            <section v-show="!collapsed" class="approval">
+              <QuestionSteps
+                :key="optional.key"
+                :questions="optional.questions"
+                v-model="asyncAnswers"
+                :disabled="busy || !online"
+                :mcp="false"
+                optional
+                :continuation="!running"
+                @later="collapsed = true"
+                @submit="act('asyncAnswer')"
+              />
+            </section>
+          </template>
+          <section v-if="approval && data" class="approval" :key="approval.key">
+            <p v-if="data.approvals.length > 1">共 {{ data.approvals.length }} 项，请逐项处理。</p>
+            <QuestionSteps
+              v-if="asking && approval.questions?.length"
+              :key="approval.key"
+              :questions="approval.questions"
+              :mcp="approval.type === 'mcp'"
+              :target="approval.target"
+              :reason="approval.reason"
+              v-model="answers"
+              :disabled="busy || !online"
+              @submit="act('answer')"
+              @decline="act('decline')"
+            />
+            <template v-else>
+              <div class="decision">
+                <span><ShieldCheck /></span>{{ approvalTitle[approval.type] }}
+              </div>
+              <p v-if="approval.target">目标地址 · {{ approval.target }}</p>
+              <p v-if="approval.type === 'network'">同一目标的多个待处理连接可能会一并放行。</p>
+              <p>
+                {{
+                  approval.reason ||
+                  (approval.type === 'file'
+                    ? '请核对每处文件改动。'
+                    : approval.type === 'permission'
+                      ? '请检查权限范围，有效期至本轮结束。'
+                      : '请核对命令和执行目录。')
+                }}
+              </p>
+              <div class="code">
+                <div>
+                  <SquareTerminal />
+                  {{
+                    approval.type === 'file'
+                      ? 'Diff'
+                      : approval.type === 'permission'
+                        ? '本轮权限'
+                        : approval.type === 'network'
+                          ? '网络'
+                          : 'Shell'
+                  }}
+                  <button aria-label="复制命令" @click="copy(approval.command)">
+                    <Check v-if="copying === approval.command" /><Copy v-else />
+                  </button>
+                </div>
+                <Diff
+                  v-if="approval.type === 'file' && approval.command"
+                  :text="approval.command"
+                />
+                <pre v-else>{{ approval.command || '没有完整差异，请回电脑端审批。' }}</pre>
+                <details v-if="approval.cwd">
+                  <summary><Folder />{{ data.project }}<ChevronDown /></summary>
+                  <code>{{ approval.cwd }}</code>
+                </details>
+              </div>
+              <div class="actions">
+                <button :disabled="busy || !online" @click="act(approval.alternative)">
+                  {{ approval.alternative === 'cancel' ? '取消本轮' : '拒绝' }}</button><button
+                  class="primary"
+                  :disabled="busy || !online || !approval.command"
+                  @click="act('accept')"
+                >
+                  <Check />{{ approval.type === 'permission' ? '允许本轮' : '允许一次' }}
+                </button>
+              </div>
+            </template>
+          </section>
+          <p v-else-if="data?.desktop" class="readonly">
+            <LockKeyhole />有 {{ data.desktop }} 项请求需在原电脑处理。处理后会自动刷新。
+          </p>
+          <button
+            v-if="waiting && running && data?.writable && data.queueMode !== 'unavailable'"
+            class="queue-toggle"
+            @click="queueOpen = !queueOpen"
+          >
+            <X v-if="queueOpen" /><ListPlus v-else />{{
+              queueOpen ? '收起输入框' : '排队下一条提示词'
+            }}
+          </button>
+          <form
+            v-if="(data?.writable && !answering && (!waiting || queueOpen)) || mode === 'new'"
+            @submit.prevent="submit"
+          >
+            <div v-if="shared && canAttach" class="upload-progress">
+              <a class="native-action" v-if="shared < 0" href="/app/import-text">将分享的文字放入草稿</a>
+              <label v-else class="native-action">
+                导入分享的 {{ shared }} 个文件
+                <input hidden type="file" multiple accept="application/x-threadkite-import" @change="pickFiles" />
+              </label>
+              <a class="native-action" href="/app/discard-share">忽略</a>
+            </div>
+            <div class="draft-files" v-if="files.length">
+              <div v-for="(file, index) in files" :key="index" class="draft-file">
+                <FileText />
+                <div>
+                  <strong :title="file.name">{{ file.name }}</strong><small>{{
+                    sizeLabel(file.size)
+                  }}</small>
+                </div>
+                <button
+                  type="button"
+                  :aria-label="'移除 ' + file.name"
+                  :disabled="busy"
+                  @click="files = files.filter((_, i) => i !== index)"
+                >
+                  <X />
+                </button>
+              </div>
+            </div>
+            <div v-if="progress" role="status" class="upload-progress">
+              <span>{{ progress }}</span>
+              <button type="button" aria-label="暂停上传" @click="pauseUpload">暂停</button>
+              <button type="button" aria-label="取消上传" @click="cancelUpload">取消</button>
+            </div>
+            <div class="attachment" v-if="image">
+              <img :src="image" alt="截图草稿" /><button
+                type="button"
+                aria-label="移除截图"
+                @click="image = ''"
+              >
+                <X />
+              </button>
+            </div>
+            <textarea
+              v-model="draft"
+              ref="editor"
+              rows="1"
+              :disabled="busy"
+              :placeholder="
+                mode === 'new'
+                  ? '描述一个任务…'
+                  : running
+                    ? waiting
+                      ? '本轮完成后发送…'
+                      : '补充当前任务，或排到下一轮…'
+                    : '继续向 Codex 发送指令…'
+              "
+              aria-label="继续对话"
+              @paste="paste"
+              @keydown.meta.enter.prevent="submit"
+              @keydown.ctrl.enter.prevent="submit"
+            />
+            <div class="bar">
+              <template v-if="transfer && !waiting">
+                <button
+                  type="button"
+                  aria-label="添加文件"
+                  title="选择或拖入文件，每个最多 512 MiB"
+                  :disabled="busy"
+                  @click="filePicker?.click()"
+                >
+                  <Paperclip />
+                </button>
+                <input
+                  hidden
+                  multiple
+                  ref="filePicker"
+                  type="file"
+                  aria-label="选择附件"
+                  @change="pickFiles"
+                />
+              </template>
+              <Attachment v-if="!waiting" v-model="image" @error="(t) => (notice = t)" />
+              <button
+                v-if="!waiting && (!wide || !owner)"
+                type="button"
+                aria-label="网页预览"
+                @click="full('preview')"
+              >
+                <Globe />
+              </button>
+              <button
+                type="button"
+                v-if="!waiting && !(running && hasDraft)"
+                :disabled="running"
+                class="source"
+                aria-label="选择模型"
+                @click="details(true)"
+              >
+                {{ model || data?.model || '当前模型' }} {{ effort }}<ChevronDown />
+              </button>
+              <button
+                type="button"
+                v-if="!waiting && running && !hasDraft"
+                aria-label="中断任务"
+                class="send"
+                :disabled="!online || busy"
+                @click="act('interrupt')"
+              >
+                <Square />
+              </button>
+              <template v-else-if="running">
+                <button
+                  type="button"
+                  class="queue-button"
+                  :disabled="
+                    !online ||
+                    !!receipt ||
+                    busy ||
+                    !!image ||
+                    !!files.length ||
+                    !draft.trim() ||
+                    data?.queueMode === 'unavailable' ||
+                    data?.queueFull ||
+                    (data?.queue?.length || 0) >= 8
+                  "
+                  aria-label="加入队列"
+                  @click="waiting ? submit() : act('queue')"
+                >
+                  <ListPlus />{{ waiting ? '加入队列' : '排队' }}
+                </button>
+                <button
+                  v-if="!waiting"
+                  class="send steer"
+                  type="submit"
+                  aria-label="发送"
+                  :disabled="!online || busy || !!receipt || !hasDraft"
+                >
+                  补充<ArrowUp />
+                </button>
+                <small v-else>本轮成功后发送</small>
+              </template>
+              <button
+                v-else
+                aria-label="发送"
+                type="submit"
+                class="send"
+                :disabled="!online || busy || !!receipt || !hasDraft"
+              >
+                <ArrowUp />
+              </button>
+            </div>
+            <small class="queue-hint" v-if="running && (image || files.length)"
+              >附件仅支持立即补充</small
+            >
+            <small class="queue-hint" v-else-if="files.length && !progress"
+              >发送时上传到电脑，切换会话会清除未发送的附件。</small
+            >
+            <small
+              class="queue-hint"
+              v-else-if="running && (data?.queueFull || (data?.queue?.length || 0) >= 8)"
+              >队列已满，请先移除一条消息。</small
+            >
+            <small
+              class="queue-hint"
+              v-else-if="running && draft.trim() && data?.queueMode === 'native'"
+              >排队后将同步到 Codex 原生队列</small
+            >
+            <small
+              class="queue-hint"
+              v-else-if="running && draft.trim() && data?.queueMode === 'local'"
+              >当前版本使用代理队列，待发消息仅本机可见</small
+            >
+          </form>
+          <div v-else-if="data?.external && home.control" class="desktop-handoff">
+            <div><b>{{ running ? '任务在电脑独立窗口运行' : '原窗口仍占用会话' }}</b>
+              <small>{{ running ? '可查看已保存的进度。审批和发送请在电脑操作。' : '桌面仍持有会话。释放后可在这里接续。' }}</small>
+            </div>
+            <button @click="details()">如何接续</button>
+          </div>
+          <p v-else-if="data && !data.writable" class="readonly">
+            <LockKeyhole />{{ data.resumable ? '可在此继续原会话' : '只读模式 · 请在原设备上操作' }}<button
+              v-if="home.control"
+              :disabled="busy || !online"
+              @click="retry"
+            >
+              {{ data.resumable ? '接续原会话' : '重试接续' }}
+            </button>
+          </p>
+        </footer>
+      </div>
+      <dialog ref="sheet" @click.self="sheet?.close()" @close="renaming = false; cancelChecks()">
+        <section class="panel">
+          <div class="dialog-title">
+            <b>{{
+              creating ? '选择新会话的项目' : showModels ? '模型与思考强度' : '连接详情'
+            }}</b><button aria-label="关闭" @click="sheet?.close()">
+              <X />
+            </button>
+          </div>
+          <section v-if="data && !creating && !home.lab" class="session-source" aria-label="会话模型来源">
+            <div>{{ data.providerLoaded ? '当前会话提供方' : '会话记录的提供方' }}<strong>{{ provider }}</strong></div>
+            <div>会话模型<strong>{{ data.model || '未报告' }}</strong></div>
+            <small>默认登录变更后，旧会话可能沿用原配置。实际请求地址请在电脑端核对。</small>
+          </section>
+          <UsageCard
+            v-if="showAccount && !creating && owner && !home.lab"
+            @refresh="refresh(); showModels && details(true)"
+          />
+          <template v-if="creating">
+            <button
+              class="row"
+              v-for="p in home.projects"
+              :key="p.id"
+              @click="switchProject(p.id, true)"
+            >
+              <Folder />{{ p.name }}<ChevronRight />
+            </button>
+          </template>
+          <template v-else-if="showModels">
+            <label
+              >模型<select v-model="model" @change="effort = ''">
+                <option value="">跟随 Codex</option>
+                <option v-if="model && !models.some((m) => m.model === model)" :value="model">
+                  {{ model }}
+                </option>
+                <option v-for="m in models" :key="m.model" :value="m.model">
+                  {{ m.displayName || m.model }}
+                </option>
+              </select></label
+            >
+            <label
+              >思考强度<select v-model="effort">
+                <option value="">默认</option>
+                <option
+                  v-for="e in models.find((m) => m.model === model)?.supportedReasoningEfforts"
+                  :key="e.reasoningEffort"
+                >
+                  {{ e.reasoningEffort }}
+                </option>
+              </select></label
+            >
+            <p class="note">
+              {{
+                modelErr ||
+                '跟随 Codex 会沿用电脑端设置。已有会话的供应商可能与默认配置不同。'
+              }}
+            </p>
+            <button class="sync primary" @click="sheet?.close()">完成</button>
+          </template>
+          <template v-else>
+            <p>
+              <Laptop />{{ home.host }}<span>{{ status }}</span>
+            </p>
+            <p v-if="!overview">
+              <Folder />{{ folder }}<span v-if="data">当前页 {{ data.turns?.length || 0 }} 轮</span>
+            </p>
+            <TransferCenter v-if="transfer" :files="files" :progress="progress"
+              :ready="!!(canAttach && online && !receipt)" @pause="pauseUpload"
+              @cancel="cancelUpload" @send="sheet?.close(); submit()" />
+            <ConnectionHealth v-if="showAccount && owner && !home.lab" />
+            <div v-if="!home.lab && home.control && (data?.external || (!data && threads.some(t => t.external)))" class="handoff-help">
+              <b>独立窗口的任务只能查看进度</b>
+              <p>等电脑上的任务全部结束并保存工作。在 Mac 菜单栏选择「ThreadKite → 一键启用 Codex 共享」，按提示重开 Codex。</p>
+              <p>在共享窗口打开原对话，手机会自动接入。原窗口释放会话后，机主也可在手机点「接续原会话」。</p>
+              <p>想从原图标启动时也能接入，请在 ThreadKite 菜单勾选「重开 Codex 时自动连接」。已打开的独立窗口需要完全退出并重开一次。</p>
+            </div>
+            <p v-else-if="!home.lab && !owner" class="note">
+              {{ home.shared ? '已连接共享 App Server' : '由 ThreadKite 启动的 App Server' }} ·
+              {{ home.control ? '已开启审批监听' : '只读会话' }}
+            </p>
+            <p v-if="home.lab" class="note">
+              本机 Codex 连接到隔离的模拟中转。演练结束后，临时目录和对话会被清除。
+            </p>
+            <ProjectPicker
+              v-if="!wide"
+              :home="home"
+              :busy="busy"
+              :overview="overview"
+              @select="switchProject"
+            />
+            <template v-if="data?.writable && !home.lab">
+              <button v-if="!renaming" class="row" @click="startRename">
+                <PenSquare />重命名会话<ChevronRight />
+              </button>
+              <div v-else class="row">
+                <input
+                  maxlength="100"
+                  v-model="editingName"
+                  aria-label="会话名称"
+                  @keydown.enter="rename"
+                />
+                <button :disabled="busy || !editingName.trim()" @click="rename">保存</button>
+              </div>
+            </template>
+            <button v-if="home.device.role === 'operator'" class="row" @click="full('devices')">
+              <Smartphone />审批与通知<ChevronRight />
+            </button>
+            <template v-if="owner">
+              <button v-if="!overview" class="row" @click="full('preview')">
+                <Globe />网页预览<ChevronRight />
+              </button>
+              <button class="row" @click="full('devices')">
+                <Smartphone />设备与通知<ChevronRight />
+              </button>
+              <template v-if="!overview && !home.lab && home.project">
+                <button class="row" @click="full('files')">
+                  <Folder />项目文件<ChevronRight />
+                </button>
+                <button class="row" @click="full('git')">
+                  <GitBranch />Git 改动<ChevronRight />
+                </button>
+              </template>
+              <button class="row" v-if="!overview && home.terminal" @click="full('shell')">
+                <SquareTerminal />终端<ChevronRight />
+              </button>
+            </template>
+            <details>
+              <summary><Monitor />切换电脑<ChevronDown /></summary>
+              <div v-if="peers.length" class="fleet">
+                <h2>同组电脑</h2>
+                <a
+                  v-for="peer in peers"
+                  :key="peer.host"
+                  class="row"
+                  :href="peerURL(peer.host)"
+                  rel="noreferrer"
+                  ><Laptop /><span>{{ peer.host }}</span
+                  ><small :class="{ good: peer.online }">{{ peer.online ? '在线' : '离线' }}</small
+                  ><ChevronRight
+                /></a>
+              </div>
+              <p class="note">每台电脑独立配对。手动添加的站点仅保存在本机。</p>
+              <div class="row" v-for="h in hosts" :key="h">
+                <a :href="h" rel="noreferrer">{{ h }}</a><button
+                  aria-label="移除地址"
+                  @click="setHosts(h)"
+                >
+                  <X />
+                </button>
+              </div>
+              <div class="bar">
+                <input v-model="newHost" placeholder="https://desk.example.com" /><button
+                  aria-label="添加电脑"
+                  @click="setHosts()"
+                >
+                  <Plus />
+                </button>
+              </div>
+            </details>
+            <button class="sync" @click="refreshAndClose"><RefreshCw />刷新状态</button>
+          </template>
+        </section>
+      </dialog>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.native-action { color: var(--link); padding-block: 10px; display: inline-block; }
+</style>
