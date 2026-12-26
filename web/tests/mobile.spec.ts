@@ -300,8 +300,45 @@ test('纸鸢标识、主屏幕图标与已有安装标识', async ({ page, brows
       }, manifest.icons)
       expect(sizes.slice(0, 5)).toEqual([192, 512, 512, 180, 32])
       await fresh.screenshot({ path: info.outputPath('pair.png') })
+      await fresh.setViewportSize({ width: 320, height: 460 })
+      const guide = fresh.locator('.pair details')
+      await guide.locator('summary').click()
+      await expect(guide).toContainText('install-windows.ps1 pair')
+      await expect(guide).toContainText('install-linux.sh pair')
+      await expect(guide).toContainText('配对手机')
+      await expect(fresh.getByRole('heading', { name: 'ThreadKite' })).toBeInViewport()
+      const main = fresh.locator('main')
+      expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      await button(fresh, '连接电脑').scrollIntoViewIfNeeded()
+      await expect(button(fresh, '连接电脑')).toBeInViewport()
+      await fresh.screenshot({ path: info.outputPath('pair-guide.png') })
     } finally {
       await fresh.close()
     }
+  })
+})
+
+test('失效的新邀请不清除原配对，也不自动切回原设备', async ({ page }) => {
+  await lab(page, async () => {
+    const origin = new URL(page.url()).origin
+    const hasPair = () => page.evaluate(() => !!localStorage.getItem('tl.device'))
+    expect(await hasPair()).toBe(true)
+    await page.goto('about:blank')
+    // The lab does not issue this synthetic invitation. The server will return
+    // a real 403 with the revoked header for this ID, not the original device.
+    await page.goto(origin + '/#' + 'a'.repeat(32) + '.' + 'b'.repeat(64))
+    await expect(page.getByRole('alert')).toBeVisible()
+    expect(await hasPair()).toBe(true)
+    expect(new URL(page.url()).hash).toBe('')
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.getByRole('alert')).toContainText('邀请')
+    // Even a truncated link for the current device must not silently sign in.
+    const id = await page.evaluate(() => localStorage.getItem('tl.device')!.split('.')[0])
+    await page.getByLabel('配对链接').fill(origin + '/#' + id + '.abc')
+    await button(page, '连接电脑').click()
+    await expect(page.getByRole('alert')).toHaveText('请输入完整配对链接。')
+    await page.getByRole('link', { name: '使用原配对连接' }).click()
+    await expect(button(page, '允许一次')).toBeVisible()
+    expect(await hasPair()).toBe(true)
   })
 })

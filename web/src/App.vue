@@ -41,7 +41,7 @@ import UsageCard from './UsageCard.vue'
 import ConnectionHealth from './ConnectionHealth.vue'
 import QuestionSteps from './QuestionSteps.vue'
 import QuestionHistory from './QuestionHistory.vue'
-import { call, linked, nativeAndroid, type Model, type Summary } from './api'
+import { call, canResumePairing, linked, nativeAndroid, type Model, type Summary } from './api'
 import FileDownload from './FileDownload.vue'
 import FileStatus from './FileStatus.vue'
 import { sizeLabel, downloadStatus, recentTransfers } from './transfers'
@@ -723,7 +723,14 @@ const approvalTitle = {
           <p v-else>请返回应用设置重新配对，或升级 Android 客户端。</p>
         </template>
         <template v-else>
-          <p>扫描电脑上的二维码，或粘贴本站的配对链接。</p>
+          <p>扫描电脑上的二维码，或粘贴本站配对链接。</p>
+          <details>
+            <summary>在哪里获取配对链接？<ChevronDown /></summary>
+            <p>在电脑上生成一次性邀请，5 分钟内有效。请勿转发。</p>
+            <p><strong>Windows</strong> · 在安装包目录打开 PowerShell<code>.\install-windows.ps1 pair</code></p>
+            <p><strong>Linux</strong> · 在安装包目录运行<code>./install-linux.sh pair</code></p>
+            <p><strong>macOS</strong> · 在菜单栏打开 ThreadKite，选择「配对手机」。</p>
+          </details>
           <input
             v-model="pair"
             type="password"
@@ -736,6 +743,7 @@ const approvalTitle = {
             连接电脑
           </button>
           <p role="alert" v-if="error">{{ error }}</p>
+          <a v-if="error && canResumePairing()" class="native-action" href="/">使用原配对连接</a>
         </template>
       </section>
     </main>

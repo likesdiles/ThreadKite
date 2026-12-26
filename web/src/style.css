@@ -628,14 +628,35 @@ button.primary,
   color: white;
 }
 .pair {
+  min-height: min-content;
+  padding-top: 16px;
   width: min(100%, 360px);
   margin: auto;
   justify-items: stretch;
   text-align: center;
   line-height: 1.6;
 }
-.pair svg {
+.pair .logo {
   margin: auto;
+}
+.pair details {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pair summary {
+  color: var(--link);
+  justify-content: center;
+}
+.pair details[open] svg {
+  transform: rotate(180deg);
+}
+.pair details p + p {
+  margin-top: 10px;
+}
+.pair details code {
+  display: block;
+  color: var(--ink);
+  user-select: all;
 }
 .pair .sync {
   margin-top: 0;
