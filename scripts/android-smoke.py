@@ -141,7 +141,14 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         tap("使用新邀请重新配对")
         pair(root / "replacement")
         tap("打开会话")
-        locate("添加文件")
+        # WebView's accessibility subtree can disappear after re-creation.
+        # Confirm an authenticated API response for the replacement credential.
+        for _ in range(90):
+            if (root / "reconnected").exists():
+                break
+            time.sleep(.5)
+        else:
+            raise RuntimeError("No authenticated reply after pairing")
         print("Android smoke passed")
     finally:
         if port:

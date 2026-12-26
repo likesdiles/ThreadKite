@@ -425,15 +425,7 @@ func (g *grant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !g.Public && r.Method == "GET" && strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/html") && res.Header.Get("Content-Encoding") == "" && res.StatusCode == 200 {
-			// Keep the authenticated page and its selection tool in one response.
-			// Some embedded browsers omit the preview cookie on script requests.
-			// Where a project specifies CSP, preserve its external script policy.
-			script := `<script src="/.threadline/pick.js"></script>`
-			if res.Header.Get("Content-Security-Policy") == "" {
-				parent, _ := json.Marshal(g.parent)
-				script = fmt.Sprintf("<script>(%s)(%s)</script>", picker, parent)
-			}
-			res.Body = &tail{Reader: io.MultiReader(res.Body, strings.NewReader(script)), Closer: res.Body}
+			res.Body = &tail{Reader: io.MultiReader(res.Body, strings.NewReader(`<script src="/.threadline/pick.js"></script>`)), Closer: res.Body}
 			res.Header.Del("Content-Length")
 			res.Header.Del("ETag")
 			res.ContentLength = -1

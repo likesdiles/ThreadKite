@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -336,5 +337,21 @@ func main() {
 			}
 		}
 	}()
-	http.Serve(ln, app.Handler(web.Static(os.DirFS(os.Args[1]))))
+	handler := app.Handler(web.Static(os.DirFS(os.Args[1])))
+	http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scenario() == "history-native-revoke" && strings.HasPrefix(r.URL.Path, "/api/link/") && store.Active(strings.TrimPrefix(r.URL.Path, "/api/link/")) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			for name, vals := range rec.Header() {
+				w.Header()[name] = vals
+			}
+			w.WriteHeader(rec.Code)
+			w.Write(rec.Body.Bytes())
+			if rec.Code == 200 && rec.Body.Len() > 0 {
+				check(os.WriteFile("reconnected", []byte("ok"), 0600))
+			}
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 }

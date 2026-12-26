@@ -27,7 +27,7 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
       '-days',
       '1',
       '-subj',
-      '/CN=desk.threadline.test',
+      '/CN=desk.threadline.example.com',
     ],
     { stdio: 'ignore' },
   )
@@ -38,7 +38,7 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
   const port = qa ? Number(process.env.TL_QA_PORT) : (portPicker.address() as { port: number }).port
   portPicker.close()
   await once(portPicker, 'close')
-  const origin = 'https://desk.threadline.test:' + port
+  const origin = 'https://desk.threadline.example.com:' + port
   const { proxy, proxyPort } = await localTLSProxy(port)
   const browser = await playwright[browserName].launch({
     proxy: { server: 'http://127.0.0.1:' + proxyPort },
@@ -60,10 +60,10 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
       },
     )
   }
-  const app = start(origin, 'view.threadline.test', '.env')
-  const otherOrigin = 'https://dev.threadline.test:' + port
+  const app = start(origin, 'view.threadline.example.com', '.env')
+  const otherOrigin = 'https://dev.threadline.example.com:' + port
   const other = qa
-    ? start(otherOrigin, 'second.threadline.test', 'private/dev.threadline.test.env')
+    ? start(otherOrigin, 'second.threadline.example.com', 'private/dev.threadline.example.com.env')
     : undefined
   try {
     let url = ''
@@ -80,7 +80,7 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     })
     // Never log the preview URL or the invite, even on a failed hosted run.
     const loads: string[] = []
-    const previewHost = (url: string) => new URL(url).hostname.endsWith('.view.threadline.test')
+    const previewHost = (url: string) => new URL(url).hostname.endsWith('.view.threadline.example.com')
     page.on('response', r => {
       if (!previewHost(r.url())) return
       const kind = ['pick.js', 'setup.js', 'assets.js'].find(name => new URL(r.url()).pathname === '/.threadline/' + name)
@@ -120,8 +120,8 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     await button('连接详情').click()
     if (qa) {
       await page.getByText('切换电脑').click()
-      await expect(page.getByRole('link', { name: /dev.threadline.test.*在线/ })).toBeVisible()
-      await expect(page.getByText(/third.threadline.test/)).toHaveCount(0)
+      await expect(page.getByRole('link', { name: /dev.threadline.example.com.*在线/ })).toBeVisible()
+      await expect(page.getByText(/third.threadline.example.com/)).toHaveCount(0)
       await page.getByText('切换电脑').click()
     }
     await button('网页预览').click()

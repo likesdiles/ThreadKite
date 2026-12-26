@@ -50,7 +50,7 @@ function downloadName(browser: string, name: string) {
   return browser === 'webkit' && process.platform === 'linux' ? name.replaceAll(' ', '_') : name
 }
 const qa = process.env.TL_QA_DIR
-const relayOrigin = 'https://desk.threadline.test:' + process.env.TL_QA_PORT
+const relayOrigin = 'https://desk.threadline.example.com:' + process.env.TL_QA_PORT
 if (qa) {
   test.use({
     ignoreHTTPSErrors: true,

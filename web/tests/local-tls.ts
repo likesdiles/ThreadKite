@@ -3,13 +3,15 @@ import { connect } from 'node:net'
 import { createServer as proxyServer } from 'node:http'
 
 export async function localTLSProxy(port: number) {
+  // Use reserved example.com names. WebKitGTK treats .test subdomains as
+  // different sites and drops the private iframe cookie.
   // Resolve only the fixture hosts, even on machines with VPN DNS.
   const proxy = proxyServer()
   proxy.on('connect', (req, downstream, head) => {
     const target = req.url || ''
     if (
       !target.endsWith(':' + port) ||
-      !/^([a-f0-9]{32}\.view|desk|dev)\.threadline\.test:\d+$/.test(target)
+      !/^([a-f0-9]{32}\.view|desk|dev)\.threadline\.example\.com:\d+$/.test(target)
     ) {
       downstream.destroy()
       return
