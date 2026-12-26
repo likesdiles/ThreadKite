@@ -1,28 +1,188 @@
 # ThreadKite
 
-[中文](README.md) · [Latest release](https://github.com/likesdiles/ThreadKite/releases/latest) · [Contributing](CONTRIBUTING.en.md)
+[简体中文](README.md) · [Download](https://github.com/likesdiles/ThreadKite/releases/latest) · [Release notes](CHANGELOG.md) · [Contributing](CONTRIBUTING.en.md)
 
-Use your phone to review Codex requests, continue conversations, transfer files and preview a local web app. Your computer runs Codex and keeps its existing provider credentials. ThreadKite provides a macOS menu app, Linux and Windows agents, a mobile web interface and an Android client.
+[![Latest release](https://img.shields.io/github/v/release/likesdiles/ThreadKite)](https://github.com/likesdiles/ThreadKite/releases/latest)
+[![Build and tests](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml)
+[![License](https://img.shields.io/github/license/likesdiles/ThreadKite)](LICENSE)
 
-## Connect
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/threadkite/horizontal-dark.svg">
+    <img src="brand/threadkite/horizontal-light.svg" width="360" alt="ThreadKite">
+  </picture>
+</p>
 
-1. Install the matching desktop package and verify its SHA-256 file. Keep Codex running under your own account. Start with a private project you control.
-2. Choose a trusted HTTPS endpoint. For a private network or your own relay, see the [deployment guide in Chinese](docs/deploy.md). No public relay account is included.
-3. Create a short-lived invitation on the computer. On Android 9 or later, install the signed APK and scan the code. Check the hostname before pairing. A browser can also open the invitation.
-4. Enable background notifications per computer. Open the sound settings to test individual categories. Keep parallel external delivery enabled for critical work. Optional Android-first delivery delays approvals for one minute and questions for two minutes while an owner phone is available.
+**ThreadKite is a self-hosted web workspace for Codex.** Run Codex on Windows, macOS or Linux. Pick up a conversation from a browser on your phone, tablet or another computer. The optional Android app can notify you when a command needs approval or Codex has a question.
 
-[Watch the Android notification demo](docs/screens/android-demo.mp4) · [Deployment, privacy and recovery](docs/operations.en.md) · [Android guide in Chinese](docs/android.md)
+Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway compatible with Codex**. Your computer runs the tools, keeps the project files and connects to the model provider. Pair a device without copying provider credentials to it.
 
-![Mobile conversation](docs/screens/mobile-markdown.png)
+[Web workspace](#web-workspace) · [Accounts and API gateways](#accounts-and-api-gateways) · [Windows](#windows-10-and-11) · [macOS](#macos) · [Linux](#linux) · [Pair a device](#pair-a-device) · [Android](#android-and-notifications)
 
-## Access and updates
+## Web workspace
 
-Owner access includes control of the workstation. Only pair trusted devices. Use separate workers for unrelated users. Never put invitations, webhook URLs, signing keys, private projects or diagnostic archives in public issues. Review the [security policy](SECURITY.md).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/desktop-dark.png">
+  <img src="docs/screens/desktop.png" width="100%" alt="Desktop browser showing the project selector and pinned threads on the left, with a Codex reply, code block and message composer on the right">
+</picture>
 
-Install upgrades over the existing app. Check the [Android certificate fingerprint](android/release-cert.sha256) and the release checksums. The mobile workspace updates with your computer. Native features require the corresponding APK. Android always asks for confirmation before installation through the in-app updater.
+**Desktop browser.** Search and filter conversations in the sidebar while keeping your current thread and draft open. Review code, drag in attachments and download files that Codex produces. The host serves the web app, so there is no separate frontend to deploy.
 
-## Community
+<p align="center">
+  <img src="docs/screens/overview.png" width="30%" alt="Mobile web view with pinned and running tasks across two projects">
+  <img src="docs/screens/approval.png" width="30%" alt="A shell command awaiting approval with options to cancel the turn or allow it once">
+  <img src="docs/screens/preview.png" width="30%" alt="Selecting a button on a development site and adding feedback to a draft">
+</p>
 
-ThreadKite is shared and discussed in the [LINUX DO community](https://linux.do). Thanks to community members for their feedback and suggestions. Issues and pull requests on GitHub are also welcome.
+**Mobile browser.** From left to right, find a running task, review its proposed command and select an element on a local development site to send feedback. Screenshots show the Chinese interface with sample projects and simulated conversations.
 
-Released under the [Apache License 2.0](LICENSE).
+| While away from the computer | What you can do |
+| --- | --- |
+| A task is still running | Check progress, add instructions or interrupt the turn. On supported Codex versions you can edit and reorder queued prompts |
+| Codex needs input | Review approval requests, answer questions and fill out supported MCP forms. An unanswered question can remain open after the turn ends |
+| A change is ready | Browse authorized files, inspect images and Mermaid diagrams, or download an artifact |
+| A local website needs review | Preview an allowed HTTP port, select an element or mark a screenshot, then review the draft before sending it |
+| Several projects are active | On hosts with multiple projects, filter recent and pinned conversations by project or task status |
+
+## Accounts and API gateways
+
+First check that Codex can complete a conversation on the host under the same operating system account that will run ThreadKite.
+
+| How Codex connects | Configuration and usage |
+| --- | --- |
+| Official ChatGPT sign-in | Sign in to Codex with ChatGPT. Owners can see five-hour and weekly limits when reported by Codex |
+| OpenAI API key | Keep the API key configured in Codex. Check API billing and usage in your provider account |
+| Third-party API gateway or self-hosted model proxy | Configure the custom provider, base URL and authentication in Codex on the host. Test the models and tools you need against that gateway |
+
+<p align="center">
+  <img src="docs/screens/codex-usage.png" width="34%" alt="Example ChatGPT usage card with five-hour and weekly limits">
+  <img src="docs/screens/codex-auth.png" width="34%" alt="A custom provider and model for the current thread, above the default Codex authentication setting">
+</p>
+
+The left image shows sample ChatGPT limits. The right image shows a custom provider. Select the model name next to the composer to compare the thread's provider with the host's default sign-in. An older thread may retain a previous provider. Codex supplies these labels. They cannot establish which upstream server handled an individual request.
+
+**The API gateway and the ThreadKite relay have separate jobs.** Codex uses the gateway for model requests. A ThreadKite relay connects your devices to the host across networks. You can use an API gateway on a local network, or use a self-hosted relay with official ChatGPT sign-in. Only enter a ThreadKite pairing invitation on the remote device.
+
+## Downloads
+
+Choose the archive for the computer that runs Codex. The links below cover [ThreadKite 0.9.0 and Android 0.6.0](https://github.com/likesdiles/ThreadKite/releases/tag/v0.9.0). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
+
+| Device | Download | What runs there |
+| --- | --- | --- |
+| Windows 10 / 11 | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-windows-arm64.zip) | Per-user scheduled task with Codex CLI |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
+| Desktop, iPhone, iPad or Android browser | Open your pairing link | Responsive web workspace served by the host |
+| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/ThreadKite-android-0.6.0.apk) | Web workspace plus native notifications, file handling and app lock |
+
+Download the matching `.sha256` file. On Windows compare the result of `Get-FileHash .\threadkite-0.9.0-windows-amd64.zip -Algorithm SHA256` with the checksum, substituting your filename. On macOS use `shasum -a 256 -c threadkite-darwin-arm64.tar.gz.sha256`. On Linux use `sha256sum -c` with your checksum file.
+
+These desktop builds are previews. The Mac app is ad hoc signed and has no Apple notarization. The Windows executables have no Authenticode signature. Verify the source and checksum before running them.
+
+## Set up a host
+
+### Windows 10 and 11
+
+You can run the entire host on Windows. Install and configure Codex CLI under your regular Windows account. Extract the ZIP and open PowerShell in the directory containing `threadline.exe`.
+
+```powershell
+codex --version
+.\install-windows.ps1
+```
+
+1. Enter the full path to the project you want to authorize.
+2. Leave **Station file** empty for a trusted LAN, or enter the path to your private [relay configuration](#access-across-networks).
+3. Specify local preview ports such as `5173,8080`, or press Enter to skip previews. Windows requires an explicit port list.
+4. The installer checks compatibility, registers a task at logon and starts it immediately. Use the printed invitation to [pair a device](#pair-a-device).
+
+Run `.\install-windows.ps1 pair` for a new invitation or `.\install-windows.ps1 check` to test compatibility. The `stop` option disables the task and `start` enables it again. Keep the profile under `%APPDATA%\Threadline\Resident` private. The agent starts its own Codex server. A running task in a separate process cannot be taken over mid-turn.
+
+### macOS
+
+Keep the extracted folder intact. Run `Install.command`, open ThreadKite from your user Applications folder and choose the projects to share. Select LAN or a configured relay, then enable pairing. The menu app can start at login and keep the computer awake during tasks.
+
+![Mac control panel with example projects, connection options and a pairing button](docs/screens/mac-control.png)
+
+The official desktop integration uses an experimental shared interface. Check compatibility first. If an independent desktop process owns the thread, let the turn finish and save your work before following the prompt to reopen the shared desktop. See the [desktop integration guide in Chinese](docs/native.md).
+
+### Linux
+
+Use a regular account with Codex CLI and a working `systemctl --user` session. From the extracted directory run the installer without sudo.
+
+```sh
+codex --version
+./install-linux.sh
+```
+
+Choose a project, station file and optional preview ports. If an official shared socket is available you can opt into it. Otherwise the service starts its own Codex server. Use `./install-linux.sh pair` to generate a new invitation. The installer also supports `check`, `stop` and `start`. Inspect logs with `journalctl --user -u threadline.service`.
+
+## Pair a device
+
+1. Keep the host signed in, awake and online. On a trusted LAN, allow local access to TCP 8787. Transfer only the public `Threadline-LAN.cer` certificate to your other device through a trusted channel. Verify its SHA-256 fingerprint against the host before trusting it. Never transfer the private key.
+2. Generate a fresh invitation on the computer. Check the HTTPS hostname and open the link in your chosen browser, or scan the QR code in the Android app. Each invitation expires after five minutes and works only once.
+3. Bookmark the site home page after pairing. Each browser profile and native app pairs separately. Clearing site data can remove a browser's pairing.
+
+For iPhone and iPad, open the site in Safari. Add it to the Home Screen and grant notification permission for background Web Push on iOS or iPadOS 16.4 or later. The native Android app requires a certificate trusted by the system. A manually installed user CA may only work in a browser.
+
+### Access across networks
+
+Use a Linux server you control with Docker, Compose v2, OpenSSL and available ports. Point `desk.example.com` and `*.view.example.com` at the server, replacing the example domain with yours. Allow inbound TCP 80 and 443. Keep UDP 443 available for the bundled Caddy configuration. If you already run a reverse proxy, review [deployment options](docs/deploy.md) before changing it.
+
+On macOS, `Deploy.command` can deploy the relay over SSH and import the private site configuration. For any host platform, you can instead run these commands from the full source tree on the Linux server. The first displays the DNS plan. The second creates credentials and starts the services.
+
+```sh
+./deploy/setup.sh example.com --plan
+./deploy/setup.sh example.com
+```
+
+Securely copy `deploy/.env` to a private file outside the shared project on the host. Restrict access to your user account. Supply that path at the Windows or Linux installer's station prompt, or import it in the Mac app. The host makes an outbound connection to the relay. Never expose the Codex control socket to the internet.
+
+## Android and notifications
+
+Install the [signed APK](https://github.com/likesdiles/ThreadKite/releases/latest/download/ThreadKite-android.apk) and scan or paste your HTTPS invitation. Enable background reception for each computer and grant notification permission. Run the built-in test, then check the notification category, volume, vibration and battery restrictions.
+
+<p align="center">
+  <img src="docs/screens/android-sound-050.png" width="31%" alt="Separate Android sound and vibration tests for each notification category">
+  <img src="docs/screens/android-schedule-050.png" width="31%" alt="Repeat alerts and quiet hours in Android settings">
+</p>
+
+[Watch the short Android demo](docs/screens/android-demo.mp4) · [English operations guide](docs/operations.en.md) · [Detailed Android guide in Chinese](docs/android.md)
+
+- **Smart** reduces idle traffic when the screen turns off. **Real-time** retries more frequently. **Battery saver** can wait up to five minutes after repeated failures. Incoming events can end a wait early.
+- Android maintains its own connection without Google FCM. Network changes, force-stop, Do Not Disturb and vendor battery controls can affect delivery. After a temporary refusal, check the clocks and proxy. A confirmed revocation requires a new invitation.
+- Browser Web Push depends on the browser and its push service. External channels include Telegram, email, webhooks, DingTalk, Feishu, ntfy and Gotify. Enabled channels run in parallel by default.
+- Optional Android-first delivery waits up to 60 seconds for an approval and 120 seconds for a question before external fallback while an owner device is available. Keep parallel delivery for critical work.
+
+## Security and updates
+
+Pair only trusted devices. Choose the smallest project scope and role needed. Full terminal access grants the rights of the host account. Use separate workers for unrelated users. Revoke lost devices on the host. Changing the Codex account does not revoke existing pairings.
+
+Control requests use device-specific encryption over HTTPS. Trust the server delivering the web app. A relay can observe timing and traffic sizes, and the HTTPS endpoint can see preview traffic. Public preview links grant access to the selected development service, including its exposed APIs. Revoke them when finished.
+
+Finish transfers before an upgrade. Preserve the profile and pairing database. On Windows and Linux stop the service with the old installer and run the new one. The Mac installer retains `previous.app`. Install Android updates over the existing app after checking the [signing certificate](android/release-cert.sha256). The web interface updates with the host. Native features require the corresponding APK.
+
+See [deployment, privacy and recovery](docs/operations.en.md) and the [security policy](SECURITY.md). Keep pairing links, credentials, private projects and unreviewed diagnostics out of public issues.
+
+## Try it locally and contribute
+
+Use Go 1.26 or later, Node.js 24, npm and a compatible Codex CLI. Run the following from the repository root.
+
+```sh
+npm --prefix web ci --ignore-scripts
+make lab
+```
+
+Open the printed loopback URL on the same computer. The lab uses a temporary project, the CLI and a simulated model. Stop it before running the test suite.
+
+```sh
+(cd web && npx playwright install chromium webkit)
+make verify
+```
+
+See [Contributing](CONTRIBUTING.en.md) for Android, macOS and relay tests. The [0.9.0 release workflow](https://github.com/likesdiles/ThreadKite/actions/runs/51964080413) covers signed Android upgrades on API 28–36, Mac packaging and x64 startup checks on Windows and Linux. ARM64 Windows and Linux binaries were cross-compiled. Real-device battery life and notification delivery depend on the device and network.
+
+## Community and license
+
+Thanks to the [LINUX DO community](https://linux.do) for feedback and suggestions. Issues and pull requests are welcome.
+
+ThreadKite is an independent project released under the [Apache License 2.0](LICENSE). It is unaffiliated with OpenAI. Product names belong to their respective owners.
