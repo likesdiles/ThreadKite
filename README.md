@@ -13,19 +13,49 @@
   </picture>
 </p>
 
-<p align="center">在手机上继续电脑里的 Codex 会话，处理审批，查看产物，预览本地网页。</p>
+**ThreadKite 是自托管的 Codex 远程工作台。** 在 Windows、macOS 或 Linux 上运行 Codex，用手机、平板或另一台电脑的浏览器接着工作。Android 还可以安装原生客户端，锁屏后接收审批和提问提醒。
+
+电脑上可使用 **ChatGPT 官方账号、OpenAI API Key 或兼容 Codex 的第三方 API 中转站**。模型请求由电脑上的 Codex 发出，手机只需配对。
+
+[下载最新版](https://github.com/likesdiles/ThreadKite/releases/latest) · [Windows 快速开始](#windows-快速开始) · [macOS 和 Linux](#macos-和-linux) · [Web 工作台](#web-工作台) · [账号与中转站](#账号与中转站) · [安卓客户端](#安卓客户端)
+
+## Web 工作台
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/desktop-dark.png">
+  <img src="docs/screens/desktop.png" width="100%" alt="桌面浏览器中的 ThreadKite，左侧按项目搜索、置顶和筛选会话，右侧显示当前对话、代码和输入框">
+</picture>
+
+**电脑浏览器**可以在左侧搜索项目和会话，在右侧查看代码、继续对话或拖入附件。切换筛选条件时，当前对话和草稿会保留。宽屏、平板和手机使用同一个站点，无需另外部署前端。
 
 <p align="center">
-  开源自托管 · macOS 原生控制窗口 · 手机 Web · Android 通用客户端
+  <img src="docs/screens/overview.png" width="30%" alt="手机浏览器按项目筛选最近会话和进行中的任务">
+  <img src="docs/screens/approval.png" width="30%" alt="在手机浏览器检查待执行的命令并选择是否允许">
+  <img src="docs/screens/preview.png" width="30%" alt="预览电脑上的网页，选中按钮后将修改意见放入对话草稿">
 </p>
 
-ThreadKite 为你电脑上的 Codex 提供远程工作台。手机和远程浏览器可以连接同一套共享服务，继续对话、补充任务、回答问题、下载文件，并把网页中的点选反馈带回原会话。
+**手机浏览器**也能处理完整流程。上图从左到右依次是筛选进行中的任务、审批命令、点选网页元素并把修改意见放进草稿。截图来自隔离演练环境。
 
-电脑继续使用自己的 ChatGPT 登录、API Key 或自定义供应商配置。手机无需填写模型密钥。每位用户使用自己的项目、站点和配对，默认不连接项目方的公共中继。
+1. 在运行 Codex 的电脑上授权项目，生成一次性配对邀请。
+2. 在目标浏览器打开邀请链接或扫码，核对 HTTPS 站点和电脑名称。每个设备或浏览器单独配对，邀请五分钟内有效。
+3. 配对后收藏站点首页，日常使用直接打开首页。iPhone 和 iPad 可通过 Safari 添加到主屏幕。后台 Web Push 需要 iOS / iPadOS 16.4+ 和通知权限。
 
-[一键部署](#一键部署) · [局域网使用](#局域网使用) · [安卓客户端](#安卓客户端) · [通知](#通知) · [常见问题](#常见问题) · [开发与构建](#开发与构建)
+## 账号与中转站
 
-> 当前为预览版本。macOS 官方桌面接入依赖实验性共享接口，需要通过客户端兼容性检测。已在独立进程中运行的任务无法直接迁移，请保存工作并按提示接入共享服务。具体版本与验证边界见[验证记录](docs/verification.md)和[原生接入说明](docs/native.md)。
+| 电脑上的 Codex 怎么接入模型 | 在 ThreadKite 中怎么用 |
+| --- | --- |
+| ChatGPT 官方账号 | 在电脑上登录 ChatGPT 并确认 Codex 能对话。机主可查看 Codex 提供的五小时和每周额度 |
+| OpenAI API Key | 沿用电脑端的 API Key 配置，费用和用量在 API 账户查看 |
+| 第三方 API 中转站或自建网关 | 在电脑端 Codex 配置自定义提供方、接口地址和认证，先测试一次对话。可用模型和工具取决于网关对 Codex 协议的支持 |
+
+<p align="center">
+  <img src="docs/screens/codex-usage.png" width="34%" alt="官方 ChatGPT 账号的模拟额度和提醒设置">
+  <img src="docs/screens/codex-auth.png" width="34%" alt="自定义提供方示例，分别显示当前会话提供方、会话模型和 Codex 默认认证">
+</p>
+
+左图为官方账号的示例额度，右图为自定义提供方。点击输入框旁的模型名，可分别查看当前会话提供方和电脑默认认证。旧会话可能沿用原提供方。API Key 和中转站的余额请到相应服务查看。
+
+**两个地址各有用途。** 模型中转站的地址填在电脑的 Codex 配置里。ThreadKite 自托管中继负责让浏览器或安卓客户端跨网连接电脑，配对时使用它的 HTTPS 站点。两者可独立选择，同一局域网内使用 ThreadKite 也可以继续通过中转站调用模型。请勿把模型密钥、登录文件或中继密钥粘贴进配对框。
 
 ## 可以做什么
 
@@ -33,20 +63,14 @@ ThreadKite 为你电脑上的 Codex 提供远程工作台。手机和远程浏�
 | --- | --- |
 | 继续原会话 | 查看历史，在已接入的会话里继续对话、审批、补充和中断任务 |
 | 提示词队列 | 在兼容的 Codex 共享服务上使用原生队列，查看、编辑和调整待发消息 |
-| 回答问题 | 逐题选择选项或输入回答，支持受支持的 MCP 表单 |
+| 回答问题 | 逐题选择选项或输入回答，填写兼容的 MCP 表单 |
 | 管理多个项目 | 汇总置顶与最近会话，切换项目查看该项目的全部未归档会话 |
 | 传送文件 | 浏览器可拖放文件，安卓可多选附件，传到工作电脑后交给 Codex，远程下载产物 |
 | 查看图片与图表 | 对话内显示图片和 Mermaid，支持放大、查看原图和导出 PNG |
 | 预览本地网站 | 选择开发端口，转发网页与 WebSocket，点选元素或圈选截图后放入草稿 |
 | 及时处理任务 | 接收待审批、待回答、任务失败和任务结束通知 |
 | 查看官方额度 | ChatGPT 登录时查看五小时与每周窗口，以及可用的额度提醒 |
-| 保持后台连接 | Mac 菜单栏常驻，可选登录启动和任务期间防睡眠 |
-
-<p>
-  <img src="docs/screens/mobile-markdown.png" width="245" alt="手机查看 Markdown 对话">
-  <img src="docs/screens/mobile-prompts.png" width="245" alt="任务运行中编辑待发提示词">
-  <img src="docs/screens/preview.png" width="245" alt="手机预览本地网页并点选反馈">
-</p>
+| 保持后台连接 | Windows 登录计划任务、Linux 用户服务、Mac 菜单栏常驻。Mac 可在任务期间防止自动睡眠 |
 
 ## 下载与平台支持
 
@@ -54,14 +78,15 @@ ThreadKite 为你电脑上的 Codex 提供远程工作台。手机和远程浏�
 
 [版本记录与回滚](CHANGELOG.md) · [贡献指南](https://github.com/likesdiles/ThreadKite/blob/main/CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
 
-| 使用设备 | 安装方式 | 要求 |
+下表提供 [ThreadKite 0.9.0 和 Android 0.6.0](https://github.com/likesdiles/ThreadKite/releases/tag/v0.9.0) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
+
+| 平台 | 下载或入口 | 运行方式 |
 | --- | --- | --- |
-| Mac | 解压 Mac 包，运行 `Install.command` | Apple Silicon，macOS 13+，兼容的官方 Codex 桌面客户端 |
-| Android | 安装统一的正式签名 APK | Android 9+，建议更新系统 WebView |
-| iPhone / iPad | 浏览器打开自己的 HTTPS 站点 | 无需专用 App，后台 Web Push 需 iOS / iPadOS 16.4+ 并添加到主屏幕 |
-| Windows | 运行包内的 `install-windows.ps1` | Windows 10 / 11，本机 Codex CLI |
-| Linux | 运行包内的 `install-linux.sh` | 本机 Codex CLI、`systemctl --user` |
-| 其他电脑 | 浏览器打开已部署站点 | 首次使用需独立配对 |
+| Windows 10 / 11 | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-windows-amd64.zip) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-windows-arm64.zip) | 本机 Codex CLI，当前用户的登录计划任务 |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-darwin-arm64.tar.gz) | 原生菜单栏应用，接入兼容的官方 Codex 桌面客户端 |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-linux-arm64.tar.gz) | 本机 Codex CLI 和 `systemctl --user` |
+| Web | [浏览器配对步骤](#web-工作台) | 电脑、平板、iPhone 和安卓手机均可打开自己的 HTTPS 站点 |
+| Android 9+ | [正式签名 APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/ThreadKite-android-0.6.0.apk) | 原生后台通知、文件选择和应用锁，建议更新系统 WebView |
 
 普通用户使用预编译 Mac 包，无需安装 Go、Node.js 或单独的 Codex CLI。Mac 包含官方桌面内置 CLI 的接入逻辑。
 
@@ -69,9 +94,33 @@ ThreadKite 为你电脑上的 Codex 提供远程工作台。手机和远程浏�
 
 Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的完整目录结构。跨网部署会读取应用内的部署资源。
 
+## Windows 快速开始
+
+Windows 10 / 11 可以直接作为运行 Codex 的工作电脑，无需 Mac。当前版本使用 Codex CLI 和当前用户的登录计划任务。先在日常使用的 Windows 账号下安装 Codex CLI，确认能完成一次对话。
+
+1. 从[下载表](#下载与平台支持)选择 x64 或 ARM64 的 ZIP 包，核对 SHA-256 后解压。
+2. 在含有 `threadline.exe` 的目录打开 PowerShell，执行以下命令。
+
+```powershell
+codex --version
+.\install-windows.ps1
+```
+
+接下来按提示完成配置。
+
+1. 输入允许访问的项目目录。站点文件一栏留空可使用局域网，跨网访问则输入[自托管中继](docs/deploy.md#自托管中继)生成的私有站点文件路径。要预览网页时，填写明确允许的开发端口，例如 `5173,8080`。
+2. 安装器会创建当前用户的计划任务并立即启动服务。局域网首次连接先[核对证书](#局域网使用)，再在浏览器打开输出的邀请链接。安装了安卓客户端也可以粘贴邀请链接配对。
+
+再配对用 `.\install-windows.ps1 pair`，检查 Codex 兼容性用 `.\install-windows.ps1 check`。停止并禁用登录启动用 `stop`，恢复用 `start`。Windows 版启动专用 Codex 服务，无法直接接管其他独立进程中正在运行的任务。
+
+## macOS 和 Linux
+
+- **macOS 13+，Apple Silicon**。解压后双击 `Install.command`，打开 ThreadKite，选择项目和连接方式。可先用[局域网](#局域网使用)试用，也可用下方部署助手跨网连接。官方 Codex 桌面接入依赖实验性共享接口，请先完成[兼容性检测](docs/native.md)。
+- **Linux x64 / ARM64**。安装并配置 Codex CLI，在有 `systemctl --user` 的登录会话中用普通用户运行 `./install-linux.sh`。选择项目和站点后，用 `./install-linux.sh pair` 生成新邀请。详见 [Windows 和 Linux 常驻指南](docs/resident.md)。
+
 ## 一键部署
 
-推荐从 Mac 安装包部署。流程如下。
+以下步骤使用 Mac 安装包中的部署助手。Windows 和 Linux 用户可在服务器上[从源码部署](docs/deploy.md#从源码手动部署)，再把站点文件导入常驻客户端。
 
 **准备服务器和 DNS → 双击部署助手 → 选择自己的项目 → 手机扫码**
 
@@ -94,7 +143,7 @@ Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的�
 
 | 主机记录 | 完整域名 | 记录值 | 用途 |
 | --- | --- | --- | --- |
-| `desk` | `desk.example.com` | 服务器公网 IPv4 | 手机控制与 Mac 连接 |
+| `desk` | `desk.example.com` | 服务器公网 IPv4 | 浏览器、安卓客户端和工作电脑连接 |
 | `*.view` | `*.view.example.com` | 同一个公网 IPv4 | 为每个网页预览分配独立地址 |
 
 域名服务商若自动补全后缀，只填写「主机记录」列。预览使用独立子域名，避免直接与控制页共用来源。
@@ -172,7 +221,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 ./deploy/setup.sh desk.example.com view.example.com personal
 ```
 
-将生成的 `deploy/.env` 通过安全方式传到 Mac 的私有目录，确认文件归当前用户所有，并设置权限。
+将生成的 `deploy/.env` 安全传到工作电脑的私有目录，仅允许当前用户读取。Windows 和 Linux 用户在安装时输入该文件的路径。Mac 用户可将文件保存为下方路径并设置权限。
 
 ```sh
 chmod 600 "$HOME/.threadline-relay"
@@ -218,7 +267,9 @@ STUN 只响应地址查询，不承担文件转发。NAT 类型、浏览器和 U
 
 局域网自签证书建议用支持该证书的浏览器打开。Android 原生应用要求系统信任的 HTTPS 证书。仅手动安装用户证书可能无法连接。
 
-同一可信 Wi-Fi 下，无需服务器、域名或公网入口。
+同一可信 Wi-Fi 下，无需服务器、域名或公网入口。Windows 和 Linux 在安装时将站点文件留空，默认使用 TCP 8787。通过可信渠道取得电脑上的公开证书 `Threadline-LAN.cer`，核对 SHA-256 后在远程设备上信任它，再打开邀请链接。
+
+Mac 用户按以下步骤操作。
 
 1. 安装并打开 Mac 客户端，在菜单栏选择「免服务器连接向导」，勾选项目。
 2. 选择「局域网 · 同一 Wi-Fi 下使用」，启用并配对。
@@ -233,7 +284,7 @@ STUN 只响应地址查询，不承担文件转发。NAT 类型、浏览器和 U
 
 **同一个正式 APK 可以连接不同用户、不同域名的自托管站点。** 站点地址来自二维码或邀请链接，没有写死服务器域名，用户无需重新编译应用。
 
-下载正式签名 APK，安装后在应用中扫描自己 Mac 的配对码，核对域名后连接。正式桌面发布包附带同一 APK，机主也可从已配对网页的「… → 设备与通知 → 下载安卓客户端」获取。
+下载正式签名 APK，安装后在应用中扫描工作电脑的配对码或粘贴邀请链接，核对域名后连接。正式桌面发布包附带同一 APK，机主也可从已配对网页的「… → 设备与通知 → 下载安卓客户端」获取。
 
 - 正式包只连接 HTTPS，证书需受 Android 系统信任。
 - 原生后台连接不依赖 Google FCM、手机厂商推送账号或应用商店。
@@ -297,9 +348,10 @@ flowchart LR
     browser["手机 / 远程浏览器"]
     android["通用 Android 客户端"]
     relay["自己的服务器<br/>Caddy HTTPS + Go Relay"]
-    agent["工作电脑<br/>ThreadKite Agent"]
+    agent["Windows / macOS / Linux<br/>ThreadKite Agent"]
     codex["官方 Codex App Server"]
-    desktop["官方 Codex 桌面客户端"]
+    desktop["macOS 官方 Codex 桌面客户端"]
+    provider["ChatGPT 官方账号 / API Key / 兼容中转站"]
     files["本地项目 / Git / 终端"]
     preview["本地 Web 开发服务"]
 
@@ -308,6 +360,7 @@ flowchart LR
     relay <-->|WSS + Yamux 反向隧道| agent
     agent <-->|本机协议| codex
     desktop <-->|共享服务| codex
+    codex --> provider
     codex --> files
     agent --> files
     agent <-->|端口代理| preview
@@ -347,7 +400,7 @@ Web 工作台由工作电脑提供。手机通过可信 HTTPS 站点取得页面
 
 ### 电脑需要一直开着吗
 
-需要。Mac 要保持登录、联网和唤醒，ThreadKite 在菜单栏运行。关闭控制窗口会退出界面进程，手机代理仍运行。可开启任务期间防自动睡眠，合盖、手动睡眠和系统强制睡眠仍可能断线。
+需要。Windows、Linux 和 Mac 都要保持登录、联网和唤醒。Windows 的计划任务或 Linux 的用户服务需要保持运行。Mac 上的 ThreadKite 在菜单栏运行。关闭控制窗口会退出界面进程，手机代理仍运行。可开启任务期间防自动睡眠，合盖、手动睡眠和系统强制睡眠仍可能断线。
 
 ### 项目更新会同步到手机吗
 
@@ -359,7 +412,7 @@ Web 工作台由工作电脑提供。手机通过可信 HTTPS 站点取得页面
 
 ### 升级时如何保留配对
 
-退出旧菜单栏应用，运行新 Mac 包的 `Install.command`。安装器会保留旧版备份。Android 使用同签名 APK 覆盖安装。不要清空浏览器站点数据、私有配置目录或中继密钥。详见[升级与运维](docs/deploy.md#运维)。
+Windows 和 Linux 先使用安装脚本的 `stop` 选项停止服务，保留配置目录，再运行新版安装脚本。Mac 用户退出旧菜单栏应用，运行新 Mac 包的 `Install.command`。安装器会保留旧版备份。Android 使用同签名 APK 覆盖安装。不要清空浏览器站点数据、私有配置目录或中继密钥。详见[升级与运维](docs/deploy.md#运维)。
 
 ## 开发与构建
 
