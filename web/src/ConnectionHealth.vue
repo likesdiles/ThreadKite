@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import ReleasePanel from './ReleasePanel.vue'
+import LiveRegion from './LiveRegion.vue'
 import { RefreshCw } from '@lucide/vue'
 import { route, directBytes, peerHint, canRetryPeer, retryPeer } from './peer'
 import { sizeLabel } from './transfers'
@@ -107,7 +108,7 @@ onUnmounted(() => {
   <section class="health" aria-label="连接诊断">
     <div class="headline">
       <i :class="{ up: result?.reachable && !result.external }" />
-      <strong>{{ title }}</strong>
+      <LiveRegion tag="strong">{{ title }}</LiveRegion>
       <button aria-label="重新检查连接" :disabled="pending" @click="check"><RefreshCw /></button>
     </div>
     <template v-if="result">
@@ -146,9 +147,9 @@ onUnmounted(() => {
         {{ result.relay ? '控制通道经中继' : '控制通道直连' }} · 检查用时 {{ elapsed }} ms · {{ checked }}
       </div>
     </template>
-    <div v-else-if="!pending" class="summary">
-      请检查网络和电脑上的 ThreadKite。连接恢复后会自动重试。
-    </div>
+    <LiveRegion :class="!result && !pending ? 'summary' : 'sr-only'">
+      {{ !result && !pending ? '请检查网络和电脑上的 ThreadKite。连接恢复后会自动重试。' : '' }}
+    </LiveRegion>
     <ReleasePanel :health="result" :compat="compat" />
   </section>
 </template>
@@ -171,6 +172,8 @@ onUnmounted(() => {
 .headline strong {
   font-size: 14px;
   flex: 1;
+  margin: 0;
+  color: var(--ink);
 }
 .headline i {
   width: 8px;
@@ -204,7 +207,9 @@ onUnmounted(() => {
   padding: 0 4px;
 }
 .summary {
-  margin-top: 4px;
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--sub);
   overflow-wrap: anywhere;
 }
 .foot {

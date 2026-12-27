@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import {
   ArrowUp,
   ArrowDown,
@@ -55,6 +55,8 @@ import Attachment from './Attachment.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import InlineImage from './InlineImage.vue'
 import ImageViewer from './ImageViewer.vue'
+import AccessibleDialog from './AccessibleDialog.vue'
+import LiveRegion from './LiveRegion.vue'
 import { isImageFile, type Picture } from './pictures'
 const {
   changeProject,
@@ -111,7 +113,8 @@ const {
   refresh,
   act,
 } = useThread()
-const sheet = ref<HTMLDialogElement>()
+const sheet = ref<InstanceType<typeof AccessibleDialog>>()
+const hostInputId = useId()
 const picture = ref<Picture>()
 watch([current, () => home.value?.device.id, () => home.value?.projectId], () => {
   picture.value = undefined
@@ -698,6 +701,25 @@ const approvalTitle = {
   permission: '授予本轮临时权限？',
   input: '回答问题',
 }
+const listStatus = computed(() => {
+  if (!listReady.value && !listError.value && (mode.value !== 'list' || !error.value))
+    return '正在读取会话…'
+  if (listReady.value && !groups.value.length)
+    return query.value ? '没有匹配的会话' : '暂无会话'
+  return ''
+})
+const queueHint = computed(() => {
+  if (running.value && (image.value || files.value.length)) return '附件仅支持立即补充'
+  if (files.value.length && !progress.value)
+    return '发送时上传到电脑。切换前可暂存 16 MiB 以内的附件。'
+  if (running.value && (data.value?.queueFull || (data.value?.queue?.length || 0) >= 8))
+    return '队列已满，请先移除一条消息。'
+  if (running.value && draft.value.trim() && data.value?.queueMode === 'native')
+    return '排队后将同步到 Codex 原生队列'
+  if (running.value && draft.value.trim() && data.value?.queueMode === 'local')
+    return '当前版本使用代理队列，待发消息仅本机可见'
+  return ''
+})
 </script>
 <template>
   <svg width="0" height="0" aria-hidden="true" class="symbols">
@@ -740,7 +762,7 @@ const approvalTitle = {
       </section>
     </main>
     <template v-else>
-      <aside v-if="listHome && (wide || (mode === 'list' && !panel))" class="sessions">
+      <aside v-if="listHome && (wide || (mode === 'list' && !panel))" class="sessions" aria-label="会话列表">
         <template v-if="wide">
           <div class="sidebar-brand">
             <svg class="logo" aria-hidden="true"><use href="#kite-small" /></svg>
@@ -767,14 +789,16 @@ const approvalTitle = {
             <ArrowLeft />
           </button>
           <button v-else aria-label="刷新会话" @click="refreshList"><RefreshCw /></button>
-          <button class="context" @click="details()">
-            <strong>会话</strong>
-            <small
-              ><i :class="{ off: !online }" /><template v-if="!allProjects"
-                >{{ folder }} · </template
-              >{{ host }}</small
-            >
-          </button>
+          <h1 class="context-heading">
+            <button class="context" @click="details()">
+              <strong>会话</strong>
+              <small
+                ><i :class="{ off: !online }" /><template v-if="!allProjects"
+                  >{{ folder }} · </template
+                >{{ host }}</small
+              >
+            </button>
+          </h1>
           <button aria-label="连接详情" @click="details()"><Ellipsis /></button>
         </header>
         <nav class="inbox" aria-label="会话" :key="allProjects ? 'all' : listHome.projectId">
@@ -829,7 +853,7 @@ const approvalTitle = {
                 ><small v-else>{{ updatedAt(t.updatedAt) }}</small>
               </button>
               <button
-                :aria-label="pinned.includes(t.id) ? '取消置顶' : '置顶'"
+                :aria-label="(pinned.includes(t.id) ? '取消置顶 ' : '置顶 ') + t.name"
                 :class="{ pinned: pinned.includes(t.id) }"
                 @click="pin(t.id)"
               >
@@ -838,19 +862,16 @@ const approvalTitle = {
             </div>
             </WindowList>
           </section>
-          <p v-if="!listReady && !listError && (mode !== 'list' || !error)" class="caption">
-            正在读取会话…
-          </p>
-          <p v-else-if="listReady && !groups.length" class="caption">
-            {{ query ? '没有匹配的会话' : '暂无会话' }}
-          </p>
+          <LiveRegion tag="p" :class="listStatus ? 'caption' : 'sr-only'">
+            {{ listStatus }}
+          </LiveRegion>
         </nav>
 
-        <button v-if="wide" class="machine" @click="details()" aria-label="电脑连接状态">
+        <button v-if="wide" class="machine" @click="details()">
           <Laptop /><span
             >{{ host
             }}<small><i :class="{ off: !online }" />{{ online ? '已连接' : '离线' }}</small></span
-          ><ChevronRight />
+          ><span class="sr-only"> 电脑连接状态</span><ChevronRight />
         </button>
         <footer v-else>
           <div role="status" class="message" v-if="error || notice">
@@ -904,7 +925,14 @@ const approvalTitle = {
           <button v-if="!wide" aria-label="会话列表" :disabled="busy" @click="open('list')">
             <PanelLeft />
           </button>
-          <button class="context" @click="details()">
+          <h1 v-if="mode !== 'list' && data" class="context-heading">
+            <button class="context" @click="details()">
+              <strong>{{ title }}</strong>
+              <small v-if="!wide"><i :class="{ off: !online }" />{{ folder }} · {{ host }}</small>
+              <small v-else>{{ folder }}</small>
+            </button>
+          </h1>
+          <button v-else class="context" @click="details()">
             <strong>{{
               wide && mode === 'list' ? (overview ? '全部项目' : folder) : title
             }}</strong>
@@ -1182,7 +1210,11 @@ const approvalTitle = {
                 >{{ step.step }}
               </p>
             </details>
-            <div v-if="running && !approval && !data.desktop" class="thinking"><i />{{ data.external ? '电脑正在处理 · 同步已保存的进度' : '正在处理' }}</div>
+            <LiveRegion :class="running && !approval && !data.desktop ? 'thinking' : 'sr-only'">
+              <template v-if="running && !approval && !data.desktop"
+                ><i />{{ data.external ? '电脑正在处理 · 同步已保存的进度' : '正在处理' }}</template
+              >
+            </LiveRegion>
             <p v-if="data.turns?.at(-1)?.status === 'interrupted'" class="caption">
               这轮已中断，可以继续发送消息
             </p>
@@ -1417,10 +1449,9 @@ const approvalTitle = {
                 v-if="!waiting && !(running && hasDraft)"
                 :disabled="running"
                 class="source"
-                aria-label="选择模型"
                 @click="details(true)"
               >
-                {{ model || data?.model || '当前模型' }} {{ effort }}<ChevronDown />
+                {{ model || data?.model || '当前模型' }} {{ effort }}<span class="sr-only"> 选择模型</span><ChevronDown />
               </button>
               <button
                 type="button"
@@ -1447,7 +1478,6 @@ const approvalTitle = {
                     data?.queueFull ||
                     (data?.queue?.length || 0) >= 8
                   "
-                  aria-label="加入队列"
                   @click="waiting ? submit() : act('queue')"
                 >
                   <ListPlus />{{ waiting ? '加入队列' : '排队' }}
@@ -1456,7 +1486,6 @@ const approvalTitle = {
                   v-if="!waiting"
                   class="send steer"
                   type="submit"
-                  aria-label="发送"
                   :disabled="!online || busy || !!receipt || !hasDraft"
                 >
                   补充<ArrowUp />
@@ -1473,27 +1502,9 @@ const approvalTitle = {
                 <ArrowUp />
               </button>
             </div>
-            <small class="queue-hint" v-if="running && (image || files.length)"
-              >附件仅支持立即补充</small
-            >
-            <small class="queue-hint" v-else-if="files.length && !progress"
-              >发送时上传到电脑。切换前可暂存 16 MiB 以内的附件。</small
-            >
-            <small
-              class="queue-hint"
-              v-else-if="running && (data?.queueFull || (data?.queue?.length || 0) >= 8)"
-              >队列已满，请先移除一条消息。</small
-            >
-            <small
-              class="queue-hint"
-              v-else-if="running && draft.trim() && data?.queueMode === 'native'"
-              >排队后将同步到 Codex 原生队列</small
-            >
-            <small
-              class="queue-hint"
-              v-else-if="running && draft.trim() && data?.queueMode === 'local'"
-              >当前版本使用代理队列，待发消息仅本机可见</small
-            >
+            <LiveRegion tag="small" :class="queueHint ? 'queue-hint' : 'sr-only'">
+              {{ queueHint }}
+            </LiveRegion>
           </form>
           <div v-else-if="data?.external && home.control" class="desktop-handoff">
             <div><b>{{ running ? '任务在电脑独立窗口运行' : '原窗口仍占用会话' }}</b>
@@ -1512,15 +1523,12 @@ const approvalTitle = {
           </p>
         </footer>
       </div>
-      <dialog ref="sheet" @click.self="sheet?.close()" @close="renaming = false; cancelChecks()">
-        <section class="panel">
-          <div class="dialog-title">
-            <b>{{
-              creating ? '选择新会话的项目' : showModels ? '模型与思考强度' : '连接详情'
-            }}</b><button aria-label="关闭" @click="sheet?.close()">
-              <X />
-            </button>
-          </div>
+      <AccessibleDialog
+        ref="sheet"
+        :title="creating ? '选择新会话的项目' : showModels ? '模型与思考强度' : '连接详情'"
+        section-class="panel"
+        @close="renaming = false; cancelChecks()"
+      >
           <section v-if="data && !creating && !home.lab" class="session-source" aria-label="会话模型来源">
             <div>{{ data.providerLoaded ? '当前会话提供方' : '会话记录的提供方' }}<strong>{{ provider }}</strong></div>
             <div>会话模型<strong>{{ data.model || '未报告' }}</strong></div>
@@ -1656,14 +1664,15 @@ const approvalTitle = {
               <p class="note">每台电脑独立配对。手动添加的站点仅保存在本机。</p>
               <div class="row" v-for="h in hosts" :key="h">
                 <a :href="h" rel="noreferrer">{{ h }}</a><button
-                  aria-label="移除地址"
+                  :aria-label="'移除地址 ' + h"
                   @click="setHosts(h)"
                 >
                   <X />
                 </button>
               </div>
               <div class="bar">
-                <input v-model="newHost" placeholder="https://desk.example.com" /><button
+                <label :for="hostInputId" class="sr-only">电脑站点地址</label>
+                <input :id="hostInputId" v-model="newHost" placeholder="https://desk.example.com" /><button
                   aria-label="添加电脑"
                   @click="setHosts()"
                 >
@@ -1673,8 +1682,7 @@ const approvalTitle = {
             </details>
             <button class="sync" @click="refreshAndClose"><RefreshCw />刷新状态</button>
           </template>
-        </section>
-      </dialog>
+      </AccessibleDialog>
     </template>
   </div>
 </template>

@@ -155,7 +155,7 @@ test('执行期间排队，中断后不自动提交', async ({ page, browserName
     await expect(button(page, '中断任务')).toBeVisible()
     await page.getByLabel('继续对话').fill('也检查一下深色模式')
     await shot(page, browserName + '-steer')
-    await button(page, '加入队列').click()
+    await button(page, '排队').click()
     await expect(page.locator('.prompt-list')).toBeVisible()
     await button(page, '中断任务').click()
     await expect(page.locator('.prompt-list summary')).toContainText('暂停')

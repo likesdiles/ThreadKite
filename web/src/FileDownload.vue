@@ -12,12 +12,20 @@ const name = computed(() => props.source.path.split(/[\\/]/).pop())
     class="artifact"
     :class="{ named: label }"
     :title="source.path"
-    :aria-label="(active ? (state.paused ? '继续下载 ' : '暂停下载 ') : '下载 ') + name"
+    :aria-label="label ? undefined : (active ? (state.paused ? '继续下载 ' : '暂停下载 ') : '下载 ') + name"
     :disabled="state.active && !active"
     @click.stop.prevent="active ? pauseDownload() : downloadFile(source)"
   >
     <Play v-if="active && state.paused" /><Pause v-else-if="active" /><Download v-else />
-    <span v-if="label">{{ label }}</span>
+    <span v-if="label"
+      ><span v-if="!label.includes('下载')" class="sr-only">{{
+        active ? (state.paused ? '继续下载 ' : '暂停下载 ') : '下载 '
+      }}</span
+      >{{ label
+      }}<span v-if="label.includes('下载') && (active || (name && !label.includes(name)))" class="sr-only"
+        >（{{ active ? (state.paused ? '继续下载 ' : '暂停下载 ') : '' }}{{ name }}）</span
+      ></span
+    >
   </button>
 </template>
 <style scoped>
