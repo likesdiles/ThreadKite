@@ -90,7 +90,7 @@ func TestReaderCannotWrite(t *testing.T) {
 			t.Fatal("account exposed to", role)
 		}
 	}
-	for _, op := range []string{"machines", "audit", "reopen", "close", "open", "action", "start", "revoke", "devices", "invite", "shell", "git", "files", "subscribe", "push.test", "push.active", "push.status", "models"} {
+	for _, op := range []string{"machines", "audit", "reopen", "close", "open", "action", "start", "revoke", "devices", "invite", "shell", "git", "files", "files.search", "subscribe", "push.test", "push.active", "push.status", "models"} {
 		if _, e := (&App{}).Process(context.Background(), link.Device{Role: "reader"}, op, json.RawMessage("{}")); !errors.Is(e, link.Denied) {
 			t.Fatal(op)
 		}
@@ -111,10 +111,39 @@ func TestProjectImageRequiresOwner(t *testing.T) {
 }
 
 func TestOperatorBoundaries(t *testing.T) {
-	for _, op := range []string{"peer.offer", "preview.asset", "codex.compatibility", "upload.status", "connection.health", "shell", "git", "files", "member.add", "member.revoke", "machines", "devices", "invite", "revoke", "audit", "open", "ports"} {
+	for _, op := range []string{"peer.offer", "preview.asset", "codex.compatibility", "upload.status", "connection.health", "shell", "git", "files", "files.search", "member.add", "member.revoke", "machines", "devices", "invite", "revoke", "audit", "open", "ports"} {
 		if _, err := (&App{}).Process(context.Background(), link.Device{Role: "operator"}, op, json.RawMessage("{}")); !errors.Is(err, link.Denied) {
 			t.Fatal(op)
 		}
+	}
+}
+
+func TestFilesSearchPermissions(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "App.vue"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := App{Tools: &workspace.Tools{Root: root}, Space: &codex.Workspace{Root: root}}
+	ctx := context.Background()
+	for _, role := range []string{"reader", "operator"} {
+		if _, err := app.Process(ctx, link.Device{Role: role}, "files.search", json.RawMessage(`{"input":"app"}`)); !errors.Is(err, link.Denied) {
+			t.Fatalf("expected denied for %s, got %v", role, err)
+		}
+	}
+	res, err := app.Process(ctx, link.Device{Role: "owner"}, "files.search", json.RawMessage(`{"input":"app"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, ok := res.([]string)
+	if !ok || len(paths) != 1 || paths[0] != "App.vue" {
+		t.Fatalf("unexpected search result: %#v", res)
+	}
+	emptyApp := App{Tools: &workspace.Tools{}, Space: &codex.Workspace{}}
+	if _, err := emptyApp.Process(ctx, link.Device{Role: "owner"}, "files.search", json.RawMessage(`{"input":"app"}`)); !errors.Is(err, link.Denied) {
+		t.Fatalf("expected denied when tools.Root is empty, got %v", err)
 	}
 }
 

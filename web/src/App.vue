@@ -55,6 +55,17 @@ import Attachment from './Attachment.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import InlineImage from './InlineImage.vue'
 import ImageViewer from './ImageViewer.vue'
+import ComposerMenu from './ComposerMenu.vue'
+import {
+  applyFileMention,
+  detectComposerTrigger,
+  filterCommands,
+  parseSlashSubmission,
+  type ComposerCapabilities,
+  type ComposerCommandId,
+  type ComposerMenuItem,
+  type ComposerTrigger,
+} from './composer'
 import { isImageFile, type Picture } from './pictures'
 const {
   changeProject,
@@ -304,9 +315,259 @@ watch(canAttach, () => {
   dragging.value = false
 })
 async function submit() {
+  const slash = parseSlashSubmission(draft.value, composerCap.value)
+  if (slash) {
+    await runComposerCommand(slash.id, slash.arg)
+    return
+  }
+  closeComposerMenu(false)
   if (waiting.value) {
     if (await act('queue')) queueOpen.value = false
   } else if (await act('send')) bottom()
+}
+const canSearchFiles = computed(
+  () => !!(owner.value && home.value?.project && !home.value.lab && !overview.value),
+)
+const composerCap = computed<ComposerCapabilities>(() => ({
+  owner: owner.value,
+  project: !!home.value?.project,
+  lab: !!home.value?.lab,
+  overview: overview.value,
+  terminal: !!home.value?.terminal,
+  control: !!home.value?.control,
+  writableChat: mode.value === 'chat' && !!data.value?.writable,
+  running: running.value,
+}))
+const composerTrigger = ref<ComposerTrigger | null>(null)
+const composerDismissed = ref('')
+const fileMatches = ref<string[]>([])
+const fileSearching = ref(false)
+const menuIndex = ref(0)
+let fileSearchTimer: number | undefined
+let fileSearchRequest: AbortController | undefined
+function triggerKey(t: ComposerTrigger) {
+  return `${t.type}:${t.start}:${t.query}`
+}
+function cancelFileSearch() {
+  if (fileSearchTimer !== undefined) {
+    window.clearTimeout(fileSearchTimer)
+    fileSearchTimer = undefined
+  }
+  fileSearchRequest?.abort()
+  fileSearchRequest = undefined
+  fileSearching.value = false
+}
+function closeComposerMenu(dismiss = false) {
+  if (dismiss && composerTrigger.value) {
+    composerDismissed.value = triggerKey(composerTrigger.value)
+  }
+  composerTrigger.value = null
+  fileMatches.value = []
+  cancelFileSearch()
+}
+const menuItems = computed<ComposerMenuItem[]>(() => {
+  const t = composerTrigger.value
+  if (!t) return []
+  if (t.type === 'command') return filterCommands(t.query, t.arg, composerCap.value)
+  return fileMatches.value.map((p) => ({ id: 'file:' + p, label: p, path: p }))
+})
+const menuOpen = computed(() => !!(composerTrigger.value && !busy.value && !panel.value))
+watch(menuItems, (items) => {
+  if (menuIndex.value >= items.length) menuIndex.value = 0
+})
+function scheduleFileSearch(q: string) {
+  cancelFileSearch()
+  if (!canSearchFiles.value) {
+    fileMatches.value = []
+    return
+  }
+  fileSearching.value = true
+  fileSearchTimer = window.setTimeout(async () => {
+    fileSearchTimer = undefined
+    const req = (fileSearchRequest = new AbortController())
+    try {
+      const results = await call<string[]>('files.search', { input: q }, req.signal)
+      if (req.signal.aborted) return
+      fileMatches.value = Array.isArray(results) ? results : []
+    } catch {
+      if (!req.signal.aborted) fileMatches.value = []
+    } finally {
+      if (fileSearchRequest === req) {
+        fileSearchRequest = undefined
+        fileSearching.value = false
+      }
+    }
+  }, 120)
+}
+function updateComposerMenu() {
+  const el = editor.value
+  if (!el || el.selectionStart !== el.selectionEnd) {
+    closeComposerMenu(false)
+    return
+  }
+  const next = detectComposerTrigger(draft.value, el.selectionStart, canSearchFiles.value)
+  if (!next) {
+    composerDismissed.value = ''
+    closeComposerMenu(false)
+    return
+  }
+  const key = triggerKey(next)
+  if (key === composerDismissed.value) {
+    composerTrigger.value = null
+    cancelFileSearch()
+    return
+  }
+  composerDismissed.value = ''
+  const prev = composerTrigger.value
+  const changed = !prev || prev.type !== next.type || prev.query !== next.query
+  composerTrigger.value = next
+  if (changed) menuIndex.value = 0
+  if (next.type === 'file') {
+    if (changed) scheduleFileSearch(next.query)
+  } else {
+    cancelFileSearch()
+  }
+}
+async function runComposerCommand(id: ComposerCommandId, arg = '') {
+  draft.value = ''
+  closeComposerMenu(false)
+  switch (id) {
+    case 'new':
+      startNew()
+      break
+    case 'model':
+      void details(true)
+      break
+    case 'git':
+      full('git')
+      break
+    case 'files':
+      full('files')
+      break
+    case 'shell':
+      full('shell')
+      break
+    case 'preview':
+      full('preview')
+      break
+    case 'rename':
+      if (arg) {
+        editingName.value = arg
+        await rename()
+      } else {
+        await details(false)
+        startRename()
+      }
+      break
+    case 'stop':
+      void act('interrupt')
+      break
+    case 'clear':
+      draft.value = ''
+      await nextTick()
+      editor.value?.focus()
+      break
+  }
+}
+function selectComposerItem(item: ComposerMenuItem) {
+  const active = composerTrigger.value
+  if (item.commandId) {
+    const arg = active?.type === 'command' ? active.arg : ''
+    void runComposerCommand(item.commandId, arg)
+    return
+  }
+  if (item.path && active?.type === 'file') {
+    const applied = applyFileMention(draft.value, active.start, active.end, item.path)
+    draft.value = applied.text
+    closeComposerMenu(false)
+    void nextTick(() => {
+      const el = editor.value
+      if (el) {
+        el.focus()
+        el.setSelectionRange(applied.caret, applied.caret)
+      }
+    })
+  }
+}
+function insertTrigger(char: '@' | '/') {
+  if (char === '@' && !canSearchFiles.value) return
+  if (menuOpen.value && composerTrigger.value?.type === (char === '@' ? 'file' : 'command')) {
+    closeComposerMenu(true)
+    editor.value?.focus()
+    return
+  }
+  composerDismissed.value = ''
+  const el = editor.value
+  if (char === '/') {
+    if (!draft.value.startsWith('/')) draft.value = '/' + draft.value
+    void nextTick(() => {
+      if (el) {
+        el.focus()
+        el.setSelectionRange(1, 1)
+        updateComposerMenu()
+      }
+    })
+    return
+  }
+  const start = el ? el.selectionStart : draft.value.length
+  const end = el ? el.selectionEnd : draft.value.length
+  const before = draft.value.slice(0, start)
+  const prefix = before.length > 0 && !/\s$/.test(before) ? ' @' : '@'
+  const nextPos = start + prefix.length
+  draft.value = before + prefix + draft.value.slice(end)
+  void nextTick(() => {
+    if (el) {
+      el.focus()
+      el.setSelectionRange(nextPos, nextPos)
+      updateComposerMenu()
+    }
+  })
+}
+function onEditorKeydown(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  if (menuOpen.value) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (menuItems.value.length) menuIndex.value = (menuIndex.value + 1) % menuItems.value.length
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (menuItems.value.length)
+        menuIndex.value = (menuIndex.value - 1 + menuItems.value.length) % menuItems.value.length
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closeComposerMenu(true)
+      return
+    }
+    if (e.key === 'Tab' && menuItems.value.length) {
+      e.preventDefault()
+      selectComposerItem(menuItems.value[menuIndex.value] || menuItems.value[0])
+      return
+    }
+    if (e.key === 'Enter') {
+      if (menuItems.value.length) {
+        e.preventDefault()
+        selectComposerItem(menuItems.value[menuIndex.value] || menuItems.value[0])
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && composerTrigger.value?.type === 'command') {
+        e.preventDefault()
+        return
+      }
+    }
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault()
+    void submit()
+  }
+}
+function onEditorKeyup(e: KeyboardEvent) {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+    updateComposerMenu()
+  }
 }
 // Keep the active heading when the sidebar is filtered to another project.
 const activeName = ref('')
@@ -419,6 +680,7 @@ let modelsRequest: AbortController | undefined
 function cancelChecks() {
   showAccount.value = false
   modelsRequest?.abort()
+  closeComposerMenu(false)
 }
 onUnmounted(cancelChecks)
 watch([current, () => home.value?.device.id, () => home.value?.projectId], cancelChecks)
@@ -1313,6 +1575,16 @@ const approvalTitle = {
               queueOpen ? '收起输入框' : '排队下一条提示词'
             }}
           </button>
+          <ComposerMenu
+            v-if="(data?.writable && !answering && (!waiting || queueOpen)) || mode === 'new'"
+            :open="menuOpen"
+            :mode="composerTrigger?.type === 'file' ? 'file' : 'command'"
+            :items="menuItems"
+            :active-index="menuIndex"
+            :loading="fileSearching"
+            @hover="(i) => (menuIndex = i)"
+            @select="selectComposerItem"
+          />
           <form
             v-if="(data?.writable && !answering && (!waiting || queueOpen)) || mode === 'new'"
             @submit.prevent="submit"
@@ -1380,10 +1652,37 @@ const approvalTitle = {
               "
               aria-label="继续对话"
               @paste="paste"
-              @keydown.meta.enter.prevent="submit"
-              @keydown.ctrl.enter.prevent="submit"
+              @input="updateComposerMenu"
+              @click="updateComposerMenu"
+              @keyup="onEditorKeyup"
+              @keydown="onEditorKeydown"
+              @blur="closeComposerMenu(false)"
             />
             <div class="bar">
+              <button
+                v-if="canSearchFiles && !waiting"
+                type="button"
+                class="composer-trigger"
+                aria-label="引用项目文件"
+                title="引用项目文件 (@)"
+                :disabled="busy"
+                @mousedown.prevent
+                @click="insertTrigger('@')"
+              >
+                @
+              </button>
+              <button
+                v-if="!waiting"
+                type="button"
+                class="composer-trigger"
+                aria-label="快捷命令"
+                title="快捷命令 (/)"
+                :disabled="busy"
+                @mousedown.prevent
+                @click="insertTrigger('/')"
+              >
+                /
+              </button>
               <template v-if="transfer && !waiting">
                 <button
                   type="button"

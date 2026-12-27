@@ -7,21 +7,36 @@ import (
 	"errors"
 	"github.com/creack/pty"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 )
 
+const (
+	maxIndexedFiles = 5000
+	maxSearchLimit  = 20
+	fileCacheTTL    = 10 * time.Second
+	fileWalkTimeout = 2 * time.Second
+)
+
+var errWalkStop = errors.New("walk stop")
+
 type Tools struct {
-	Root     string
-	Terminal bool
-	mu       sync.Mutex
-	shells   map[string]*shell
+	Root          string
+	Terminal      bool
+	mu            sync.Mutex
+	shells        map[string]*shell
+	fileCache     []string
+	fileCacheAt   time.Time
+	fileCacheRoot string
 }
 
 var invalid = errors.New("unavailable")
@@ -105,6 +120,167 @@ func (t *Tools) Files(path string) (any, error) {
 		return nil, invalid
 	}
 	return string(data), nil
+}
+
+func (t *Tools) indexFiles(ctx context.Context) ([]string, error) {
+	if t.Root == "" {
+		return nil, invalid
+	}
+	t.mu.Lock()
+	if t.fileCacheRoot == t.Root && !t.fileCacheAt.IsZero() && time.Since(t.fileCacheAt) < fileCacheTTL {
+		cached := t.fileCache
+		t.mu.Unlock()
+		return cached, nil
+	}
+	t.mu.Unlock()
+
+	rootDir := t.Root
+	if eval, err := filepath.EvalSymlinks(t.Root); err == nil {
+		rootDir = eval
+	}
+	walkCtx, cancel := context.WithTimeout(ctx, fileWalkTimeout)
+	defer cancel()
+
+	files := make([]string, 0, 256)
+	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if p == rootDir {
+				return walkErr
+			}
+			return nil
+		}
+		if p == rootDir {
+			return nil
+		}
+		if walkCtx.Err() != nil {
+			return errWalkStop
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		name := d.Name()
+		if !safe(name) || (d.IsDir() && strings.EqualFold(name, "__pycache__")) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(rootDir, p)
+		if relErr != nil {
+			return nil
+		}
+		files = append(files, filepath.ToSlash(rel))
+		if len(files) >= maxIndexedFiles {
+			return errWalkStop
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errWalkStop) {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	t.mu.Lock()
+	t.fileCache = files
+	t.fileCacheAt = time.Now()
+	t.fileCacheRoot = t.Root
+	t.mu.Unlock()
+	return files, nil
+}
+
+func isSubsequence(needle, haystack string) bool {
+	if needle == "" {
+		return true
+	}
+	ni := 0
+	for i := 0; i < len(haystack) && ni < len(needle); i++ {
+		if haystack[i] == needle[ni] {
+			ni++
+		}
+	}
+	return ni == len(needle)
+}
+
+func fileMatchRank(p, query string) (int, bool) {
+	lower := strings.ToLower(p)
+	base := path.Base(lower)
+	switch {
+	case lower == query:
+		return 0, true
+	case base == query:
+		return 1, true
+	case strings.HasPrefix(base, query):
+		return 2, true
+	case strings.HasPrefix(lower, query):
+		return 3, true
+	case strings.Contains(base, query):
+		return 4, true
+	case strings.Contains(lower, query):
+		return 5, true
+	case isSubsequence(query, lower):
+		return 6, true
+	default:
+		return 0, false
+	}
+}
+
+func (t *Tools) SearchFiles(ctx context.Context, query string, limit int) ([]string, error) {
+	if limit <= 0 || limit > maxSearchLimit {
+		limit = maxSearchLimit
+	}
+	files, err := t.indexFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := strings.TrimSpace(strings.ToLower(query))
+	if len(q) > 256 {
+		q = q[:256]
+	}
+	if q == "" {
+		if len(files) > limit {
+			out := make([]string, limit)
+			copy(out, files[:limit])
+			return out, nil
+		}
+		out := make([]string, len(files))
+		copy(out, files)
+		return out, nil
+	}
+	type scored struct {
+		path string
+		rank int
+	}
+	matches := make([]scored, 0, min(len(files), limit*2))
+	for _, f := range files {
+		if rank, ok := fileMatchRank(f, q); ok {
+			matches = append(matches, scored{path: f, rank: rank})
+		}
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].rank != matches[j].rank {
+			return matches[i].rank < matches[j].rank
+		}
+		if len(matches[i].path) != len(matches[j].path) {
+			return len(matches[i].path) < len(matches[j].path)
+		}
+		return matches[i].path < matches[j].path
+	})
+	if len(matches) > limit {
+		matches = matches[:limit]
+	}
+	out := make([]string, len(matches))
+	for i, m := range matches {
+		out[i] = m.path
+	}
+	return out, nil
 }
 func (t *Tools) Git(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)

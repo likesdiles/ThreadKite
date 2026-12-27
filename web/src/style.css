@@ -446,6 +446,18 @@ form:focus-within {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.bar .composer-trigger {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sub);
+  min-width: 36px;
+  min-height: 44px;
+  padding-inline: 6px;
+}
+.bar .composer-trigger:enabled:hover {
+  color: var(--link);
+}
 .source svg {
   width: 16px;
 }
