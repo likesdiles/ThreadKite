@@ -1700,6 +1700,8 @@ test('桌面端全局快捷键支持搜索、新建、工具面板、Esc 关闭�
     await btn('样图 1.png').click()
     const viewer = page.getByRole('dialog', { name: '查看图片' })
     await expect(viewer).toBeVisible()
+    await page.keyboard.press(`${mod}+Shift+D`)
+    await expect(toolTitle).toContainText('项目文件')
     await page.keyboard.press('Escape')
     await expect(viewer).toHaveCount(0)
     await expect(toolTitle).toContainText('项目文件')
@@ -1714,6 +1716,12 @@ test('桌面端全局快捷键支持搜索、新建、工具面板、Esc 关闭�
     await expect(btn('中断任务')).toHaveAttribute('title', '中断任务 (Esc)')
 
     // Escape while composer is focused blurs it without interrupting.
+    await draft.fill('尚未发送的补充')
+    await page.keyboard.press('Alt+n')
+    await expect(draft).toHaveValue('尚未发送的补充')
+    await draft.evaluate((el) => el.blur())
+    await page.keyboard.press('Escape')
+    await draft.fill('')
     await draft.focus()
     await expect(draft).toBeFocused()
     await page.keyboard.press('Escape')

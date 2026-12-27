@@ -267,24 +267,25 @@ watch(
   { flush: 'post' },
 )
 function onKeydown(e: KeyboardEvent) {
-  if (!home.value || e.isComposing || e.repeat || e.defaultPrevented || sheet.value?.open) return
+  // All modal dialogs own their keyboard events, including the image viewer,
+  // screenshot editor and full-screen diagrams. Let native Escape close them.
+  if (!home.value || !wide.value || e.isComposing || e.keyCode === 229 || e.repeat ||
+      e.defaultPrevented || document.querySelector('dialog[open]')) return
+  const target = e.target instanceof HTMLElement ? e.target : document.activeElement
+  const editing = target instanceof HTMLElement &&
+    (target.matches('input, textarea, select') || target.isContentEditable)
   if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-    if (picture.value) {
-      e.preventDefault()
-      picture.value = undefined
-      return
-    }
     if (panel.value) {
       e.preventDefault()
       full('')
       return
     }
-    const target = (e.target instanceof HTMLElement ? e.target : document.activeElement) as HTMLElement | null
-    if (target && (target.matches('input, textarea, select') || target.isContentEditable)) {
+    if (editing) {
       target.blur()
       return
     }
-    if (running.value && !waiting.value && online.value && !busy.value && data.value?.writable) {
+    if (running.value && !waiting.value && !hasDraft.value && !receipt.value &&
+        !data.value?.asyncInput && online.value && !busy.value && data.value?.writable) {
       e.preventDefault()
       void act('interrupt')
     }
@@ -300,6 +301,8 @@ function onKeydown(e: KeyboardEvent) {
     }
     return
   }
+  // Option+N is a dead key in several macOS input layouts.
+  if (editing) return
   if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === 'KeyN' || key === 'n')) {
     if (home.value.project && home.value.control && !busy.value) {
       e.preventDefault()
@@ -307,7 +310,7 @@ function onKeydown(e: KeyboardEvent) {
     }
     return
   }
-  if (!wide.value || !owner.value || overview.value) return
+  if (!owner.value || overview.value) return
   if (mod && e.shiftKey && (key === 'd' || e.code === 'KeyD')) {
     if (home.value.project && !home.value.lab) {
       e.preventDefault()
@@ -1626,7 +1629,7 @@ const queueHint = computed(() => {
                 type="button"
                 v-if="!waiting && running && !hasDraft"
                 aria-label="中断任务"
-                :title="`中断任务 (${shortcut.stop})`"
+                :title="wide ? `中断任务 (${shortcut.stop})` : '中断任务'"
                 class="send"
                 :disabled="!online || busy"
                 @click="act('interrupt')"
