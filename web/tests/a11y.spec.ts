@@ -69,10 +69,27 @@ test('共享弹窗、实时区域、标题层级、地标与可见标签一致�
       sidebar.locator('[role="status"][aria-live="polite"][aria-atomic="true"]').first(),
     ).toHaveText('暂无会话')
 
+    const visibleText = async (locator: ReturnType<typeof page.locator>) =>
+      locator.evaluate((el) => {
+        const parts: string[] = []
+        const walk = (node: Node) => {
+          if (node.nodeType === Node.ELEMENT_NODE && (node as Element).classList.contains('sr-only'))
+            return
+          if (node.nodeType === Node.TEXT_NODE) {
+            const text = (node.textContent || '').trim()
+            if (text) parts.push(text)
+          } else {
+            node.childNodes.forEach(walk)
+          }
+        }
+        walk(el)
+        return parts.join(' ').replace(/\s+/g, ' ').trim()
+      })
+
     // Machine status button satisfies Label in Name (contains visible host & status text)
     const machineBtn = page.locator('button.machine')
     await expect(machineBtn).toBeVisible()
-    const machineVisible = ((await machineBtn.innerText()) || '').replace(/\s+/g, ' ').trim()
+    const machineVisible = await visibleText(machineBtn)
     await expect(machineBtn).toHaveAccessibleName(
       new RegExp(machineVisible.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
     )
@@ -80,7 +97,7 @@ test('共享弹窗、实时区域、标题层级、地标与可见标签一致�
     // FileDownload button satisfies Label in Name (contains visible text)
     const apkBtn = page.getByRole('button', { name: /ThreadKite-android-0\.3\.3\.apk/ })
     await expect(apkBtn).toBeVisible()
-    const apkVisible = ((await apkBtn.innerText()) || '').replace(/\s+/g, ' ').trim()
+    const apkVisible = await visibleText(apkBtn)
     await expect(apkBtn).toHaveAccessibleName(
       new RegExp(apkVisible.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
     )
@@ -126,7 +143,7 @@ test('共享弹窗、实时区域、标题层级、地标与可见标签一致�
     // Backdrop click-to-close
     await machineBtn.click()
     await expect(dialog).toBeVisible()
-    await dialog.click({ position: { x: 2, y: 2 } })
+    await page.mouse.click(4, 4)
     await expect(dialog).toBeHidden()
 
     // Preview view has single visible h1 and sequential headings

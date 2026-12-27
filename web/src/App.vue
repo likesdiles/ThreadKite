@@ -870,8 +870,9 @@ const queueHint = computed(() => {
         <button v-if="wide" class="machine" @click="details()">
           <Laptop /><span
             >{{ host
-            }}<small><i :class="{ off: !online }" />{{ online ? '已连接' : '离线' }}</small></span
-          ><span class="sr-only"> 电脑连接状态</span><ChevronRight />
+            }}<small><i :class="{ off: !online }" />{{ online ? '已连接' : '离线' }}</small
+            ><span class="sr-only"> 电脑连接状态</span></span
+          ><ChevronRight />
         </button>
         <footer v-else>
           <div role="status" class="message" v-if="error || notice">

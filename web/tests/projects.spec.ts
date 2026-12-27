@@ -1283,7 +1283,7 @@ test.describe('宽屏工作区', () => {
           } else await route.continue()
         })
       await btn('发送').click()
-      await expect(btn('下载 交付 结果.zip')).toBeVisible({ timeout: 20000 })
+      await expect(page.getByRole('button', { name: /下载.*交付 结果\.zip/ })).toBeVisible({ timeout: 20000 })
       await expect(page.locator('.draft-file')).toHaveCount(0)
       if (!qa) expect(largeChunks).toBe(2)
       const received = JSON.parse(readFileSync(join(temp, 'received.json'), 'utf8'))
@@ -1308,7 +1308,11 @@ test.describe('宽屏工作区', () => {
       await page.screenshot({ path: resolve('../.local/files', browserName + '-artifacts.png') })
       async function download(name: string, expected: Buffer) {
         const wait = page.waitForEvent('download', { timeout: qa ? 25000 : 10000 })
-        await btn('下载 ' + name).click()
+        await page
+          .getByRole('button', {
+            name: new RegExp('下载.*' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+          })
+          .click()
         const file = await wait
         expect(file.suggestedFilename()).toBe(downloadName(browserName, name))
         expect(readFileSync(await file.path()).equals(expected)).toBe(true)

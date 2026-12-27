@@ -22,8 +22,8 @@ const name = computed(() => props.source.path.split(/[\\/]/).pop())
         active ? (state.paused ? '继续下载 ' : '暂停下载 ') : '下载 '
       }}</span
       >{{ label
-      }}<span v-if="label.includes('下载') && (active || (name && !label.includes(name)))" class="sr-only"
-        >（{{ active ? (state.paused ? '继续下载 ' : '暂停下载 ') : '' }}{{ name }}）</span
+      }}<span v-if="(label.includes('下载') && active) || (name && !label.includes(name))" class="sr-only"
+        >（{{ active && label.includes('下载') ? (state.paused ? '继续下载 ' : '暂停下载 ') : '' }}{{ name }}）</span
       ></span
     >
   </button>
