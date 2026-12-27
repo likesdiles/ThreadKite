@@ -21,3 +21,5 @@ updates:
     groups:
       web:
         patterns: ["*"]
+        # A TypeScript major can require a new vue-tsc. Review majors separately.
+        update-types: ["minor", "patch"]

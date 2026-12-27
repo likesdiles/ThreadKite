@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { onUnmounted, ref, useId } from 'vue'
 import { screenshotSize } from './screenshot'
-import { ImagePlus, Undo2, X } from '@lucide/vue'
+import { ImagePlus, Undo2 } from '@lucide/vue'
+import AccessibleDialog from './AccessibleDialog.vue'
 const image = defineModel<string>({ required: true })
 const emit = defineEmits<{ error: [value: string] }>()
 const file = ref<HTMLInputElement>(),
   canvas = ref<HTMLCanvasElement>(),
-  dialog = ref<HTMLDialogElement>()
-const titleId = useId()
+  dialog = ref<InstanceType<typeof AccessibleDialog>>()
 const hintId = useId()
 const statusText = ref('')
 interface Ellipse {
@@ -230,36 +230,30 @@ function onCanvasKeydown(e: KeyboardEvent) {
 <template>
   <button type="button" aria-label="添加截图" :disabled="decoding" @click="file?.click()"><ImagePlus /></button>
   <input hidden type="file" accept="image/png,image/jpeg,image/webp" ref="file" @change="load" />
-  <dialog
+  <AccessibleDialog
     ref="dialog"
-    :aria-labelledby="titleId"
+    title="拖动圈选截图"
     @close="release"
   >
-    <section>
-      <div class="dialog-title">
-        <b :id="titleId">拖动圈选截图</b
-        ><button type="button" aria-label="关闭" @click="dialog?.close()"><X /></button>
-      </div>
-      <canvas
-        ref="canvas"
-        tabindex="0"
-        role="application"
-        aria-label="截图标记画布"
-        :aria-describedby="hintId"
-        @pointerdown="beginMark"
-        @pointermove="draw"
-        @pointerup="endMark"
-        @pointercancel="cancelMark"
-        @keydown="onCanvasKeydown"
-      />
-      <p :id="hintId" class="note">
-        支持拖动、两次点击对角，或聚焦画布后用方向键移动、Shift 加方向键缩放、Enter 确认、Delete 清除。
-      </p>
-      <p v-if="statusText" role="status" aria-live="polite" class="note">{{ statusText }}</p>
-      <div class="actions">
-        <button type="button" @click="reset"><Undo2 />清除标记</button
-        ><button type="button" class="primary" @click="save">添加到草稿</button>
-      </div>
-    </section>
-  </dialog>
+    <canvas
+      ref="canvas"
+      tabindex="0"
+      role="application"
+      aria-label="截图标记画布"
+      :aria-describedby="hintId"
+      @pointerdown="beginMark"
+      @pointermove="draw"
+      @pointerup="endMark"
+      @pointercancel="cancelMark"
+      @keydown="onCanvasKeydown"
+    />
+    <p :id="hintId" class="note">
+      支持拖动、两次点击对角，或聚焦画布后用方向键移动、Shift 加方向键缩放、Enter 确认、Delete 清除。
+    </p>
+    <p v-if="statusText" role="status" aria-live="polite" class="note">{{ statusText }}</p>
+    <div class="actions">
+      <button type="button" @click="reset"><Undo2 />清除标记</button
+      ><button type="button" class="primary" @click="save">添加到草稿</button>
+    </div>
+  </AccessibleDialog>
 </template>

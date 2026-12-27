@@ -583,7 +583,7 @@ class MainActivity : Activity() {
         page().apply {
             if (link != null) add(button("返回连接设置") { if (!pairing) settings() }, 8, 44)
             add(text(if (replace) "重新配对" else "连接你的电脑", 27, ink, true), 22)
-            add(text("在 Mac 菜单栏打开 ThreadKite，选择「配对手机」。也可从已配对的手机添加设备。", 15, muted), 10)
+            add(text("在 Windows 或 Linux 上使用安装脚本的 pair 命令生成链接。Mac 在菜单栏选择「配对手机」。也可从已配对的手机添加设备。", 15, muted), 10)
             add(
                 button("扫描配对二维码", true) {
                     if (
@@ -601,11 +601,12 @@ class MainActivity : Activity() {
             val field =
                 EditText(this@MainActivity).apply {
                     hint = "粘贴 HTTPS 配对链接"
+                    // setSingleLine installs its own transformation. Apply password masking last.
+                    setSingleLine(true)
                     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                     isSaveEnabled = false
                     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                     textSize = 15f
-                    setSingleLine(true)
                     setTextColor(ink)
                     setHintTextColor(muted)
                     setPadding(dp(12), 0, dp(12), 0)
