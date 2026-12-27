@@ -994,6 +994,48 @@ canvas {
   width: 17px;
   height: 17px;
 }
+.outgoing:has(+ .outgoing-actions) {
+  margin-bottom: 0;
+}
+.outgoing-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 -10px 14px 0;
+}
+.outgoing-actions button {
+  color: var(--sub);
+}
+.outgoing-actions svg {
+  width: 17px;
+  height: 17px;
+}
+.interrupted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: -6px 0 16px;
+}
+.interrupted-actions button {
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 18px;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+.interrupted-actions button.primary {
+  background: var(--wash);
+  border-color: color-mix(in srgb, var(--link) 25%, var(--line));
+  color: var(--link);
+}
+.interrupted-actions svg {
+  width: 15px;
+  height: 15px;
+}
 .work-group {
   margin: 4px 0 12px;
 }
@@ -1270,7 +1312,7 @@ textarea::placeholder {
   gap: 8px;
   align-items: center;
 }
-.turn-issue button {
+.turn-issue strong button {
   margin-left: auto;
 }
 .turn-issue p {
@@ -1281,6 +1323,32 @@ textarea::placeholder {
 .turn-issue .issue-hint {
   font-weight: 500;
   margin-bottom: 6px;
+}
+.turn-issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.turn-issue-actions button {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--tone) 28%, var(--paper));
+  background: var(--paper);
+  color: var(--ink);
+}
+.turn-issue-actions button.primary {
+  background: var(--tone);
+  border-color: var(--tone);
+  color: var(--paper);
+}
+.turn-issue-actions svg {
+  width: 15px;
+  height: 15px;
 }
 
 .inbox .state-filter {
