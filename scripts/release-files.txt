@@ -5,6 +5,7 @@
 .github/pull_request_template.md
 .github/workflows/release.yml
 .gitignore
+AGENTS.md
 CHANGELOG.md
 CONTRIBUTING.en.md
 CONTRIBUTING.md
