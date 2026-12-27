@@ -136,6 +136,16 @@ function viewable(item: Item) {
 }
 const history = ref<HTMLElement>()
 const editor = ref<HTMLTextAreaElement>()
+const searchInput = ref<HTMLInputElement>()
+const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+const shortcut = {
+  newThread: isMac ? '⌥N' : 'Alt+N',
+  files: isMac ? '⌘⇧F' : 'Ctrl+Shift+F',
+  git: isMac ? '⌘⇧D' : 'Ctrl+Shift+D',
+  shell: isMac ? '⌃`' : 'Ctrl+`',
+  search: isMac ? '⌘K' : 'Ctrl+K',
+  stop: 'Esc',
+}
 const away = ref(false)
 const queueOpen = ref(false)
 const waiting = computed(() => !!(approval.value || data.value?.desktop))
@@ -251,9 +261,78 @@ watch(
   },
   { flush: 'post' },
 )
+function onKeydown(e: KeyboardEvent) {
+  if (!home.value || e.isComposing || e.repeat || e.defaultPrevented || sheet.value?.open) return
+  if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    if (picture.value) {
+      e.preventDefault()
+      picture.value = undefined
+      return
+    }
+    if (panel.value) {
+      e.preventDefault()
+      full('')
+      return
+    }
+    const target = (e.target instanceof HTMLElement ? e.target : document.activeElement) as HTMLElement | null
+    if (target && (target.matches('input, textarea, select') || target.isContentEditable)) {
+      target.blur()
+      return
+    }
+    if (running.value && !waiting.value && online.value && !busy.value && data.value?.writable) {
+      e.preventDefault()
+      void act('interrupt')
+    }
+    return
+  }
+  const key = e.key.toLowerCase()
+  const mod = (e.metaKey || e.ctrlKey) && !e.altKey
+  if (mod && !e.shiftKey && key === 'k') {
+    if (searchInput.value) {
+      e.preventDefault()
+      searchInput.value.focus()
+      searchInput.value.select()
+    }
+    return
+  }
+  if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === 'KeyN' || key === 'n')) {
+    if (home.value.project && home.value.control && !busy.value) {
+      e.preventDefault()
+      startNew()
+    }
+    return
+  }
+  if (!wide.value || !owner.value || overview.value) return
+  if (mod && e.shiftKey && (key === 'd' || e.code === 'KeyD')) {
+    if (home.value.project && !home.value.lab) {
+      e.preventDefault()
+      full(panel.value === 'git' ? '' : 'git')
+    }
+    return
+  }
+  if (mod && e.shiftKey && (key === 'f' || e.code === 'KeyF')) {
+    if (home.value.project && !home.value.lab) {
+      e.preventDefault()
+      full(panel.value === 'files' ? '' : 'files')
+    }
+    return
+  }
+  if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === '`' || e.code === 'Backquote')) {
+    if (home.value.terminal) {
+      e.preventDefault()
+      full(panel.value === 'shell' ? '' : 'shell')
+    }
+  }
+}
 watch([wide, panel], () => nextTick(resizeContent))
-onMounted(() => window.addEventListener('resize', resizeContent))
-onUnmounted(() => window.removeEventListener('resize', resizeContent))
+onMounted(() => {
+  window.addEventListener('resize', resizeContent)
+  window.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', resizeContent)
+  window.removeEventListener('keydown', onKeydown)
+})
 const filePicker = ref<HTMLInputElement>()
 const dragging = ref(false)
 const canDownload = computed(() => owner.value && home.value?.project && !home.value.lab)
@@ -752,6 +831,7 @@ const approvalTitle = {
           <button
             v-if="home.project && home.control"
             class="new-thread"
+            :title="`新建会话 (${shortcut.newThread})`"
             :disabled="busy"
             @click="startNew"
           >
@@ -790,9 +870,11 @@ const approvalTitle = {
                 <option v-for="s in states" :key="s" :value="s">{{ s }}</option>
               </select>
               <Search /><input
+                ref="searchInput"
                 type="search"
                 v-model="query"
                 aria-label="搜索会话"
+                :title="wide ? `搜索会话 (${shortcut.search})` : undefined"
                 :placeholder="allProjects ? '按会话或项目名筛选' : '搜索会话'"
               />
             </div>
@@ -915,7 +997,7 @@ const approvalTitle = {
             <button
               v-if="home.project && !home.lab"
               aria-label="打开项目文件"
-              title="项目文件"
+              :title="`项目文件 (${shortcut.files})`"
               @click="full('files')"
             >
               <Folder />
@@ -923,12 +1005,17 @@ const approvalTitle = {
             <button
               v-if="home.project && !home.lab"
               aria-label="查看 Git 改动"
-              title="Git 改动"
+              :title="`Git 改动 (${shortcut.git})`"
               @click="full('git')"
             >
               <GitBranch />
             </button>
-            <button v-if="home.terminal" aria-label="打开终端" title="终端" @click="full('shell')">
+            <button
+              v-if="home.terminal"
+              aria-label="打开终端"
+              :title="`终端 (${shortcut.shell})`"
+              @click="full('shell')"
+            >
               <SquareTerminal />
             </button>
             <button aria-label="打开网页预览" title="网页预览" @click="full('preview')">
@@ -1426,6 +1513,7 @@ const approvalTitle = {
                 type="button"
                 v-if="!waiting && running && !hasDraft"
                 aria-label="中断任务"
+                :title="`中断任务 (${shortcut.stop})`"
                 class="send"
                 :disabled="!online || busy"
                 @click="act('interrupt')"
