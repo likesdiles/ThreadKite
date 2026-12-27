@@ -1633,3 +1633,128 @@ test('原图分块丢包仅补传缺块，校验原件，切换版本时停止',
     expect(packets).toBe(1)
   })
 })
+
+test('桌面端全局快捷键支持搜索、新建、工具面板、Esc 关闭与中断，且组合输入期间跳过', async ({
+  page,
+}) => {
+  test.setTimeout(55000)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await withProjects(async (url) => {
+    const btn = (name: string) => page.getByRole('button', { name, exact: true })
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const search = page.getByLabel('搜索会话')
+    const draft = page.getByLabel('继续对话')
+    const toolTitle = page.locator('.tool-title')
+    await page.goto(url)
+    await expect(btn('新建会话')).toBeVisible()
+    await expect(btn('新建会话')).toHaveAttribute('title', /新建会话 \((?:⌥N|Alt\+N)\)/)
+
+    // Alt+N in overview opens the project selection dialog; native Escape closes it.
+    await page.keyboard.press('Alt+n')
+    await expect(page.locator('dialog[open]')).toContainText('选择新会话的项目')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+
+    // Select a project and check desktop tool shortcut hints.
+    await btn('项目甲').click()
+    await expect(draft).toBeVisible()
+    await expect(btn('打开项目文件')).toHaveAttribute('title', /项目文件 \((?:⌘⇧F|Ctrl\+Shift\+F)\)/)
+    await expect(btn('查看 Git 改动')).toHaveAttribute('title', /Git 改动 \((?:⌘⇧D|Ctrl\+Shift\+D)\)/)
+    await expect(btn('打开终端')).toHaveAttribute('title', /终端 \((?:⌃`|Ctrl\+`)\)/)
+
+    // Cmd/Ctrl+K focuses and selects existing search query.
+    await search.fill('已有关键词')
+    await draft.focus()
+    await page.keyboard.press(`${mod}+k`)
+    await expect(search).toBeFocused()
+    expect(
+      await search.evaluate((el: HTMLInputElement) =>
+        el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0),
+      ),
+    ).toBe('已有关键词')
+    await search.fill('')
+    await search.evaluate((el) => el.blur())
+
+    // Tool panel toggles: Files, Git, Shell.
+    await page.keyboard.press(`${mod}+Shift+F`)
+    await expect(toolTitle).toContainText('项目文件')
+    await expect(btn('readme.txt')).toBeVisible()
+    await page.keyboard.press(`${mod}+Shift+F`)
+    await expect(toolTitle).toHaveCount(0)
+    await expect(draft).toBeVisible()
+
+    await page.keyboard.press(`${mod}+Shift+D`)
+    await expect(toolTitle).toContainText('Git 改动')
+    await page.keyboard.press(`${mod}+Shift+D`)
+    await expect(toolTitle).toHaveCount(0)
+
+    await page.keyboard.press('Control+Backquote')
+    await expect(toolTitle).toContainText('终端')
+    await expect(btn('启动本机终端')).toBeVisible()
+    await page.keyboard.press('Control+Backquote')
+    await expect(toolTitle).toHaveCount(0)
+
+    // Escape closes image viewer first, then the underlying tool panel.
+    await page.keyboard.press(`${mod}+Shift+F`)
+    await expect(btn('样图 1.png')).toBeVisible()
+    await btn('样图 1.png').click()
+    const viewer = page.getByRole('dialog', { name: '查看图片' })
+    await expect(viewer).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    await expect(toolTitle).toContainText('项目文件')
+    await page.keyboard.press('Escape')
+    await expect(toolTitle).toHaveCount(0)
+    await expect(draft).toBeVisible()
+
+    // Start a running turn and verify Escape blur, dialog guard, IME guard, and interruption.
+    await draft.fill('检查快捷键中断')
+    await btn('发送').click()
+    await expect(btn('中断任务')).toBeVisible()
+    await expect(btn('中断任务')).toHaveAttribute('title', '中断任务 (Esc)')
+
+    // Escape while composer is focused blurs it without interrupting.
+    await draft.focus()
+    await expect(draft).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(draft).not.toBeFocused()
+    await expect(btn('中断任务')).toBeVisible()
+
+    // Escape while native modal dialog is open closes the dialog without interrupting.
+    await btn('连接详情').click()
+    await expect(page.locator('dialog[open]')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+    await expect(btn('中断任务')).toBeVisible()
+
+    // IME composing keydown events must be ignored.
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }),
+      )
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'F',
+          code: 'KeyF',
+          ctrlKey: true,
+          shiftKey: true,
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    await expect(btn('中断任务')).toBeVisible()
+    await expect(toolTitle).toHaveCount(0)
+
+    // Escape with no overlay or focused input interrupts the running turn.
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('这轮已中断，可以继续发送消息')).toBeVisible({ timeout: 12000 })
+    await expect(btn('中断任务')).toHaveCount(0)
+
+    // Alt+N in a selected project opens a new thread composer directly.
+    await page.keyboard.press('Alt+n')
+    await expect(page.locator('h1')).toHaveText('今天要做什么？')
+    await expect(draft).toHaveValue('')
+  })
+})
