@@ -12,6 +12,9 @@
   --indigo: #4741f2;
   --link: #424bca;
   --ok: #0d8560;
+  --focus-ring-color: #424bca;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
   --shadow: 0 4px 18px #1f325509;
   --pad: clamp(17px, 4vw, 32px);
   color: var(--ink);
@@ -59,9 +62,49 @@ button:disabled {
 button:enabled:active {
   transform: scale(0.97);
 }
-:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
+:focus-visible,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link:focus-visible {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 100;
+  width: auto;
+  height: auto;
+  margin: 0;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--link);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
 }
 svg {
   width: 20px;
@@ -432,13 +475,15 @@ textarea {
   line-height: 1.5;
   resize: none;
   width: 100%;
-  outline: none;
 }
-textarea:focus-visible {
+form textarea,
+form textarea:focus-visible {
   outline: none;
 }
 form:focus-within {
-  border-color: var(--link);
+  border-color: var(--focus-ring-color);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .source {
   font-size: 13px;
@@ -575,6 +620,7 @@ dialog code,
     --link: #abb0ff;
     --indigo: #575fee;
     --ok: #4cd5af;
+    --focus-ring-color: #abb0ff;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -619,8 +665,10 @@ select {
   max-width: 64%;
 }
 input:focus-visible,
-select:focus-visible {
-  outline: 2px solid var(--link);
+select:focus-visible,
+textarea:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 button.primary,
 .empty button.primary {
