@@ -48,6 +48,7 @@ import { sizeLabel, downloadStatus, recentTransfers } from './transfers'
 import TransferCenter from './TransferCenter.vue'
 import Reply from './Reply.vue'
 import Diff from './Diff.vue'
+import DiffReview from './DiffReview.vue'
 import Preview from './Preview.vue'
 import WindowList from './WindowList.vue'
 import Tools from './Tools.vue'
@@ -228,16 +229,23 @@ watch([current, waiting], () => {
   away.value = false
 })
 const panel = ref<'' | 'devices' | 'files' | 'git' | 'shell' | 'preview'>('')
+const dockMedia = window.matchMedia('(min-width: 1200px)')
+const canDock = ref(dockMedia.matches)
+const updateDock = () => {
+  canDock.value = dockMedia.matches
+}
+const dockedGit = computed(() => panel.value === 'git' && canDock.value && wide.value)
+const chatHidden = computed(() => !!panel.value && !dockedGit.value)
 function fitEditor() {
   const el = editor.value
-  if (!el || panel.value) return
+  if (!el || chatHidden.value) return
   el.style.height = 'auto'
   // v-show can still be hidden while the return from a tool is committing.
   const height = el.scrollHeight
   if (height) el.style.height = height + 'px'
 }
 function resizeContent() {
-  if (panel.value) return
+  if (chatHidden.value) return
   fitEditor()
   // A resize may arrive before the scroll event for a reader moving up.
   // Measure the new position without forcing the timeline to the bottom.
@@ -247,13 +255,19 @@ watch(
   [draft, editor],
   () => {
     fitEditor()
-    if (editor.value && !panel.value && !away.value && !waiting.value && !archived.value) bottom()
+    if (editor.value && !chatHidden.value && !away.value && !waiting.value && !archived.value) bottom()
   },
   { flush: 'post' },
 )
-watch([wide, panel], () => nextTick(resizeContent))
-onMounted(() => window.addEventListener('resize', resizeContent))
-onUnmounted(() => window.removeEventListener('resize', resizeContent))
+watch([wide, panel, dockedGit], () => nextTick(resizeContent))
+onMounted(() => {
+  window.addEventListener('resize', resizeContent)
+  dockMedia.addEventListener('change', updateDock)
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', resizeContent)
+  dockMedia.removeEventListener('change', updateDock)
+})
 const filePicker = ref<HTMLInputElement>()
 const dragging = ref(false)
 const canDownload = computed(() => owner.value && home.value?.project && !home.value.lab)
@@ -264,7 +278,7 @@ const canAttach = computed(
     !busy.value &&
     !waiting.value &&
     !answering.value &&
-    !panel.value &&
+    !chatHidden.value &&
     (mode.value === 'new' || (mode.value === 'chat' && data.value?.writable)),
 )
 const hasDraft = computed(() => !!draft.value.trim() || !!image.value || !!files.value.length)
@@ -629,10 +643,11 @@ async function retry() {
     refresh()
   }
 }
-function insert(text: string) {
+function insert(text: string, keepDrawer = false) {
   draft.value = [draft.value, text].filter(Boolean).join('\n')
-  panel.value = ''
+  if (!keepDrawer) panel.value = ''
   notice.value = '已放入草稿，核对后再发送。'
+  void nextTick(() => editor.value?.focus())
 }
 watch(
   () => [content.value.length, approval.value?.key, content.value.at(-1)?.text],
@@ -871,12 +886,13 @@ const approvalTitle = {
         @insert="insert"
       />
       <Tools
-        v-else-if="panel"
+        v-else-if="panel && !dockedGit"
         :key="panel"
         :panel="panel"
         :home="home"
         @back="full('')"
         @picture="viewFile"
+        @insert="insert"
       />
       <ImageViewer
         v-if="picture"
@@ -888,7 +904,7 @@ const approvalTitle = {
         v-if="wide || mode !== 'list'"
         class="surface conversation"
         :class="{ compose: mode === 'new' }"
-        v-show="!panel"
+        v-show="!chatHidden"
         @dragover="drag"
         @dragenter="drag"
         @drop="drop"
@@ -924,7 +940,9 @@ const approvalTitle = {
               v-if="home.project && !home.lab"
               aria-label="查看 Git 改动"
               title="Git 改动"
-              @click="full('git')"
+              :class="{ active: dockedGit }"
+              :aria-pressed="dockedGit"
+              @click="full(panel === 'git' ? '' : 'git')"
             >
               <GitBranch />
             </button>
@@ -1512,6 +1530,14 @@ const approvalTitle = {
           </p>
         </footer>
       </div>
+      <aside v-if="dockedGit" class="review-drawer" aria-label="Git 改动审阅">
+        <DiffReview
+          docked
+          :folder="folder"
+          @back="full('')"
+          @comment="(t) => insert(t, true)"
+        />
+      </aside>
       <dialog ref="sheet" @click.self="sheet?.close()" @close="renaming = false; cancelChecks()">
         <section class="panel">
           <div class="dialog-title">

@@ -12,7 +12,7 @@ import {
   ShieldCheck,
   SquareTerminal,
 } from '@lucide/vue'
-import Diff from './Diff.vue'
+import DiffReview from './DiffReview.vue'
 import FileDownload from './FileDownload.vue'
 import FileStatus from './FileStatus.vue'
 import UpgradeSite from './UpgradeSite.vue'
@@ -23,7 +23,7 @@ import NotificationChannels from './NotificationChannels.vue'
 import { isImageFile } from './pictures'
 import { call, nativeAndroid, type Home, type Device } from './api'
 const props = defineProps<{ panel: 'devices' | 'files' | 'git' | 'shell'; home: Home }>()
-const emit = defineEmits<{ back: []; picture: [path: string] }>()
+const emit = defineEmits<{ back: []; picture: [path: string]; insert: [text: string] }>()
 type Entry = { device: string; op: string; at: number; ok: boolean }
 const audit = ref<Entry[]>([])
 const labels: Record<string, string> = {
@@ -44,6 +44,8 @@ const labels: Record<string, string> = {
   close: '关闭预览',
   reopen: '打开预览',
   git: 'Git 改动',
+  'git.summary': 'Git 改动摘要',
+  'git.file': '查看文件差异',
   files: '浏览文件',
   'file.download': '下载文件',
   'upload.begin': '上传文件',
@@ -224,10 +226,6 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibility)
   if (props.panel === 'devices') run(refresh)
   if (props.panel === 'files') browse('')
-  if (props.panel === 'git')
-    run(async () => {
-      text.value = (await call<string>('git')) || '工作区干净'
-    })
 })
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibility)
@@ -358,7 +356,7 @@ onUnmounted(() => {
           <SquareTerminal />{{ started ? '结束终端' : '启动本机终端' }}
         </button>
       </template>
-      <Diff v-if="text && panel === 'git'" class="output" :text="text" />
+      <DiffReview v-if="panel === 'git'" @comment="emit('insert', $event)" />
       <pre v-else-if="text" class="output" ref="log">{{ text }}</pre>
     </main>
     <footer v-if="started">
