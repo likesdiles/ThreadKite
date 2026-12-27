@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, MessageCircleQuestion } from '@lucide/vue'
 import type { Question } from './thread'
+import LiveRegion from './LiveRegion.vue'
 
 const props = defineProps<{
   questions: Question[]
@@ -19,6 +20,8 @@ const current = computed(() => props.questions[index.value])
 const last = computed(() => index.value === props.questions.length - 1)
 const valid = (n: number) =>
   !!answers.value[n]?.trim() && new TextEncoder().encode(answers.value[n]).length <= 4000
+const errorId = useId()
+const tooLong = computed(() => !!answers.value[index.value]?.trim() && !valid(index.value))
 const box = ref<HTMLElement>()
 function move(delta: number) {
   index.value += delta
@@ -41,7 +44,7 @@ function recommended(label: string) {
     <div class="question-body" ref="box">
       <p v-if="mcp">{{ reason }}</p>
       <small v-if="current.header && !mcp">{{ current.header }}</small>
-      <h3 aria-live="polite">{{ current.question }}</h3>
+      <h2 aria-live="polite">{{ current.question }}</h2>
       <button
         v-for="(o, i) in current.options"
         :key="current.id + i"
@@ -67,6 +70,8 @@ function recommended(label: string) {
         v-if="!mcp"
         :key="current.id"
         :aria-label="current.header || '自定义回答'"
+        :aria-invalid="tooLong ? 'true' : undefined"
+        :aria-describedby="tooLong ? errorId : undefined"
         :value="
           current.options?.some((o) => o.label === answers[index]) ? '' : answers[index] || ''
         "
@@ -75,9 +80,14 @@ function recommended(label: string) {
         :disabled="disabled"
         @input="answers[index] = ($event.target as HTMLTextAreaElement).value"
       />
-      <small v-if="answers[index]?.trim() && !valid(index)"
-        >回答过长，请缩短到 4000 字节以内。</small
+      <LiveRegion
+        :id="errorId"
+        tag="small"
+        politeness="assertive"
+        :class="{ 'sr-only': !tooLong }"
       >
+        {{ tooLong ? '回答过长，请缩短到 4000 字节以内。' : '' }}
+      </LiveRegion>
     </div>
     <div class="step-nav">
       <button v-if="mcp" :disabled="disabled" @click="$emit('decline')">拒绝请求</button>
@@ -147,7 +157,7 @@ function recommended(label: string) {
   min-height: 64px;
   padding: 2px;
 }
-h3 {
+h2 {
   margin: 4px 0 14px;
   white-space: pre-wrap;
   font-size: 17px;

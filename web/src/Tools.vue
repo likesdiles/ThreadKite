@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, useId } from 'vue'
 import {
   ArrowLeft,
   ArrowUp,
@@ -87,6 +87,7 @@ const path = ref(''),
   list = ref<{ dir: boolean; name: string }[]>(),
   input = ref(''),
   log = ref<HTMLElement>()
+const shellInputId = useId()
 let timer: number,
   unmounted = false
 async function run(fn: () => Promise<void>) {
@@ -237,9 +238,9 @@ onUnmounted(() => {
   <div class="surface">
     <header>
       <button aria-label="返回" @click="emit('back')"><ArrowLeft /></button>
-      <strong class="tool-title"
+      <h1 class="tool-title"
         >{{ { devices: '设备与通知', files: '项目文件', git: 'Git 改动', shell: '终端' }[panel]
-        }}<small v-if="panel !== 'devices'">{{ home.folder }}</small></strong
+        }}<small v-if="panel !== 'devices'">{{ home.folder }}</small></h1
       ><span class="spacer" />
     </header>
     <main class="panel">
@@ -271,7 +272,7 @@ onUnmounted(() => {
                 }}<small>{{ d.name }} · {{ d.id.slice(-6) }}</small></span
               >
               <small v-if="d.id === home.device.id">本机</small>
-              <button v-else :disabled="busy" aria-label="撤销设备" @click="revoke(d)">
+              <button v-else :disabled="busy" :aria-label="'撤销设备 ' + d.user + ' · ' + d.name" @click="revoke(d)">
                 <Trash2 />
               </button>
             </div>
@@ -361,14 +362,16 @@ onUnmounted(() => {
     </main>
     <footer v-if="started">
       <form class="bar" @submit.prevent="shell('write', input + '\n')">
+        <label :for="shellInputId" class="sr-only">终端命令</label>
         <input
+          :id="shellInputId"
           v-model="input"
           placeholder="输入命令"
           autocapitalize="off"
           autocomplete="off"
           :spellcheck="false"
         />
-        <button type="button" @click="shell('write', '\x03')">^C</button>
+        <button type="button" aria-label="发送中断信号 (Ctrl+C)" @click="shell('write', '\x03')">^C</button>
         <button class="send" aria-label="运行命令" :disabled="busy"><ArrowUp /></button>
       </form>
     </footer>

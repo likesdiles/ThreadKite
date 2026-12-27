@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -138,6 +139,131 @@ func imageResult(q codex.Message) M {
 	return M{"data": items}
 }
 
+type retryState struct {
+	mu    sync.Mutex
+	turns []M
+	items []M
+	seq   int
+}
+
+var retryData retryState
+
+func initRetry(mode string) {
+	retryData.mu.Lock()
+	defer retryData.mu.Unlock()
+	retryData.seq = 1
+	switch mode {
+	case "retry-failed", "retry-readonly":
+		retryData.turns = []M{{
+			"id":     "turn-fail",
+			"status": "failed",
+			"error":  M{"message": "upstream rate limit exceeded", "hint": "请稍后重试"},
+		}}
+		retryData.items = []M{{
+			"turnId": "turn-fail",
+			"item": M{
+				"id":      "u-fail",
+				"type":    "userMessage",
+				"content": codex.Text("修复构建脚本的超时问题"),
+			},
+		}}
+	case "retry-failed-media":
+		retryData.turns = []M{{
+			"id":     "turn-media",
+			"status": "failed",
+			"error":  M{"message": "model request timed out"},
+		}}
+		retryData.items = []M{{
+			"turnId": "turn-media",
+			"item": M{
+				"id":   "u-media",
+				"type": "userMessage",
+				"content": []M{
+					{"type": "image", "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},
+					{"type": "text", "text": "检查这张截图里的按钮对齐"},
+				},
+			},
+		}}
+	case "retry-interrupted":
+		retryData.turns = []M{{
+			"id":     "turn-int",
+			"status": "interrupted",
+		}}
+		retryData.items = []M{{
+			"turnId": "turn-int",
+			"item": M{
+				"id":      "u-int",
+				"type":    "userMessage",
+				"content": codex.Text("把变更整理成发布说明"),
+			},
+		}}
+	}
+}
+
+func retryResult(q codex.Message, ws *websocket.Conn) (M, bool) {
+	root, err := os.Getwd()
+	check(err)
+	switch q.Method {
+	case "thread/loaded/list":
+		return M{"data": []string{"history"}}, true
+	case "thread/resume", "thread/read":
+		return M{"thread": M{"id": "history", "cwd": root, "modelProvider": "openai", "model": "sample-model", "name": "重试验证", "preview": "对话", "status": M{"type": "idle"}}}, true
+	case "thread/turns/list":
+		retryData.mu.Lock()
+		defer retryData.mu.Unlock()
+		turns := make([]M, len(retryData.turns))
+		for i, t := range retryData.turns {
+			turns[len(retryData.turns)-1-i] = t
+		}
+		return M{"data": turns}, true
+	case "thread/items/list":
+		retryData.mu.Lock()
+		defer retryData.mu.Unlock()
+		items := make([]M, len(retryData.items))
+		for i, it := range retryData.items {
+			items[len(retryData.items)-1-i] = it
+		}
+		return M{"data": items}, true
+	case "turn/start":
+		var p struct {
+			Input []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		check(json.Unmarshal(q.Params, &p))
+		var parts []string
+		for _, in := range p.Input {
+			if in.Text != "" {
+				parts = append(parts, in.Text)
+			}
+		}
+		prompt := strings.Join(parts, "\n")
+		retryData.mu.Lock()
+		retryData.seq++
+		tid := fmt.Sprintf("turn-retry-%d", retryData.seq)
+		uid := fmt.Sprintf("u-retry-%d", retryData.seq)
+		aid := fmt.Sprintf("a-retry-%d", retryData.seq)
+		userItem := M{"id": uid, "type": "userMessage", "content": codex.Text(prompt)}
+		agentItem := M{"id": aid, "type": "agentMessage", "text": "已重试成功：" + prompt}
+		retryData.turns = append(retryData.turns, M{"id": tid, "status": "completed"})
+		retryData.items = append(retryData.items,
+			M{"turnId": tid, "item": userItem},
+			M{"turnId": tid, "item": agentItem},
+		)
+		retryData.mu.Unlock()
+		if ws.WriteJSON(M{"id": q.ID, "result": M{"turn": M{"id": tid, "status": "inProgress"}}}) != nil {
+			return nil, false
+		}
+		_ = ws.WriteJSON(M{"method": "turn/started", "params": M{"threadId": "history", "turn": M{"id": tid, "status": "inProgress"}}})
+		_ = ws.WriteJSON(M{"method": "item/completed", "params": M{"threadId": "history", "turnId": tid, "item": userItem}})
+		_ = ws.WriteJSON(M{"method": "item/completed", "params": M{"threadId": "history", "turnId": tid, "item": agentItem}})
+		_ = ws.WriteJSON(M{"method": "turn/completed", "params": M{"threadId": "history", "turn": M{"id": tid, "status": "completed"}}})
+		return nil, true
+	}
+	return M{"data": []M{}}, true
+}
+
 func serve(w http.ResponseWriter, r *http.Request) {
 	up := websocket.Upgrader{}
 	ws, err := up.Upgrade(w, r, nil)
@@ -208,6 +334,16 @@ func serve(w http.ResponseWriter, r *http.Request) {
 		if (mode == "images" || mode == "android") && strings.HasPrefix(q.Method, "thread/") {
 			res = imageResult(q)
 		}
+		if strings.HasPrefix(mode, "retry-") && (strings.HasPrefix(q.Method, "thread/") || q.Method == "turn/start") {
+			r2, ok := retryResult(q, ws)
+			if !ok {
+				return
+			}
+			if r2 == nil {
+				continue
+			}
+			res = r2
+		}
 		if ws.WriteJSON(M{"id": q.ID, "result": res}) != nil {
 			return
 		}
@@ -247,7 +383,10 @@ func main() {
 		check(err)
 		check(os.WriteFile("kite.png", data, 0600))
 	}
-	if strings.HasPrefix(scenario(), "history") || scenario() == "images" || scenario() == "android" {
+	if strings.HasPrefix(scenario(), "retry-") {
+		initRetry(scenario())
+	}
+	if strings.HasPrefix(scenario(), "history") || scenario() == "images" || scenario() == "android" || strings.HasPrefix(scenario(), "retry-") {
 		space.Initial = "history"
 	}
 	space.Start()
@@ -304,7 +443,11 @@ func main() {
 			defer app.Preview.CloseOwner("")
 		}
 	}
-	token, err := store.Invite("Lab", "owner")
+	role := "owner"
+	if scenario() == "retry-readonly" {
+		role = "reader"
+	}
+	token, err := store.Invite("Lab", role)
 	check(err)
 	check(os.WriteFile("invite", []byte(origin+"/#"+token), 0600))
 	defer os.Remove("invite")

@@ -169,8 +169,8 @@ function onFrameLoad() {
   <div class="surface preview">
     <header>
       <button aria-label="返回" @click="view ? show() : emit('back')"><ArrowLeft /></button>
-      <strong class="tool-title"
-        >{{ view ? '本机端口 ' + view.root : '网页预览' }}<small>{{ folder }}</small></strong
+      <h1 class="tool-title"
+        >{{ view ? '本机端口 ' + view.root : '网页预览' }}<small>{{ folder }}</small></h1
       >
       <button v-if="!view" :disabled="busy" aria-label="刷新端口" @click="execute(list)">
         <RefreshCw />

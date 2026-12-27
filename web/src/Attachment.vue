@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
 import { screenshotSize } from './screenshot'
-import { ImagePlus, Undo2, X } from '@lucide/vue'
+import { ImagePlus, Undo2 } from '@lucide/vue'
+import AccessibleDialog from './AccessibleDialog.vue'
 const image = defineModel<string>({ required: true })
 const emit = defineEmits<{ error: [value: string] }>()
 const file = ref<HTMLInputElement>(),
   canvas = ref<HTMLCanvasElement>(),
-  dialog = ref<HTMLDialogElement>()
+  dialog = ref<InstanceType<typeof AccessibleDialog>>()
 let original: ImageBitmap | undefined, start: [number, number] | undefined
 let generation = 0
 const decoding = ref(false)
@@ -92,26 +93,21 @@ function endMark(e: PointerEvent) {
 <template>
   <button type="button" aria-label="添加截图" :disabled="decoding" @click="file?.click()"><ImagePlus /></button>
   <input hidden type="file" accept="image/png,image/jpeg,image/webp" ref="file" @change="load" />
-  <dialog
+  <AccessibleDialog
     ref="dialog"
+    title="拖动圈选截图"
     @close="release"
   >
-    <section>
-      <div class="dialog-title">
-        <b>拖动圈选截图</b
-        ><button type="button" aria-label="关闭" @click="dialog?.close()"><X /></button>
-      </div>
-      <canvas
-        ref="canvas"
-        @pointerdown="beginMark"
-        @pointermove="draw"
-        @pointerup="endMark"
-        @pointercancel="start = undefined"
-      />
-      <div class="actions">
-        <button type="button" @click="reset"><Undo2 />清除标记</button
-        ><button type="button" class="primary" @click="save">添加到草稿</button>
-      </div>
-    </section>
-  </dialog>
+    <canvas
+      ref="canvas"
+      @pointerdown="beginMark"
+      @pointermove="draw"
+      @pointerup="endMark"
+      @pointercancel="start = undefined"
+    />
+    <div class="actions">
+      <button type="button" @click="reset"><Undo2 />清除标记</button
+      ><button type="button" class="primary" @click="save">添加到草稿</button>
+    </div>
+  </AccessibleDialog>
 </template>
