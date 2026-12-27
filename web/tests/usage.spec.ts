@@ -409,7 +409,7 @@ test('安卓会话只留一次顶部安全区，旧版提示升级，新版按�
   await withFixture('android', async (link) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(link)
-    const apk = page.getByRole('button', { name: '下载 ThreadKite-android-0.3.3.apk' })
+    const apk = page.getByRole('button', { name: /ThreadKite-android-0\.3\.3\.apk/ })
     await expect(apk).toBeVisible()
     const header = page.locator('.conversation > header')
     // Simulate a WebView that forwards the 39px inset already applied by its host.

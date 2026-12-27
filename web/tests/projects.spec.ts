@@ -453,11 +453,11 @@ test('桌面 Chrome 推送注册超时可恢复，迟到的订阅必须确认后
       const enable = btn('开启审批与任务通知')
       const disable = btn('停用审批与任务通知')
       async function open() {
-        await btn('电脑连接状态').click()
+        await page.getByRole('button', { name: /电脑连接状态/ }).click()
         await btn('设备与通知').click()
       }
       await page.goto(url)
-      await expect(btn('电脑连接状态')).toBeVisible()
+      await expect(page.getByRole('button', { name: /电脑连接状态/ })).toBeVisible()
       await page.evaluate(() => {
         Object.defineProperty(navigator, 'userAgent', {
           value: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36',
@@ -832,7 +832,7 @@ test('会话首页跨项目展示、置顶去重和返回来源', async ({ page,
       else await expect(page.getByText('已处理完成')).toBeVisible()
       await btn('会话列表').click()
       await expect(row(title)).toBeVisible()
-      if (pin) await row(title).getByRole('button', { name: '置顶', exact: true }).click()
+      if (pin) await row(title).getByRole('button', { name: /^置顶 / }).click()
     }
     await picker.selectOption({ label: '项目甲' })
     await create(first, true)
@@ -871,7 +871,7 @@ test('会话首页跨项目展示、置顶去重和返回来源', async ({ page,
     await expect(selected).toHaveText('全部项目')
     await expect(search).toHaveValue('项目乙')
     await search.clear()
-    await row(second).getByRole('button', { name: '取消置顶' }).click()
+    await row(second).getByRole('button', { name: /^取消置顶 / }).click()
     await expect(rows.nth(1)).toContainText('进行中')
     await expect(row(second)).toHaveCount(1)
     await page.setViewportSize({ width: 320, height: 640 })
@@ -1115,14 +1115,14 @@ test('机主检查默认认证并按会话刷新模型，保留草稿和配对',
     await button('项目甲').click()
     const draft = page.getByLabel('继续对话')
     await draft.fill('保留这条草稿')
-    await button('选择模型').click()
+    await page.getByRole('button', { name: /选择模型/ }).click()
     await expect(dialog).toContainText('电脑端供应商配置')
     await expect(dialog).toContainText('跟随 Codex 会沿用电脑端设置')
     await button('完成').click()
     await expect(draft).toHaveValue('保留这条草稿')
     await button('发送').click()
     await expect(page.locator('.reply').last()).toContainText('已处理完成')
-    await button('选择模型').click()
+    await page.getByRole('button', { name: /选择模型/ }).click()
     await expect(dialog).toContainText('跟随 Codex 会沿用电脑端设置')
     await button('刷新认证状态').click()
     await expect(dialog).toContainText('电脑端供应商配置')
@@ -1289,7 +1289,7 @@ test.describe('宽屏工作区', () => {
           } else await route.continue()
         })
       await btn('发送').click()
-      await expect(btn('下载 交付 结果.zip')).toBeVisible({ timeout: 20000 })
+      await expect(page.getByRole('button', { name: /下载.*交付 结果\.zip/ })).toBeVisible({ timeout: 20000 })
       await expect(page.locator('.draft-file')).toHaveCount(0)
       if (!qa) expect(largeChunks).toBe(2)
       const received = JSON.parse(readFileSync(join(temp, 'received.json'), 'utf8'))
@@ -1314,7 +1314,11 @@ test.describe('宽屏工作区', () => {
       await page.screenshot({ path: resolve('../.local/files', browserName + '-artifacts.png') })
       async function download(name: string, expected: Buffer) {
         const wait = page.waitForEvent('download', { timeout: qa ? 25000 : 10000 })
-        await btn('下载 ' + name).click()
+        await page
+          .getByRole('button', {
+            name: new RegExp('下载.*' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+          })
+          .click()
         const file = await wait
         expect(file.suggestedFilename()).toBe(downloadName(browserName, name))
         expect(readFileSync(await file.path()).equals(expected)).toBe(true)
@@ -1374,7 +1378,7 @@ test.describe('宽屏工作区', () => {
       await expect(draft).toBeVisible()
       await shot('compose')
       await create(first)
-      await row(first).getByRole('button', { name: '置顶', exact: true }).click()
+      await row(first).getByRole('button', { name: /^置顶 / }).click()
       await btn('新建会话').click()
       await create('更新接口文档')
       await picker.selectOption({ label: '全部项目' })
