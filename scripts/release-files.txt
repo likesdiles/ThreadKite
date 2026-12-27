@@ -355,6 +355,7 @@ web/public/manifest.webmanifest
 web/public/sw.js
 web/src/App.vue
 web/src/Attachment.vue
+web/src/ComposerMenu.vue
 web/src/ConnectionHealth.vue
 web/src/Diagram.vue
 web/src/Diff.vue
@@ -379,6 +380,7 @@ web/src/UsageCard.vue
 web/src/WindowList.vue
 web/src/androidSave.ts
 web/src/api.ts
+web/src/composer.ts
 web/src/diagram.worker.ts
 web/src/diagrams.ts
 web/src/direct.ts
@@ -392,6 +394,8 @@ web/src/style.css
 web/src/thread.ts
 web/src/transfers.ts
 web/static.go
+web/tests/composer.spec.ts
+web/tests/composer_fixture.go
 web/tests/handoff.spec.ts
 web/tests/https.spec.ts
 web/tests/lan.spec.ts
