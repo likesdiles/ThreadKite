@@ -35,7 +35,7 @@ import {
   Paperclip,
   FileText,
 } from '@lucide/vue'
-import { useThread, type Item } from './thread'
+import { useThread, userHasMedia, userPromptText, type Item } from './thread'
 import PromptQueue from './PromptQueue.vue'
 import UsageCard from './UsageCard.vue'
 import ConnectionHealth from './ConnectionHealth.vue'
@@ -108,6 +108,8 @@ const {
   notice,
   approval,
   running,
+  interruptedPrompt,
+  interruptedHasMedia,
   refresh,
   act,
 } = useThread()
@@ -634,6 +636,35 @@ function insert(text: string) {
   panel.value = ''
   notice.value = '已放入草稿，核对后再发送。'
 }
+const canRetry = computed(
+  () =>
+    online.value &&
+    !busy.value &&
+    !running.value &&
+    !waiting.value &&
+    !receipt.value &&
+    !!data.value?.writable,
+)
+async function retryPrompt(text: string, hasMedia = false) {
+  const prompt = text.trim()
+  if (!prompt || !canRetry.value) return
+  if (await act('send', undefined, prompt)) {
+    if (hasMedia) notice.value = '已重新发送文字内容，原图片或附件未包含。'
+    bottom()
+  }
+}
+function editPrompt(text: string, hasMedia = false) {
+  const prompt = text.trim()
+  if (!prompt || !data.value?.writable) return
+  if (draft.value.trim() !== prompt) {
+    draft.value = [draft.value, prompt].filter(Boolean).join('\n')
+  }
+  panel.value = ''
+  notice.value = hasMedia
+    ? '已将文字内容填入草稿（不含原图片或附件），核对后再发送。'
+    : '已放入草稿，核对后再发送。'
+  void nextTick(() => editor.value?.focus())
+}
 watch(
   () => [content.value.length, approval.value?.key, content.value.at(-1)?.text],
   async () => {
@@ -1023,6 +1054,21 @@ const approvalTitle = {
                     </strong>
                     <p v-if="item.issueHint" class="issue-hint">{{ item.issueHint }}</p>
                     <p>{{ item.text }}</p>
+                    <div
+                      v-if="item.status === 'failed' && item.retryText && data.writable"
+                      class="turn-issue-actions"
+                    >
+                      <button
+                        class="primary"
+                        :disabled="!canRetry"
+                        @click="retryPrompt(item.retryText, item.retryMedia)"
+                      >
+                        <RefreshCw />重试
+                      </button>
+                      <button @click="editPrompt(item.retryText, item.retryMedia)">
+                        <PenSquare />编辑后重发
+                      </button>
+                    </div>
                   </div>
                   <template v-else-if="item.type === 'userMessage'">
                     <QuestionHistory v-if="item.replies?.length" :item="item" />
@@ -1049,6 +1095,21 @@ const approvalTitle = {
                       /><span class="sent-file" v-for="(name, i) in item.attachments" :key="i"
                         ><FileText />{{ name }}</span
                       >
+                    </div>
+                    <div v-if="userPromptText(item)" class="outgoing-actions">
+                      <button
+                        aria-label="复制消息"
+                        @click="copy(userPromptText(item))"
+                      >
+                        <Check v-if="copying === userPromptText(item)" /><Copy v-else />
+                      </button>
+                      <button
+                        v-if="data.writable"
+                        aria-label="填入草稿"
+                        @click="editPrompt(userPromptText(item), userHasMedia(item))"
+                      >
+                        <PenSquare />
+                      </button>
                     </div>
                   </template>
                   <template v-else>
@@ -1183,9 +1244,21 @@ const approvalTitle = {
               </p>
             </details>
             <div v-if="running && !approval && !data.desktop" class="thinking"><i />{{ data.external ? '电脑正在处理 · 同步已保存的进度' : '正在处理' }}</div>
-            <p v-if="data.turns?.at(-1)?.status === 'interrupted'" class="caption">
-              这轮已中断，可以继续发送消息
-            </p>
+            <template v-if="data.turns?.at(-1)?.status === 'interrupted'">
+              <p class="caption">这轮已中断，可以继续发送消息</p>
+              <div v-if="interruptedPrompt && data.writable" class="interrupted-actions">
+                <button
+                  class="primary"
+                  :disabled="!canRetry"
+                  @click="retryPrompt(interruptedPrompt, interruptedHasMedia)"
+                >
+                  <RefreshCw />重新发送
+                </button>
+                <button @click="editPrompt(interruptedPrompt, interruptedHasMedia)">
+                  <PenSquare />编辑后重发
+                </button>
+              </div>
+            </template>
           </template>
         </main>
         <div v-if="(away || archived) && mode === 'chat' && data" class="jump">

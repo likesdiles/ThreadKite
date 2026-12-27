@@ -18,6 +18,8 @@ import { saveDraft, hasDraftFiles, deleteDraft, readDraft } from './fileDraft'
 import { useAttachments, stopDownload } from './transfers'
 export interface Item {
   issueHint?: string
+  retryText?: string
+  retryMedia?: boolean
   attachments?: string[]
   questions?: Question[]
   replies?: { question: string; answer: string }[]
@@ -36,6 +38,12 @@ export interface Item {
   aggregatedOutput?: string
   status?: string
   changes?: { path: string; diff: string }[]
+}
+export function userPromptText(item?: Item) {
+  return item?.content?.map((c) => c.text).filter(Boolean).join('\n').trim() || ''
+}
+export function userHasMedia(item?: Item) {
+  return !!item && ((item.inputImages || 0) > 0 || (item.attachments?.length || 0) > 0)
 }
 export interface Prompt {
   origin?: 'phone' | 'desktop'
@@ -173,6 +181,16 @@ export function useThread() {
   }
   const last = computed(() => data.value?.turns?.at(-1))
   const running = computed(() => last.value?.status === 'inProgress')
+  const interruptedTurnPrompt = computed(() => {
+    if (last.value?.status !== 'interrupted') return undefined
+    const items = last.value.items || []
+    return (
+      items.find((i) => i.type === 'userMessage' && userPromptText(i)) ||
+      items.find((i) => i.type === 'userMessage')
+    )
+  })
+  const interruptedPrompt = computed(() => userPromptText(interruptedTurnPrompt.value))
+  const interruptedHasMedia = computed(() => userHasMedia(interruptedTurnPrompt.value))
   const approval = computed(() => data.value?.approvals?.[0])
   const answers = ref<string[]>([])
   const asyncAnswers = ref<string[]>([])
@@ -227,6 +245,12 @@ export function useThread() {
       data.value?.turns?.flatMap((t) => {
         const items = t.items || []
         if (t.status !== 'failed' && !(t.status === 'inProgress' && t.error)) return items
+        const prompt =
+          t.status === 'failed'
+            ? items.find((i) => i.type === 'userMessage' && userPromptText(i)) ||
+              items.find((i) => i.type === 'userMessage')
+            : undefined
+        const retryText = userPromptText(prompt) || undefined
         return [
           ...items,
           {
@@ -235,6 +259,8 @@ export function useThread() {
             text: t.error?.message || t.error?.hint || 'Codex 未提供具体原因，请在电脑端核对。',
             issueHint: t.error?.message ? t.error.hint : undefined,
             status: t.status === 'failed' ? 'failed' : t.error?.retrying ? 'retrying' : 'error',
+            retryText,
+            retryMedia: retryText && userHasMedia(prompt) ? true : undefined,
           } as Item,
         ]
       }) || [],
@@ -770,10 +796,16 @@ export function useThread() {
   async function act(kind: Kind, key?: string, text?: string) {
     const fresh = mode.value === 'new'
     const tracked = kind === 'send' || kind === 'queue'
+    const explicitSend = kind === 'send' && text !== undefined
+    const sendText = explicitSend ? text.trim() : draft.value.trim()
     if (tracked && receipt.value) { void checkReceipt(); return }
     if (busy.value || !online.value || !(fresh ? home.value?.control : data.value?.writable)) return
-    if (fileSaving.value && kind === 'send') return
-    if (kind === 'send' && ((!draft.value.trim() && !image.value && !files.value.length) || approval.value)) return
+    if (fileSaving.value && kind === 'send' && !explicitSend) return
+    if (
+      kind === 'send' &&
+      (approval.value || (explicitSend ? !sendText : !sendText && !image.value && !files.value.length))
+    )
+      return
     if (fresh && kind !== 'send') return
     if (kind === 'asyncAnswer' && (!data.value?.asyncInput || approval.value || data.value.desktop))
       return
@@ -806,26 +838,37 @@ export function useThread() {
       key: kind === 'asyncAnswer' ? data.value?.asyncInput?.key : (key ?? approval.value?.key),
       text: kind === 'queue' ? draft.value.trim() : text,
       ...(kind === 'send'
-        ? { text: draft.value.trim(), model: model.value, effort: effort.value, image: image.value }
+        ? {
+            text: sendText,
+            model: model.value,
+            effort: effort.value,
+            image: explicitSend ? '' : image.value,
+          }
         : {}),
     }
     let id = ''
-    let uploading = kind === 'send' && files.value.length > 0
+    let uploading = kind === 'send' && !explicitSend && files.value.length > 0
     const submittedText = draft.value, submittedImage = image.value
     try {
       const attachments = uploading ? await upload(fresh ? '' : current.value) : undefined
       uploading = false
       if (tracked) {
-        const r = { nonce: action.nonce, at: Date.now(), hash: await draftHash(submittedText, submittedImage), queue: kind === 'queue' }
-        originalFiles = files.value.slice()
+        const r = {
+          nonce: action.nonce,
+          at: Date.now(),
+          hash: explicitSend ? '' : await draftHash(submittedText, submittedImage),
+          queue: kind === 'queue',
+        }
+        originalFiles = explicitSend ? undefined : files.value.slice()
         receipt.value = r
         try { sessionStorage.setItem(receiptKey(), JSON.stringify(r)) } catch { /* memory still works */ }
       }
       if (fresh) id = await call<string>('start', { action, files: attachments })
       else await call('action', { thread: current.value, action, files: attachments })
       if (tracked) dismissReceipt()
-      if (kind === 'send') consumeFiles()
+      if (kind === 'send' && !explicitSend) consumeFiles()
       if (
+        !explicitSend &&
         (kind === 'send' || kind === 'queue') &&
         draft.value.trim() === action.text &&
         image.value === (action.image || '')
@@ -973,6 +1016,8 @@ export function useThread() {
     notice,
     approval,
     running,
+    interruptedPrompt,
+    interruptedHasMedia,
     refresh,
     act,
   }
