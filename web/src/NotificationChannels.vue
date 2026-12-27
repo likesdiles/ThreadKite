@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Plus, RefreshCw, Send, Trash2, Pencil, Check, ChevronDown, History } from '@lucide/vue'
 import { call } from './api'
+import LiveRegion from './LiveRegion.vue'
 
 const events: Record<string, string> = {
   approval: '待审批',
@@ -352,8 +353,9 @@ onUnmounted(() => {
           <History />发送记录<ChevronDown />
         </button>
         <div v-if="historyId === c.id" class="delivery">
-          <small v-if="historyIssue">{{ historyIssue }}</small>
-          <small v-else-if="!receipts.length">暂无记录，发送测试后可在这里查看结果。</small>
+          <LiveRegion tag="small" :class="{ 'sr-only': !historyIssue && !!receipts.length }">
+            {{ historyIssue || (!receipts.length ? '暂无记录，发送测试后可在这里查看结果。' : '') }}
+          </LiveRegion>
           <template v-if="receipts.length">
             <div class="metrics">
               <span>最近 {{ receipts.length }} 条</span>
@@ -554,6 +556,11 @@ form {
 .activity {
   font-size: 13px;
   line-height: 1.6;
+}
+.delivery [role='status'] {
+  font-size: 13px;
+  margin: 0;
+  color: var(--sub);
 }
 .activity,
 .metrics {

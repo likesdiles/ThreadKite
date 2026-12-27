@@ -4,6 +4,7 @@ import { X, ZoomIn, ZoomOut, RefreshCw, Download } from '@lucide/vue'
 import { saveFailure } from './androidSave'
 import { saveBlob } from './transfers'
 import { originalPicture, issues, type Picture } from './pictures'
+import LiveRegion from './LiveRegion.vue'
 
 const props = defineProps<{ picture: Picture; thread: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -101,8 +102,8 @@ onUnmounted(release)
       </template>
     </div>
     <div class="size">
-      {{ saved || dimensions
-      }}<button v-if="dimensions" @click="savePicture">
+      <LiveRegion tag="span">{{ saved || dimensions }}</LiveRegion
+      ><button v-if="dimensions" @click="savePicture">
         <Download />下载图片
       </button>
     </div>
