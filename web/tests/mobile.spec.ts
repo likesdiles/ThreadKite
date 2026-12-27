@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 const base = resolve('..')
@@ -155,7 +156,7 @@ test('执行期间排队，中断后不自动提交', async ({ page, browserName
     await expect(button(page, '中断任务')).toBeVisible()
     await page.getByLabel('继续对话').fill('也检查一下深色模式')
     await shot(page, browserName + '-steer')
-    await button(page, '加入队列').click()
+    await button(page, '排队').click()
     await expect(page.locator('.prompt-list')).toBeVisible()
     await button(page, '中断任务').click()
     await expect(page.locator('.prompt-list summary')).toContainText('暂停')
@@ -300,8 +301,200 @@ test('纸鸢标识、主屏幕图标与已有安装标识', async ({ page, brows
       }, manifest.icons)
       expect(sizes.slice(0, 5)).toEqual([192, 512, 512, 180, 32])
       await fresh.screenshot({ path: info.outputPath('pair.png') })
+      await fresh.setViewportSize({ width: 320, height: 460 })
+      const guide = fresh.locator('.pair details')
+      await guide.locator('summary').click()
+      await expect(guide).toContainText('install-windows.ps1 pair')
+      await expect(guide).toContainText('install-linux.sh pair')
+      await expect(guide).toContainText('配对手机')
+      await expect(fresh.getByRole('heading', { name: 'ThreadKite' })).toBeInViewport()
+      const main = fresh.locator('main')
+      expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      await button(fresh, '连接电脑').scrollIntoViewIfNeeded()
+      await expect(button(fresh, '连接电脑')).toBeInViewport()
+      await fresh.screenshot({ path: info.outputPath('pair-guide.png') })
     } finally {
       await fresh.close()
     }
+  })
+})
+
+test('失效的新邀请不清除原配对，也不自动切回原设备', async ({ page }) => {
+  await lab(page, async () => {
+    const origin = new URL(page.url()).origin
+    const hasPair = () => page.evaluate(() => !!localStorage.getItem('tl.device'))
+    expect(await hasPair()).toBe(true)
+    await page.goto('about:blank')
+    // The lab does not issue this synthetic invitation. The server will return
+    // a real 403 with the revoked header for this ID, not the original device.
+    await page.goto(origin + '/#' + 'a'.repeat(32) + '.' + 'b'.repeat(64))
+    await expect(page.getByRole('alert')).toBeVisible()
+    expect(await hasPair()).toBe(true)
+    expect(new URL(page.url()).hash).toBe('')
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.getByRole('alert')).toContainText('邀请')
+    // Even a truncated link for the current device must not silently sign in.
+    const id = await page.evaluate(() => localStorage.getItem('tl.device')!.split('.')[0])
+    await page.getByLabel('配对链接').fill(origin + '/#' + id + '.abc')
+    await button(page, '连接电脑').click()
+    await expect(page.getByRole('alert')).toHaveText('请输入完整配对链接。')
+    await page.getByRole('link', { name: '使用原配对连接' }).click()
+    await expect(button(page, '允许一次')).toBeVisible()
+    expect(await hasPair()).toBe(true)
+  })
+})
+
+async function withRetryFixture(
+  initial: string,
+  run: (link: string) => Promise<void>,
+) {
+  const temp = realpathSync(mkdtempSync('/tmp/tl-usage-'))
+  const bin = join(temp, 'fixture')
+  const invite = join(temp, 'invite')
+  const scenario = (name: string) => writeFileSync(join(temp, 'scenario'), name)
+  try {
+    scenario(initial)
+    execFileSync('go', ['build', '-o', bin, 'tests/usage_fixture.go'])
+    const server = spawn(bin, [resolve('dist')], {
+      cwd: temp,
+      stdio: ['ignore', 'ignore', 'inherit'],
+    })
+    try {
+      await expect.poll(() => existsSync(invite)).toBeTruthy()
+      await run(readFileSync(invite, 'utf8'))
+    } finally {
+      if (server.exitCode === null) {
+        const exited = once(server, 'exit')
+        scenario('stop')
+        await exited
+      }
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+test('失败轮次支持一键重试（保留草稿）、填入草稿与复制用户消息', async ({ page }) => {
+  await withRetryFixture('retry-failed', async (link) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            ;(window as unknown as { __copied?: string }).__copied = text
+          },
+        },
+      })
+    })
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(link)
+    const issue = page.locator('.turn-issue')
+    await expect(issue).toBeVisible({ timeout: 10000 })
+    await expect(issue).toContainText('本轮任务失败')
+    await expect(issue).toContainText('upstream rate limit exceeded')
+    await expect(issue.getByRole('button', { name: '重试', exact: true })).toBeVisible()
+    await expect(issue.getByRole('button', { name: '编辑后重发', exact: true })).toBeVisible()
+
+    // Copy outgoing user prompt
+    await page.locator('.outgoing-actions').getByRole('button', { name: '复制消息', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toBe(
+      '修复构建脚本的超时问题',
+    )
+
+    // Keep unsent composer draft intact when clicking one-click Retry
+    const draftBox = page.getByLabel('继续对话')
+    await draftBox.fill('我的未发送草稿')
+    await issue.getByRole('button', { name: '重试', exact: true }).click()
+    await expect(page.locator('.reply').last()).toContainText('已重试成功：修复构建脚本的超时问题', {
+      timeout: 10000,
+    })
+    await expect(draftBox).toHaveValue('我的未发送草稿')
+
+    // Load prompt into draft editor via Edit-in-draft button
+    await draftBox.clear()
+    await issue.getByRole('button', { name: '编辑后重发', exact: true }).click()
+    await expect(draftBox).toHaveValue('修复构建脚本的超时问题')
+
+    // Load prompt into draft editor via outgoing message action
+    await draftBox.clear()
+    await page
+      .locator('.outgoing-actions')
+      .first()
+      .getByRole('button', { name: '填入草稿', exact: true })
+      .click()
+    await expect(draftBox).toHaveValue('修复构建脚本的超时问题')
+
+    await expect
+      .poll(() => page.locator('main.history').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      .toBe(true)
+    expect(errors).toEqual([])
+  })
+})
+
+test('含图片的失败轮次重试时提示仅重发文字内容', async ({ page }) => {
+  await withRetryFixture('retry-failed-media', async (link) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(link)
+    const issue = page.locator('.turn-issue')
+    await expect(issue).toBeVisible({ timeout: 10000 })
+    await issue.getByRole('button', { name: '重试', exact: true }).click()
+    await expect(page.locator('.reply').last()).toContainText('已重试成功：检查这张截图里的按钮对齐', {
+      timeout: 10000,
+    })
+    await expect(page.locator('.message')).toContainText('原图片或附件未包含')
+    expect(errors).toEqual([])
+  })
+})
+
+test('中断轮次显示重新发送与编辑后重发按钮', async ({ page }) => {
+  await withRetryFixture('retry-interrupted', async (link) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(link)
+    await expect(page.getByText('这轮已中断，可以继续发送消息')).toBeVisible({ timeout: 10000 })
+    const actions = page.locator('.interrupted-actions')
+    await expect(actions.getByRole('button', { name: '重新发送', exact: true })).toBeVisible()
+    await expect(actions.getByRole('button', { name: '编辑后重发', exact: true })).toBeVisible()
+    await actions.getByRole('button', { name: '编辑后重发', exact: true }).click()
+    await expect(page.getByLabel('继续对话')).toHaveValue('把变更整理成发布说明')
+    await page.getByLabel('继续对话').clear()
+    await actions.getByRole('button', { name: '重新发送', exact: true }).click()
+    await expect(page.locator('.reply').last()).toContainText('已重试成功：把变更整理成发布说明', {
+      timeout: 10000,
+    })
+    expect(errors).toEqual([])
+  })
+})
+
+test('只读会话隐藏重试与编辑按钮，但保留复制用户消息', async ({ page }) => {
+  await withRetryFixture('retry-readonly', async (link) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            ;(window as unknown as { __copied?: string }).__copied = text
+          },
+        },
+      })
+    })
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(link)
+    const issue = page.locator('.turn-issue')
+    await expect(issue).toBeVisible({ timeout: 10000 })
+    await expect(page.locator('.turn-issue-actions')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '重试', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '编辑后重发', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '填入草稿', exact: true })).toHaveCount(0)
+    const copyBtn = page.locator('.outgoing-actions').getByRole('button', { name: '复制消息', exact: true })
+    await expect(copyBtn).toBeVisible()
+    await copyBtn.click()
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toBe(
+      '修复构建脚本的超时问题',
+    )
+    expect(errors).toEqual([])
   })
 })

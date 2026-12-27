@@ -58,6 +58,8 @@ test('任务控制成员追加设备、整组撤销和未用邀请失效', async
     await late.goto(third)
     for (const p of [op, peer, late]) {
       await expect(p.getByRole('alert')).toBeVisible({ timeout: 12000 })
+      expect(await p.evaluate(() => localStorage.getItem('tl.device') === null)).toBe(true)
+      await expect(p.getByRole('link', { name: '使用原配对连接' })).toHaveCount(0)
       await p.close()
     }
     await btn('返回').click()
