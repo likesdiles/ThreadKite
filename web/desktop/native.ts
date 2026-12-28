@@ -13,6 +13,9 @@ export interface Rule {
   Root: string
   Mode: string
   Sessions: number
+  Projects?: number
+  Workspaces?: number
+  Skipped?: string[]
 }
 export interface State {
   TerminalAvailable: boolean
@@ -30,10 +33,11 @@ export interface State {
   Codex: boolean
   Address: string
   Problem: string
-  Devices: { id: string; role: string; name: string }[]
-  Gravity: { Configured: boolean; Online: boolean; Rules: Rule[] }
+  Devices: { id: string; role: string; name: string; issued?: number }[]
+  Gravity: { Configured: boolean; Online: boolean; UserHook?: boolean; Rules: Rule[] }
 }
 export interface Pairing {
+  ID: string
   Image: string
   Fingerprint: string
 }
@@ -46,6 +50,7 @@ interface Desktop {
   Enable(enabled: boolean): Promise<void>
   Login(enabled: boolean): Promise<void>
   Pair(): Promise<Pairing>
+  CancelPair(id: string): Promise<void>
   ExportCertificate(): Promise<void>
   Revoke(id: string): Promise<void>
   Gravity(root: string, device: string, mode: string): Promise<string>

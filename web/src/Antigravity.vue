@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, markRaw, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
-import { ArrowUp, Paperclip, Plus, RefreshCw, X } from '@lucide/vue'
+import ComposerMenu from './ComposerMenu.vue'
+import {
+  applyFileMention,
+  detectComposerTrigger,
+  type ComposerMenuItem,
+  type ComposerTrigger,
+} from './composer'
+import PromptQueue from './PromptQueue.vue'
+import QuestionSteps from './QuestionSteps.vue'
+import Reply from './Reply.vue'
+import type { Prompt, QueueKind, Question } from './thread'
+import { ArrowUp, Copy, Gauge, Paperclip, Plus, RefreshCw, X } from '@lucide/vue'
 import { call, type DesktopThread, type Home } from './api'
 import { useAttachments, sizeLabel } from './transfers'
 
@@ -11,7 +22,14 @@ interface Proposal {
   expires: number
 }
 interface Snapshot {
-  control?: { turn: string; stopping?: boolean; pending?: Proposal[] }
+  queue?: Prompt[]
+  control?: {
+    background?: boolean
+    steering?: boolean
+    turn: string
+    stopping?: boolean
+    pending?: Proposal[]
+  }
   stamp: string
   revision: number
   state: string
@@ -30,11 +48,16 @@ const choices = computed(() =>
 )
 const id = ref(choices.value[0]?.thread || '')
 const selected = computed(() => choices.value.find((t) => t.thread === id.value))
-const creating = computed(() => selected.value?.kind === 'create')
+function startKind(t: DesktopThread | undefined) {
+  return t?.kind === 'create' || t?.kind === 'workspace'
+}
+const creating = computed(() => startKind(selected.value))
 const starter = computed(
   () =>
-    choices.value.find((t) => t.kind === 'create' && t.projectId === selected.value?.projectId) ||
-    choices.value.find((t) => t.kind === 'create'),
+    choices.value.find(
+      (t) => t.kind === 'workspace' && t.projectId === selected.value?.projectId,
+    ) ||
+    choices.value.find((t) => t.kind === 'create' && t.projectId === selected.value?.projectId),
 )
 const modal = ref<HTMLDialogElement>()
 const filePicker = ref<HTMLInputElement>()
@@ -61,6 +84,7 @@ interface Composer {
   pending: number
   uncertain?: Submission
   watching: boolean
+  supplement?: string
 }
 function emptyComposer(): Composer {
   return {
@@ -98,6 +122,8 @@ function selectFiles() {
 function picked(event: Event) {
   const input = event.target as HTMLInputElement
   if (
+    canAttach.value &&
+    !session.value.uncertain &&
     pickerTarget &&
     selected.value?.reference === pickerTarget &&
     !session.value.sending &&
@@ -111,13 +137,46 @@ function removeFile(index: number) {
   session.value.issue = ''
 }
 const snapshot = ref<Snapshot>()
+type Credits = { available: number; monthly: number }
+type Plan = { updatedAt: string; promptCredits?: Credits; flowCredits?: Credits }
+const plan = ref<Plan>()
+const usageShown = ref(false)
+async function usage() {
+  usageShown.value = !usageShown.value
+  if (usageShown.value) plan.value = await call<Plan>('antigravity.usage').catch(() => undefined)
+}
+const copied = ref('')
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    copied.value = text
+    window.setTimeout(() => {
+      if (copied.value === text) copied.value = ''
+    }, 1800)
+  } catch {
+    session.value.issue = '请长按选择文本复制。'
+  }
+}
+function acceptFiles(e: DragEvent | ClipboardEvent) {
+  const items = 'dataTransfer' in e ? e.dataTransfer?.files : e.clipboardData?.files
+  if (!items?.length) return
+  e.preventDefault()
+  if (!canAttach.value || session.value.sending || session.value.uncertain) return
+  session.value.issue = session.value.transfer.addFiles(items)
+}
 const pages = ref<string[]>([])
 const reviewing = computed(() => pages.value.length > 0)
 const control = computed(() => (reviewing.value ? undefined : snapshot.value?.control))
+const projectChat = computed(
+  () =>
+    selected.value?.kind === 'workspace' || (!!snapshot.value?.writable && !selected.value?.kind),
+)
+const canAttach = computed(() => projectChat.value && !control.value && !reviewing.value)
 const approvals = computed(() => control.value?.pending || [])
 const canStop = computed(
   () =>
     control.value &&
+    !control.value.background &&
     !control.value.stopping &&
     ['running', 'tool', 'check'].includes(snapshot.value?.state || ''),
 )
@@ -195,6 +254,7 @@ const dirty = computed(() =>
 const statuses: Record<string, string> = {
   done: '任务已完成',
   reply: '已收到回复',
+  indexed: '旧版索引 · 只读，部分消息可能缺失',
   tool: '正在使用工具',
   running: '正在处理',
   canceled: '已取消',
@@ -211,6 +271,8 @@ const status = computed(() => {
   if (session.value.sending) return '正在发送…'
   if (session.value.created) return '对话已创建，正在读取…'
   if (session.value.issue) return session.value.issue
+  if (control.value?.background) return '后台任务仍在运行，排队消息会等任务完成后发送。'
+  if (control.value?.steering) return '补充内容已暂存，等待本轮下一次模型调用'
   if (session.value.uncertain?.rejected)
     return creating.value
       ? '未创建对话。请检查电脑上的自动化、授权和会话数量。'
@@ -225,8 +287,9 @@ const bytes = computed(() => new TextEncoder().encode(session.value.draft.trim()
 const canSend = computed(
   () =>
     !reviewing.value &&
+    !localCommand.value &&
     !deciding.value &&
-    !control.value?.stopping &&
+    !control.value &&
     !approvals.value.length &&
     !(creating.value && loading.value) &&
     (creating.value || snapshot.value?.writable) &&
@@ -241,6 +304,262 @@ const canSend = computed(
     bytes.value <= (attachments.value.length ? 12288 : 16384) &&
     !session.value.draft.trim().startsWith('-'),
 )
+const turnText = computed(
+  () =>
+    !!control.value &&
+    !localCommand.value &&
+    !control.value.stopping &&
+    !deciding.value &&
+    !session.value.sending &&
+    !session.value.uncertain &&
+    !session.value.pending &&
+    !attachments.value.length &&
+    !session.value.model &&
+    bytes.value > 0 &&
+    bytes.value <= 16384,
+)
+const editor = ref<HTMLTextAreaElement>()
+const modelPicker = ref<HTMLSelectElement>()
+const trigger = ref<ComposerTrigger | null>(null)
+const menuIndex = ref(0)
+const searching = ref(false)
+const searchError = ref('')
+const matches = ref<ComposerMenuItem[]>([])
+const workspaceStart = computed(() =>
+  starter.value?.kind === 'workspace' ? starter.value : undefined,
+)
+const commands = computed<ComposerMenuItem[]>(() => {
+  const list: ComposerMenuItem[] = []
+  if (workspaceStart.value && !creating.value)
+    list.push({ id: 'new', label: '/new', detail: '在当前项目新建对话' })
+  if (!control.value) list.push({ id: 'model', label: '/model', detail: '选择本轮模型' })
+  if (canStop.value) list.push({ id: 'stop', label: '/stop', detail: '在调用边界停止' })
+  list.push(
+    { id: 'usage', label: '/usage', detail: '查看用量快照' },
+    { id: 'clear', label: '/clear', detail: '清空草稿和附件' },
+  )
+  return list
+})
+const suggestions = computed(() => {
+  const t = trigger.value
+  if (t?.type !== 'command') return matches.value
+  return commands.value.filter((item) => item.label.startsWith('/' + t.query))
+})
+// Never forward a local shortcut to the model if its turn or worker disappears.
+const localCommand = computed(() =>
+  /^\/(new|model|clear|usage|stop)$/i.test(session.value.draft.trim()),
+)
+const slash = computed(() =>
+  commands.value.find((c) => c.label === session.value.draft.trim().toLowerCase()),
+)
+function dismiss() {
+  trigger.value = null
+  menuIndex.value = 0
+  matches.value = []
+  searching.value = false
+  searchError.value = ''
+}
+watch(
+  [
+    () => selected.value?.reference,
+    shown,
+    reviewing,
+    projectChat,
+    () => session.value.sending,
+    () => control.value?.turn,
+  ],
+  dismiss,
+)
+function recoverSupplement() {
+  const c = session.value
+  if (!c.supplement || c.draft) return
+  c.draft = c.supplement
+  c.supplement = undefined
+  editor.value?.focus()
+}
+function editDraft() {
+  session.value.issue = ''
+  updateMenu()
+}
+function updateMenu() {
+  dismiss()
+  const input = editor.value
+  if (!input || input.selectionStart !== input.selectionEnd) return
+  const t = detectComposerTrigger(input.value, input.selectionStart, projectChat.value)
+  if (
+    t?.type === 'command' &&
+    (t.end !== input.value.length || !commands.value.some((c) => c.label.startsWith('/' + t.query)))
+  )
+    return
+  trigger.value = t
+}
+watch(trigger, (t, _, cleanup) => {
+  if (t?.type !== 'file' || !selected.value) return
+  const projectId = selected.value.projectId
+  const abort = new AbortController()
+  searching.value = true
+  const timer = window.setTimeout(async () => {
+    try {
+      const paths = await call<string[]>(
+        'files.search',
+        { projectId, input: t.query },
+        abort.signal,
+      )
+      if (trigger.value === t)
+        matches.value = paths.map((path) => ({ id: path, label: path, path }))
+    } catch {
+      if (trigger.value === t) searchError.value = '项目文件搜索失败，请重试'
+    } finally {
+      if (trigger.value === t) searching.value = false
+    }
+  }, 120)
+  cleanup(() => {
+    window.clearTimeout(timer)
+    abort.abort()
+  })
+})
+function choose(item: ComposerMenuItem) {
+  const t = trigger.value
+  const active = session.value
+  if (active.sending || active.uncertain || !shown.value || document.hidden) return
+  dismiss()
+  if (item.path && t?.type === 'file' && projectChat.value) {
+    const applied = applyFileMention(active.draft, t.start, t.end, item.path)
+    active.draft = applied.text
+    void nextTick(() => {
+      if (active === session.value) {
+        editor.value?.focus()
+        editor.value?.setSelectionRange(applied.caret, applied.caret)
+      }
+    })
+    return
+  }
+  if (!commands.value.includes(item)) return
+  active.draft = ''
+  if (item.id === 'new' && workspaceStart.value) id.value = workspaceStart.value.thread
+  if (item.id === 'clear') {
+    active.supplement = undefined
+    active.transfer.clearFiles()
+    active.issue = ''
+  }
+  if (item.id === 'model') modelPicker.value?.focus()
+  if (item.id === 'usage') void usage()
+  if (item.id === 'stop' && control.value) void decide('stop', control.value.turn)
+}
+function submit() {
+  if (slash.value) return choose(slash.value)
+  if (localCommand.value) return
+  dismiss()
+  if (control.value) void manage('queue')
+  else void send()
+}
+function keydown(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  const rows = suggestions.value
+  if (trigger.value && e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    dismiss()
+  } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault()
+    submit()
+  } else if (trigger.value && rows.length && !e.shiftKey) {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      menuIndex.value =
+        (menuIndex.value + (e.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length
+    } else if (e.key === 'Tab' || e.key === 'Enter') {
+      e.preventDefault()
+      choose(rows[menuIndex.value] || rows[0])
+    }
+  }
+}
+function nonce() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
+}
+async function manage(kind: QueueKind | 'queue' | 'steer', key = '', text?: string) {
+  const target = selected.value
+  const active = session.value
+  const adding = kind === 'steer' || kind === 'queue'
+  if (!target || deciding.value || active.sending || (adding && !turnText.value)) return false
+  const input = adding ? active.draft.trim() : text
+  stop()
+  active.sending = true
+  active.issue = ''
+  try {
+    await call(kind === 'steer' ? 'antigravity.steer' : 'antigravity.queue', {
+      projectId: target.projectId,
+      thread: target.thread,
+      input,
+      name: kind,
+      turn: control.value?.turn,
+      id: kind === 'steer' ? control.value?.turn : key,
+      nonce: nonce(),
+    })
+    if (kind === 'steer') active.supplement = input
+    if (adding && active.draft.trim() === input) active.draft = ''
+    return true
+  } catch {
+    active.issue = '操作未确认，请查看最新消息和队列后再操作。'
+    return false
+  } finally {
+    active.sending = false
+    if (session.value === active) void refresh()
+  }
+}
+const questions = computed<Question[]>(() => {
+  const snap = snapshot.value,
+    item = snap?.items.at(-1)
+  if (
+    !snap?.writable ||
+    reviewing.value ||
+    control.value ||
+    item?.role !== 'assistant' ||
+    !['reply', 'done'].includes(snap.state) ||
+    item.text.includes('```')
+  )
+    return []
+  const lines = item.text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const result: Question[] = []
+  for (const line of lines) {
+    if (line.length <= 240 && /[?？][*]*$/.test(line)) {
+      result.push({ id: String(result.length), header: '', question: line, options: [] })
+    } else {
+      const m = /^(?:[-*]|[A-Ha-h0-9][.)、])\s+(.{1,120})$/.exec(line)
+      if (m && result.length && result.at(-1)!.options!.length < 8)
+        result.at(-1)!.options!.push({ label: m[1], description: '' })
+    }
+  }
+  return result.slice(-6)
+})
+const answering = ref(false)
+const answers = ref<string[]>([])
+watch(
+  () => [selected.value?.reference, snapshot.value?.stamp].join('/'),
+  () => {
+    answering.value = false
+    answers.value = []
+  },
+)
+async function submitAnswers() {
+  if (
+    !questions.value.length ||
+    session.value.draft ||
+    !questions.value.every((_, i) => answers.value[i]?.trim())
+  )
+    return
+  session.value.draft = questions.value
+    .map((_, i) => (questions.value.length === 1 ? '' : i + 1 + '. ') + answers.value[i].trim())
+    .join('\n')
+  answering.value = false
+  if (canSend.value) await send()
+}
 let timer = 0
 let poll: AbortController | undefined
 let generation = 0
@@ -311,7 +630,7 @@ async function refresh() {
   const check = active.uncertain
   poll = new AbortController()
   try {
-    if (target.kind === 'create') {
+    if (startKind(target)) {
       if (!check || check.rejected) return
       const receipt = await call<{ status: string; thread?: string }>(
         'operation.receipt',
@@ -387,11 +706,25 @@ async function refresh() {
   } finally {
     if (generation === ticket) {
       loading.value = false
-      if (target.kind !== 'create' && (shown.value || session.value.watching))
+      if (!startKind(target) && (shown.value || session.value.watching))
         timer = window.setTimeout(refresh, error.value ? 10000 : 3500)
     }
   }
 }
+// Follow desktop history while the picker is open without interrupting a
+// transcript read, switching the selected conversation or clearing a draft.
+let listBusy = false
+let listTimer: number | undefined
+async function syncList() {
+  if (document.hidden || loading.value || session.value.sending || listBusy) return
+  listBusy = true
+  const ticket = generation
+  const list = await call<DesktopThread[] | null>('antigravity.list', {}).catch(() => undefined)
+  listBusy = false
+  if (ticket !== generation || list === undefined || session.value.sending) return
+  catalog.value = list || []
+}
+listTimer = window.setInterval(syncList, 15000)
 function open() {
   shown.value = true
   badge.value = ''
@@ -399,6 +732,7 @@ function open() {
   void reloadList()
 }
 function closed() {
+  usageShown.value = false
   pendingNotice = ''
   pages.value = []
   shown.value = false
@@ -425,6 +759,7 @@ watch(
 )
 function visible() {
   if (document.hidden) {
+    dismiss()
     stop()
     snapshot.value = undefined
   } else if (shown.value && pendingNotice) {
@@ -434,6 +769,7 @@ function visible() {
 document.addEventListener('visibilitychange', visible)
 window.addEventListener('online', visible)
 onUnmounted(() => {
+  window.clearInterval(listTimer)
   stop()
   for (const c of composers.values()) c.transfer.clearFiles()
   composers.clear()
@@ -458,7 +794,7 @@ function created(active: Composer, submission: Submission, thread: string) {
 async function send() {
   const target = selected.value
   if (!target || !canSend.value) return
-  const start = target.kind === 'create'
+  const start = startKind(target)
   const stamp = snapshot.value?.stamp
   stop()
   const active = session.value
@@ -475,12 +811,16 @@ async function send() {
   let dispatched = false
   try {
     const files = active.transfer.files.value.length
-      ? await active.transfer.upload('desktop:' + target.thread, target.projectId)
+      ? await active.transfer.upload(
+          'desktop:' + (target.kind === 'workspace' ? 'workspace' : target.thread),
+          target.projectId,
+        )
       : undefined
     if (composers.get(target.reference) !== active) return
     dispatched = true
     const reply = await call<string | boolean>(start ? 'antigravity.start' : 'antigravity.send', {
       thread: start ? '' : target.thread,
+      name: target.kind === 'workspace' ? 'workspace' : undefined,
       projectId: target.projectId,
       input: submission.draft.trim(),
       mode: submission.model,
@@ -520,7 +860,7 @@ function openNotice(reference: string) {
   if (!document.hidden) void reloadList(reference)
   return true
 }
-defineExpose({ open, openNotice, dirty, badge })
+defineExpose({ open, openNotice, dirty, badge, choices, syncList })
 </script>
 
 <template>
@@ -528,7 +868,11 @@ defineExpose({ open, openNotice, dirty, badge })
     <div class="ag-body">
       <div class="ag-title">
         <strong>Antigravity App</strong>
-        <button v-if="starter && !creating" aria-label="新建独立对话" @click="id = starter.thread">
+        <button
+          v-if="starter && !creating"
+          :aria-label="starter.kind === 'workspace' ? '新建项目对话' : '新建独立对话'"
+          @click="id = starter.thread"
+        >
           <Plus />
         </button>
         <button
@@ -538,7 +882,24 @@ defineExpose({ open, openNotice, dirty, badge })
         >
           <RefreshCw />
         </button>
+        <button aria-label="Antigravity 额度" :aria-expanded="usageShown" @click="usage">
+          <Gauge />
+        </button>
         <button aria-label="返回 Codex" @click="modal?.close()"><X /></button>
+      </div>
+      <div v-if="usageShown" class="ag-credits">
+        <template v-if="plan">
+          <strong>本地额度快照 · {{ new Date(plan.updatedAt).toLocaleString() }}</strong>
+          <small>仅供参考，当前模型限制以 Antigravity 为准。</small>
+          <span v-if="plan.promptCredits"
+            >Prompt 剩余 {{ plan.promptCredits.available }} / 每月
+            {{ plan.promptCredits.monthly }}</span
+          >
+          <span v-if="plan.flowCredits"
+            >Flow 剩余 {{ plan.flowCredits.available }} / 每月 {{ plan.flowCredits.monthly }}</span
+          >
+        </template>
+        <small v-else>暂无额度快照，请在电脑的 Antigravity 中查看。</small>
       </div>
       <select v-if="choices.length" v-model="id" aria-label="桌面对话">
         <option v-for="t in choices" :key="t.thread" :value="t.thread">
@@ -560,17 +921,34 @@ defineExpose({ open, openNotice, dirty, badge })
       <div ref="log" class="ag-log" tabindex="0" aria-label="桌面消息">
         <small v-if="snapshot?.truncated">本页仅展示部分记录，完整内容请在电脑查看。</small>
         <p v-if="error" role="alert">{{ error }}</p>
+        <p v-else-if="selected?.kind === 'workspace'">
+          将在所选目录的专属自动化中开始工作。使用桌面账号额度和项目权限。
+        </p>
         <p v-else-if="creating">
           在 Antigravity
           的自动化专属项目中开启新对话。不会打开所选项目的文件夹，发送后使用桌面账号额度。
         </p>
-        <p v-else-if="selected?.kind === 'waiting'">
-          在电脑上的这个项目里打开或继续一个对话，再点右上角刷新。
-        </p>
+        <p v-else-if="selected?.kind === 'waiting'">这个项目暂无可显示的对话。列表会自动更新。</p>
         <p v-else-if="!snapshot">正在读取桌面消息…</p>
         <div v-for="item in snapshot?.items" :key="item.step" :class="item.role">
           <small v-if="item.role !== 'event'">{{ item.role === 'user' ? '你' : 'Gemini' }}</small>
-          <div>{{ item.text }}</div>
+          <button
+            v-if="item.role !== 'event'"
+            class="ag-copy"
+            aria-label="复制消息"
+            @click="copy(item.text)"
+          >
+            <Copy />
+          </button>
+          <Reply
+            v-if="item.role === 'assistant'"
+            :text="item.text"
+            :copied="copied"
+            :thread="id"
+            :allow-images="false"
+            @copy="copy"
+          />
+          <div v-else>{{ item.text }}</div>
         </div>
       </div>
       <section v-if="approvals.length" aria-label="工具审批" class="ag-review">
@@ -621,13 +999,46 @@ defineExpose({ open, openNotice, dirty, badge })
           已核对
         </button>
       </div>
+      <PromptQueue
+        v-if="!reviewing && snapshot?.queue?.length"
+        :key="id"
+        desktop
+        :items="snapshot.queue"
+        :native="false"
+        :more="false"
+        :disabled="session.sending || deciding"
+        :act="manage"
+        @copy="copy"
+      />
+      <QuestionSteps
+        v-if="answering && questions.length"
+        v-model="answers"
+        title="回答 Gemini 的问题"
+        :questions="questions"
+        :mcp="false"
+        optional
+        :disabled="session.sending"
+        @later="answering = false"
+        @submit="submitAnswers"
+      />
+      <button
+        v-else-if="questions.length && !session.draft && !attachments.length"
+        class="ag-answer"
+        @click="answering = true"
+      >
+        回答问题 · {{ questions.length }}
+      </button>
       <form
+        @paste="acceptFiles"
+        @dragover.prevent
+        @drop.prevent.stop="acceptFiles"
         v-if="
+          !answering &&
           !reviewing &&
           !approvals.length &&
           (creating || snapshot?.writable || session.draft || session.sending)
         "
-        @submit.prevent="send"
+        @submit.prevent="submit"
       >
         <div v-if="attachments.length" class="ag-files">
           <button
@@ -643,21 +1054,80 @@ defineExpose({ open, openNotice, dirty, badge })
           </button>
           <small>文件传到电脑后，Gemini 按路径读取，可能需要在电脑确认。</small>
         </div>
-        <textarea
-          v-model="session.draft"
-          :disabled="session.sending"
-          rows="2"
-          :placeholder="creating ? '输入第一条消息' : '继续桌面对话'"
-          :aria-label="creating ? '新对话消息' : '继续桌面对话'"
-        />
-        <small v-if="bytes > (attachments.length ? 12288 : 16384)"
+        <button
+          type="button"
+          v-if="
+            session.supplement &&
+            !session.draft &&
+            !session.sending &&
+            !session.uncertain &&
+            !control?.steering
+          "
+          @click="recoverSupplement"
+        >
+          取回上次补充到草稿
+        </button>
+        <div class="ag-editor">
+          <ComposerMenu
+            :open="!!trigger"
+            :mode="trigger?.type || 'file'"
+            :items="suggestions"
+            :active-index="menuIndex"
+            :loading="searching"
+            :empty-text="searchError"
+            @select="choose"
+            @hover="menuIndex = $event"
+          />
+          <textarea
+            ref="editor"
+            v-model="session.draft"
+            :disabled="session.sending"
+            rows="2"
+            @input="editDraft"
+            @click="updateMenu"
+            @keydown="keydown"
+            @keyup.left="updateMenu"
+            @keyup.right="updateMenu"
+            @compositionend="updateMenu"
+            :placeholder="
+              (creating ? '输入第一条消息' : '继续桌面对话') +
+              (projectChat ? ' · @文件' : '') +
+              ' · /命令'
+            "
+            :aria-label="creating ? '新对话消息' : '继续桌面对话'"
+          />
+        </div>
+        <small v-if="localCommand && !slash">当前会话暂时无法使用这个命令。</small>
+        <small v-else-if="bytes > (attachments.length ? 12288 : 16384)"
           >内容超过 {{ attachments.length ? 12 : 16 }} KiB，请分段发送。</small
         >
         <small v-else-if="session.draft.trim().startsWith('-')"
           >请在短横线前添加说明，避免被识别为命令选项。</small
         >
         <div class="ag-actions">
-          <template v-if="snapshot?.writable && !selected?.kind">
+          <template v-if="control && !slash">
+            <small>沿用桌面模型</small>
+            <button
+              type="button"
+              v-if="!control.background"
+              :disabled="!turnText || control.steering"
+              @click="manage('steer')"
+            >
+              补充指令
+            </button>
+            <button
+              type="button"
+              :disabled="
+                !turnText ||
+                session.draft.trim().startsWith('-') ||
+                (snapshot?.queue?.length || 0) >= 8
+              "
+              @click="manage('queue')"
+            >
+              排队发送
+            </button>
+          </template>
+          <template v-if="canAttach">
             <input ref="filePicker" type="file" multiple hidden @change="picked" />
             <button
               type="button"
@@ -668,20 +1138,36 @@ defineExpose({ open, openNotice, dirty, badge })
               <Paperclip />
             </button>
           </template>
-          <select v-model="session.model" aria-label="本轮模型" :disabled="session.sending">
+          <select
+            v-if="!control || session.model"
+            ref="modelPicker"
+            v-model="session.model"
+            aria-label="本轮模型"
+            :disabled="session.sending"
+          >
             <option value="">沿用桌面模型</option>
             <option value="flash">Flash</option>
             <option value="flash_lite">Flash Lite</option>
             <option value="pro">Pro</option>
           </select>
-          <button class="send" aria-label="发送到桌面" :disabled="!canSend"><ArrowUp /></button>
+          <button
+            v-if="slash"
+            class="send"
+            aria-label="执行快捷命令"
+            :disabled="session.sending || !!session.uncertain"
+          >
+            <ArrowUp />
+          </button>
+          <button v-else-if="!control" class="send" aria-label="发送到桌面" :disabled="!canSend">
+            <ArrowUp />
+          </button>
         </div>
       </form>
       <small
         >{{ !reviewing && snapshot && !snapshot.writable ? '只读 · ' : ''
         }}{{
           control
-            ? '停止在模型调用前后生效，已运行的命令可能继续。'
+            ? '补充在本轮下次调用前生效，若本轮结束则丢弃。停止不会强制终止已运行的命令。'
             : '原生审批弹窗和即时中断请在电脑操作。'
         }}{{ snapshot?.model }}</small
       >
@@ -690,6 +1176,52 @@ defineExpose({ open, openNotice, dirty, badge })
 </template>
 
 <style scoped>
+.ag-editor {
+  position: relative;
+}
+.ag-editor .composer-menu {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  z-index: 3;
+}
+.ag-editor :deep(.composer-menu-list) {
+  max-height: min(220px, 28dvh);
+}
+.ag-credits {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  padding: 10px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.ag-actions button:not(.send),
+.ag-answer {
+  color: var(--link);
+  min-height: 40px;
+  padding: 0 7px;
+}
+.ag-actions {
+  flex-wrap: wrap;
+}
+.ag-actions small {
+  margin-right: auto;
+}
+.ag-copy {
+  display: inline-flex;
+  vertical-align: middle;
+  padding: 6px;
+  color: var(--sub);
+}
+.ag-copy svg {
+  width: 15px;
+  height: 15px;
+}
+.ag-log .assistant {
+  white-space: normal;
+}
 .ag-review {
   overflow-y: auto;
   flex: none;

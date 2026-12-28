@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -102,7 +103,41 @@ func newDesktopRoute(parent context.Context, changed func()) (*desktopRoute, err
 	return r, nil
 }
 
+// Look up the Store installation only when no codex command is on PATH.
+// Cache successes while the package exists. Failed lookups are short lived
+// so an installation followed by Refresh works without restarting the GUI.
+var bundled = struct {
+	sync.Mutex
+	path  string
+	retry time.Time
+}{}
+
+func storeCLI() (string, error) {
+	bundled.Lock()
+	defer bundled.Unlock()
+	if bundled.path != "" {
+		if info, err := os.Lstat(bundled.path); err == nil && info.Mode().IsRegular() {
+			return bundled.path, nil
+		}
+		bundled.path = ""
+	}
+	if time.Now().Before(bundled.retry) {
+		return "", exec.ErrNotFound
+	}
+	path, err := storeExecutable(context.Background(), true)
+	if err != nil {
+		bundled.retry = time.Now().Add(5 * time.Second)
+		return "", exec.ErrNotFound
+	}
+	bundled.path = path
+	return path, nil
+}
+
 func storeDesktop(ctx context.Context) (string, error) {
+	return storeExecutable(ctx, false)
+}
+
+func storeExecutable(ctx context.Context, cli bool) (string, error) {
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
 		return "", err
@@ -110,7 +145,7 @@ func storeDesktop(ctx context.Context) (string, error) {
 	// Resolve the installed Store application's actual manifest entry, for
 	// both Codex and ChatGPT branded builds. Never run an installer or terminate
 	// an existing process. No workspace path is interpolated into PowerShell.
-	const query = `$ErrorActionPreference='Stop'
+	query := `$ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $p=Get-AppxPackage -Name OpenAI.Codex | Where-Object SignatureKind -eq 'Store' | Select-Object -First 1
 if(!$p){exit 1}
@@ -119,8 +154,18 @@ if(!$a.Executable){exit 1}
 $root=[IO.Path]::GetFullPath($p.InstallLocation).TrimEnd('\')+'\'
 $exe=[IO.Path]::GetFullPath((Join-Path $root $a.Executable))
 if(!$exe.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){exit 1}
-if(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe}){exit 2}
+`
+	if cli {
+		query += `$resources=Join-Path ([IO.Path]::GetDirectoryName($exe)) 'resources'
+foreach($file in @('codex.exe','codex-cli\codex.exe','codex-cli\bin\codex.exe')){
+ $bin=Join-Path $resources $file
+ if(Test-Path -LiteralPath $bin -PathType Leaf){[Console]::Write($bin);exit 0}
+}
+exit 1`
+	} else {
+		query += `if(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe}){exit 2}
 [Console]::Write($exe)`
+	}
 	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	cmd := exec.CommandContext(ctx, filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", query)
@@ -133,6 +178,12 @@ if(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction
 	path := strings.TrimSpace(string(out))
 	if err != nil || !localVolume(path) || !strings.EqualFold(filepath.Ext(path), ".exe") || strings.ContainsAny(path, "\r\n") {
 		return "", errors.New("未找到 Microsoft Store 安装的 Codex 桌面版，可打开共享 CLI")
+	}
+	if cli {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Base(path), "codex.exe") {
+			return "", exec.ErrNotFound
+		}
 	}
 	return path, nil
 }

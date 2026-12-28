@@ -11,10 +11,10 @@
 ## 首次设置
 
 1. 使用同一系统账号运行 ThreadKite 和 Antigravity App。Windows 开发包双击 `ThreadKite.exe`，Mac 使用新版菜单栏应用。从源码打包可分别运行 `make portable` 和 `make package`。先启动项目主机并配对机主设备。仍需 Codex 环境，单会话主机和演练模式没有此入口。
-2. 在 Windows 控制面板点「Antigravity」，或在 Mac 控制面板点「Antigravity App…」。Mac 菜单栏也提供「设置 Antigravity App…」。两端均显示已有授权和自动化连接状态，可在这里撤销授权。
-3. 选择可信项目和已配对的机主设备，建议先用只读权限。在 Windows 面板授权前，需要先把自动同步的项目加入固定列表并保存。Mac 无法获取列表时可从手机「连接详情 → 设备与通知 → 本机设备 ID」复制 32 位 ID。不要粘贴邀请链接或密钥。只共享一条会话时，跳过项目授权，按下文的单会话方式操作。
+2. 在 Windows 控制面板点「Antigravity」，或在 Mac 控制窗口打开「Antigravity → 管理授权」。两端均显示已有授权、自动化连接状态、用户级 Hook 配置和可新建对话的共享目录数。已配置表示命令与当前安装路径匹配，实际控制要等收到对应会话的事件。可在这里撤销授权。
+3. 选择已配对的机主设备。默认范围「全部共享项目 · 跟随 Codex 自动授权」包含当前和以后加入共享清单的项目。选择权限并确认一次即可。也可只选一个可信项目。Mac 无法获取列表时可从手机「连接详情 → 设备与通知 → 本机设备 ID」复制 32 位 ID。不要粘贴邀请链接或密钥。只共享一条会话时，跳过项目授权，按下文的单会话方式操作。
 4. 在 Antigravity App 的「自动化」中检查并手动开启 ThreadKite [Sidecar](https://antigravity.google/docs/sidecars/)。无需预先允许执行命令或读取文件。请保持主机程序路径稳定。
-5. 开启发现后，在 Antigravity App 里打开或继续该项目的一条主会话。首次授权后刷新手机工作台页面，进入「Antigravity App」。以后要获取新登记的对话，点对话框右上角的刷新按钮。刷新整个页面会清除草稿。
+5. 进入手机工作台的「会话 → Antigravity App」。跟随 Codex 并开启发现时，已有主会话会自动出现，无需在电脑上继续对话。对话框打开时每 15 秒尝试更新列表，也可用右上角的刷新按钮。单独授权的项目需在电脑上打开或继续对话。
 
 ![Windows 选择机主、项目和逐次审批权限的界面示例](screens/windows-antigravity.png)
 
@@ -22,7 +22,7 @@
 
 | 电脑端权限 | 参数 | 机主设备获得的能力 |
 | --- | --- | --- |
-| 发现项目对话 · 只读 | `read` | 查看授权后打开或继续的主会话及其已有历史 |
+| 发现项目对话 · 只读 | `read` | 查看项目主会话及历史，跟随模式包括已有会话 |
 | 发现项目对话 · 可发送和添加附件 | `send` | 只读能力、以用户身份发送、添加文件和图片 |
 | 仅新建和接续独立对话 | `create` | 在自动化专属项目中创建和继续本设备新建的对话，不写入所选文件夹 |
 | 发现、发送、附件和新建 | `all` | 同时启用 `send` 和 `create` |
@@ -30,7 +30,17 @@
 | 逐次审批、下一步停止和新建独立对话 | `review-all` | 同时启用 `review` 和 `create`，独立对话不支持审批和停止 |
 | 撤销项目授权 | `off` | 关闭该设备在该项目的规则，保留单会话设置和 Hooks |
 
-命令行主机也可以在本机运行以下命令。将示例 ID 和项目路径替换为本机值，路径须为项目的真实绝对路径。使用同一程序、设备 ID 和目录，将 `read` 改为其他模式即可调整权限。
+跟随模式以这台机主设备实际可见的 Codex 共享清单为准，包括固定和自动同步的目录。主机启动或清单变更后自动同步，移出清单即失去手机访问权。单独设置的项目优先，单项目规则仍只登记授权后打开或继续的对话。遇到已有 Hooks 冲突时，控制面板列出跳过的目录，合并配置后主机会重试。自动授权不会替用户批准工具调用。
+
+在主机上用 `-project '*'` 开启跟随模式，星号必须加引号。将示例设备 ID 替换为已配对的机主设备 ID。把 `all` 换成 `off` 可停止跟随，保留单独设置的授权。跟随期间对具体项目使用 `off` 可排除它，用 `follow` 取消排除。
+
+```sh
+.local/threadline -antigravity-access all \
+  -antigravity-device 0123456789abcdef0123456789abcdef \
+  -project '*'
+```
+
+只授权一个项目时，使用以下命令。将示例 ID 和项目路径替换为本机值，路径须为项目的真实绝对路径。使用同一程序、设备 ID 和目录，将 `read` 改为其他模式即可调整权限。
 
 ```sh
 .local/threadline -antigravity-access read \
@@ -38,9 +48,27 @@
   -project "/Users/example/Work/demo"
 ```
 
-**共享范围**。发现功能使用项目的 [Hooks](https://antigravity.google/docs/hooks/)。`SessionStart` 或 `PreInvocation` 触发登记，限单根目录项目的主会话，不扫描其他历史。下拉框按登记时间和短 ID 标识会话。每条项目规则最多登记 128 条，包含新建的独立对话。变更模式或撤权后重新授权时会使用新登记表，之前的项目会话需重新打开，旧独立对话仍可在电脑查看。重复设置相同模式会保留当前登记。
+**历史同步**。跟随 Codex 并开启发现时，ThreadKite 只读查询 Antigravity 本机索引，按最近修改时间显示与已共享目录完全匹配的单目录主会话。自动发现会跳过已标记归档的记录、子任务和后台代理。打开对话时才读取消息。较早的对话若只剩搜索索引，手机会显示只读提示，消息可能不完整。索引不可用时仍可使用已登记会话。仅新建模式不读取历史。
+
+**项目登记**。单独授权的项目由 [Hooks](https://antigravity.google/docs/hooks/) 在 `SessionStart` 或 `PreInvocation` 时登记。每条项目规则最多登记 128 条，含新建独立对话。更换模式或撤权后重新授权会重建登记表，旧独立对话仍可在电脑查看。跟随模式的历史列表不受登记上限限制。
 
 **已有配置**。开启发现时，ThreadKite 只会在项目缺少 `.agents/hooks.json` 时新建文件。若提示手动合并，普通发现模式使用 `~/.threadkite-ag/hooks.example.json`，审批模式使用 `~/.threadkite-ag/hooks.review.json`。检查程序路径，只添加或替换项目文件里的 `threadkite` 项，保留其他 Hooks，再重新授权。从旧版升级到审批模式也需这样操作。审批版增加了 `PostInvocation`，并把 `PreToolUse` 超时改为 60 秒。请勿将含本机路径的配置提交到仓库。
+
+## 受限模式
+
+[Antigravity 的目录信任规则](https://antigravity.google/docs/hooks/)可能阻止项目级 Hook。即使能读取或新建对话，也不代表本轮已收到任务事件。已启用自动共享的机主可以在电脑上用已安装的主机程序执行 `-antigravity-install-user-hook`。该操作仅在 `~/.gemini/config/hooks.json` 不存在时创建文件。用户级 Hook 会收到其他目录的生命周期事件，程序仅处理自动授权目录中具有匹配日志路径的 App 主会话。它兼容 App 上报的 `transcript.jsonl` 和 `transcript_full.jsonl` 两种路径。后者仅用于核对事件来源，手机仍从标准日志读取消息。它不接管工具批准，不改变目录信任。重复事件由用户级入口处理，项目级入口仍负责工具事件。移除用户配置中的 `threadkite_user` 项可停用。
+
+## 在手机上处理项目任务
+
+主列表可按来源、项目、标题和任务状态筛选，支持置顶。点会话进入详情，可复制消息、查看 Markdown、代码和图表。对明确以问号结尾的文本问题，可选「回答问题」逐题填写，确认后以普通用户消息发送。原生工具弹窗和 MCP 表单仍在电脑处理。「额度」仅显示本机历史快照及更新时间，不能据此判断实时可用模型或当前限额。
+
+在项目对话中输入 `@` 可搜索当前项目的文件并插入相对路径。新建项目对话的第一条消息也能添加附件。独立对话没有项目文件和附件。输入 `/` 查看当前可用命令，支持同项目新建（`/new`）、选择模型（`/model`）、查看额度（`/usage`）、停止（`/stop`）和清空草稿与附件（`/clear`）。
+
+项目主会话使用 `send` 或 `all` 就可以在有活动 Hook 的轮次中补充文字、排队或请求停止，电脑侧保留既有工具审批策略。补充仅在本轮下一次 `PreInvocation` 作为用户消息加入，若本轮先结束则丢弃。页面内可将上一次补充取回空草稿，先核对对话再决定是否重发。停止在模型调用前后生效，无法杀掉正在执行的命令。旧配置只有 `PreInvocation` 时，停止只能在下次调用前处理。
+
+每台机主设备的每条会话可排队 8 条文字消息，可编辑、提前或移除。队列保存在主机内存中，重启清空。只在匹配的轮次正常结束并且完全空闲后继续。等待后台任务时，可继续排队。收到同一会话的任务结果后，主机会核对用户消息和授权，确认未变化才接续队列。旧的审批、补充和停止请求不会跟随后台任务转到新一轮。失败、取消、连接中断、会话变化或超时会暂停。发送结果不明时先核对消息再操作。队列 30 分钟后停止自动发送，约一小时后清除。
+
+**挂载项目新建。** 在开启 `all` 或 `review-all` 后，用已安装的主机程序运行 `-antigravity-workspace -project "/绝对路径"`，然后在 Antigravity 自动化中启用该目录的 ThreadKite。每个目录只生成一个独立配置，声明一个工作区，不预先批准工具。选择「新建项目对话」在该自动化的专属项目中操作这个文件夹。创建后核对返回的工作区。若入口不可用，请检查对应自动化；「新建独立对话」始终不挂载工作区。移出共享目录会撤回手机访问权，若还要撤销电脑端挂载，请同时停用该目录的自动化。
 
 ## 逐次审批与下一步停止
 
@@ -85,7 +113,7 @@ ThreadKite: identify this conversation. Reply OK only. No tools.
 
 ## 使用与撤销
 
-- **接续与新建**。发送需要主机开启 `-control`、授权可写且 AgentAPI 支持 `--as-user`。空闲时可沿用桌面模型或选择本轮模型，具体取决于账号和版本。点「＋」新建还需要 `new-conversation`。独立对话位于自动化专属项目，不挂载选中的项目目录，不提供项目附件和项目 Hook 提醒。要在指定文件夹中开始工作，请在桌面创建项目会话后接续。
+- **接续与新建**。发送需要主机开启 `-control`、授权可写且 AgentAPI 支持 `--as-user`。空闲时可沿用桌面模型或选择本轮模型，具体取决于账号和版本。点「＋」新建还需要 `new-conversation`。独立对话位于自动化专属项目，不挂载选中的项目目录，不提供项目附件和项目 Hook 提醒。要在指定文件夹中开始工作，选择已挂载该目录的「新建项目对话」。
 - **消息与附件**。纯文本最多 16 KiB，带附件时正文最多 12 KiB。暂不接受以短横线开头的消息。点回形针后选择文件或图片，每次最多 8 个，单个最多 512 MiB，合计最多 1 GiB。发送时分块上传，可暂停。文件保存在电脑用户缓存的 `ThreadlineAttachments` 下，24 小时后可被清理。手机历史中的附件列表只显示文件名。发送给 Gemini 的文字带有本机临时路径，模型按需读取，可能要求在电脑确认，无法保证按原生图片理解。请检查工具权限、账号费用、本机进程参数和日志的可见性。
 - **阅读**。按步骤更新消息与工具状态。点「更早消息」向前翻页，点「较新消息」逐页返回，或「返回最新」继续发送。每页最多 100 条记录，读取窗口 2 MiB，正文总计最多 160 KiB，每条最多 32 KiB。原始工具输出和被截断的内容请在桌面查看。切换对话、翻页或点通知时，当前页面分别保留各对话的草稿和本轮模型。
 - **回执**。桌面回复在发送前发生变化时，本条不会提交。看到「本条未发送」或「未创建对话」时，检查桌面、授权和自动化。断线后在原页面重新打开对应对话或新建入口，主机会查询回执，不自动重发。结果仍未确认时，先检查电脑是否已经收到，再点「已核对」。
@@ -102,15 +130,17 @@ The [mobile screenshot](screens/antigravity.png) shows a real conversation resum
 
 1. Use the same OS account for ThreadKite and Antigravity App. Open `ThreadKite.exe` on Windows or the menu app on Mac. Build from source with `make portable` or `make package` respectively. Start a regular project host and pair an owner device. The Codex host environment is still required. Lab mode and hosts limited to one Codex thread omit the feature.
 2. Choose **Antigravity** in the Windows panel or **Antigravity App…** in the Mac panel. The Mac menu also has **设置 Antigravity App…**. Both panels show existing rules and Sidecar connectivity.
-3. Select a trusted project and a paired owner. Start with read-only access. On Windows, add a synced project to the fixed list and save before granting access. If the Mac cannot read the device list, copy the 32-character device ID from **连接详情 → 设备与通知 → 本机设备 ID** on the phone. Keep invitations and keys private. For one conversation only, skip the project rule and use the single-conversation instructions below.
+3. Select a paired owner and confirm a permission mode. By default the scope follows all shared Codex projects, including future additions. You can select one trusted project instead. If the Mac cannot read the device list, copy the 32-character device ID from **连接详情 → 设备与通知 → 本机设备 ID** on the phone. Keep invitations and keys private. For one conversation only, skip the project rule and use the single-conversation instructions below.
 4. Review and enable the ThreadKite [Sidecar](https://antigravity.google/docs/sidecars/) under **Automations** in Antigravity App. No unattended tool or file access is required. Keep the executable at the same path.
-5. For project discovery, open or resume a main conversation in that single-folder project on the host. Reload the workspace once and open **会话 → Antigravity App** (Conversations → Antigravity App). Use the refresh button in the dialog to pick up new conversations without losing drafts.
+5. Open **会话 → Antigravity App** on the phone. When discovery follows Codex, existing conversations appear automatically. The open dialog checks for updates every 15 seconds and supports manual refresh. For a single-folder rule, open or resume each conversation on the host.
+
+Restricted Mode may block workspace hooks. The optional local flag `-antigravity-install-user-hook` creates `~/.gemini/config/hooks.json` only if absent. This hook receives lifecycle events across workspaces but processes only App main conversations in automatically authorized folders. Tool approvals remain project-specific. Remove the `threadkite_user` entry to disable it.
 
 The [Windows permissions panel](screens/windows-antigravity.png) shows the embedded view with simulated data. Windows uses a local named pipe restricted to the current user. macOS uses a private Unix socket. Both use the official [AgentAPI](https://antigravity.google/docs/sidecars/#agentapi). On Windows, `~` refers to `%USERPROFILE%`. Use a stable executable path without `%` or `!`.
 
 | Mode | Access for this owner device |
 | --- | --- |
-| `read` | Discover conversations opened or resumed after authorization and read their earlier messages. |
+| `read` | Read main conversations and their history, including existing conversations when following Codex. |
 | `send` | Read, send as the user, and attach files or images to project conversations. |
 | `create` | Start and resume this device’s own conversations in the automation’s dedicated project. The selected folder is not mounted. |
 | `all` | Enable both `send` and `create`. |
@@ -118,7 +148,9 @@ The [Windows permissions panel](screens/windows-antigravity.png) shows the embed
 | `review-all` | Enable `review` and `create`. Independent conversations have no project hooks for review or stopping. |
 | `off` | Revoke this project rule only. Leave manual grants and hooks in place. |
 
-For a command-line host, use the following command locally. Substitute your device ID and canonical project path. Change `read` to another mode to adjust or revoke the rule.
+Use `-project '*'` (quoted) with the command below to follow the paired owner's shared Codex catalog, including synced folders. The host withdraws mobile access when a project leaves the catalog. Previously configured project rules take precedence and remain limited to conversations opened or resumed after authorization. The panel lists skipped projects with conflicting hooks. The host retries after a manual merge. Set the scope to `'*'` and the mode to `off` to stop following. While following, use `off` on one folder to exclude it and `follow` to remove that exclusion.
+
+For a single project, use the following command locally. Substitute your device ID and canonical project path. Change `read` to another mode to adjust or revoke the rule.
 
 ```sh
 .local/threadline -antigravity-access read \
@@ -126,7 +158,9 @@ For a command-line host, use the following command locally. Substitute your devi
   -project "/Users/example/Work/demo"
 ```
 
-Discovery uses [Hooks](https://antigravity.google/docs/hooks/) on `SessionStart` and `PreInvocation`. It does not scan your conversation history. The picker shows the registration time and a short ID. Each rule can register up to 128 conversations including independent ones. Changing modes or revoking and reauthorizing starts a fresh list. Reopen project conversations on the host to register them again. Earlier independent conversations remain available on the desktop. Reapplying the same mode preserves the list.
+With discovery following Codex, ThreadKite opens the local Antigravity index read-only and lists main conversations in order of recent activity. Each must match exactly one shared folder. Archived entries, background agents and subtasks are excluded from history discovery. Messages load on demand. Older search-only records are read-only and may be incomplete. Registrations remain usable if the index is unavailable. Create-only mode does not share history.
+
+Single-folder discovery uses [Hooks](https://antigravity.google/docs/hooks/) on `SessionStart` and `PreInvocation`. Each rule can register up to 128 conversations including independent ones. Changing modes or revoking and reauthorizing starts a fresh registration list. Earlier independent conversations remain available on the desktop. This limit does not apply to automatic history discovery.
 
 ThreadKite creates `.agents/hooks.json` only when absent. If prompted to merge, use `~/.threadkite-ag/hooks.example.json` for ordinary discovery or `~/.threadkite-ag/hooks.review.json` for either review mode. Check the executable path, add or replace just the `threadkite` entry in the project file, preserve other hooks and retry authorization. Upgrading an existing hook to review mode requires this step too. The review configuration adds `PostInvocation` and sets the `PreToolUse` timeout to 60 seconds. Keep machine-specific files out of source control.
 
@@ -158,7 +192,10 @@ Use the JSON example in [只共享一条会话](#只共享一条会话) for `~/.
 
 ### Using the workspace
 
-- **Send and create.** Sending requires host control (`-control`), write permission and AgentAPI support for `--as-user`. When idle, keep the desktop model or choose one for this turn, subject to your account and App version. The plus button requires `new-conversation`. Independent conversations have no project attachments or project hook alerts. To work in a particular folder, start the conversation there on the host and resume it on the phone.
+- **Send and create.** Sending requires host control (`-control`), write permission and AgentAPI support for `--as-user`. When idle, keep the desktop model or choose one for this turn, subject to your account and App version. The plus button requires `new-conversation`. Independent conversations have no project attachments or project hook alerts. For a folder-backed conversation, use `all` or `review-all`, run the installed host with `-antigravity-workspace -project "/absolute/path"` and enable that folder’s automation in Antigravity. Each worker mounts one folder in its dedicated project and declares no tool grants. Removing a share withdraws phone access. Disable the automation to withdraw the mount as well.
+- **Working with tasks.** Filter and pin conversations in the shared list. Text questions detected in a reply can be answered as a normal message. Native forms still require the desktop. The credits panel shows a dated local snapshot. During a hooked turn, `send` and `all` support a supplement at the next invocation and a stop at an invocation boundary. Neither interrupts a running command. A pending supplement expires at the end of the turn.
+- **Follow-ups.** Queue up to eight text messages per conversation and owner device. Edit, move to front or remove them from the phone. The in-memory host queue waits for an idle successful Stop for the same turn. A non-idle stop keeps the queue on hold. Only a matching system task result with the same user input and grants can carry the queue to a new turn. Approval, stop and steering tickets expire at the boundary. An interruption, unexpected turn, offline state or uncertain submission pauses the queue. Automatic dispatch expires after 30 minutes. Restarting the host clears the queue.
+- **Composer.** Type `@` for file paths in the selected project and `/` for available shortcuts (`/new`, `/model`, `/usage`, `/stop`, `/clear`). You can restore the last supplement to an empty draft on the same page. Check the conversation before resending. Folder-backed conversations support attachments from the first message.
 - **Attach files.** Enter up to 16 KiB of text, or 12 KiB with attachments. Avoid a leading hyphen. The paperclip accepts up to eight files per message, 512 MiB each and 1 GiB total. Chunked transfers support pausing. The host stores files in the user cache under `ThreadlineAttachments`. They become eligible for cleanup after 24 hours. The attachment list in mobile history shows filenames. Gemini receives local paths in the prompt and may need desktop approval to read them. Native image input is unavailable. Review desktop tool permissions, billing, local process arguments and log visibility.
 - **Read history.** Use **更早消息** (Older), **较新消息** (Newer) and **返回最新** (Latest). Earlier pages are read-only. Each page covers up to 100 steps in a 2 MiB window, with 160 KiB of text and 32 KiB per message. Check the desktop for truncated content and raw tool output. Drafts and model choices stay separate in memory until the page reloads or closes.
 - **Check receipts.** If a reply changes before you send, the host refuses the stale request. If submission or creation was refused, check the desktop, permissions and automation. After a disconnect, return to the same conversation or creation entry on the same page to check the receipt. ThreadKite never resends automatically. If the result remains uncertain, check the desktop before selecting **已核对** (Checked).

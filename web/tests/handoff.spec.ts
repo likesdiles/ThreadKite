@@ -116,6 +116,7 @@ test('加密配对、审批、双端同步、预览反馈和撤销', async ({ pa
       data: sealed[1],
     })
     expect(replay.status()).toBe(403)
+    await button('更多输入工具').click()
     await button('网页预览').click()
     await button('打开私有预览').click()
     const site = page.frameLocator('iframe')

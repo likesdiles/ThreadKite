@@ -188,8 +188,11 @@ go.sum
 internal/antigravity/access.go
 internal/antigravity/access_test.go
 internal/antigravity/config.go
+internal/antigravity/history.go
+internal/antigravity/history_test.go
 internal/antigravity/notifications.go
 internal/antigravity/notifications_test.go
+internal/antigravity/projects.go
 internal/antigravity/reliability_test.go
 internal/antigravity/review.go
 internal/antigravity/review_test.go
@@ -203,10 +206,13 @@ internal/antigravity/transport_test.go
 internal/antigravity/transport_unix.go
 internal/antigravity/transport_windows.go
 internal/antigravity/transport_windows_test.go
+internal/antigravity/usage.go
+internal/antigravity/workspace.go
 internal/bridge/android_test.go
 internal/bridge/antigravity.go
 internal/bridge/antigravity_test.go
 internal/bridge/catalog.go
+internal/bridge/desktop_queue.go
 internal/bridge/http.go
 internal/bridge/http_test.go
 internal/bridge/images.go
@@ -413,6 +419,7 @@ web/src/Antigravity.vue
 web/src/App.vue
 web/src/Attachment.vue
 web/src/ComposerMenu.vue
+web/src/ComposerTools.vue
 web/src/ConnectionHealth.vue
 web/src/Diagram.vue
 web/src/Diff.vue

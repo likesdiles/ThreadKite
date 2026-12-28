@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -85,6 +86,9 @@ func TestDesktopPermissionBoundary(t *testing.T) {
 	if opts := ownerChoices(list); len(opts) != 1 || opts[0].ID != "owner" {
 		t.Fatal("wrong device picker")
 	}
+	if !canGrant(p, list, "owner", antigravity.AllProjects, "all", nil) || canGrant(p, list, "other", antigravity.AllProjects, "all", nil) {
+		t.Fatal("automatic scope requires owner")
+	}
 	if !canGrant(p, list, "owner", extra, "review", nil) || canGrant(p, list, "other", extra, "review", nil) || canGrant(p, list, "owner", root+"2", "send", nil) || canGrant(p, list, "owner", root, "bad", nil) {
 		t.Fatal("scope")
 	}
@@ -161,5 +165,52 @@ func TestDesktopPrivilegeChangesRotateScope(t *testing.T) {
 		if strings.Contains(string(raw), p.PairingEpoch) {
 			t.Fatal("scope exposed")
 		}
+	}
+}
+
+func TestRevokePairedDeviceScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.sqlite")
+	a, err := link.Open(path, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := link.Open(path, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	invite := func(db *link.Store, paired bool) string {
+		t.Helper()
+		token, err := db.Invite("Owner", "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _, _ := strings.Cut(token, ".")
+		if paired {
+			if _, err = raw.Exec("UPDATE devices SET invite=0, name='Phone' WHERE id=?", id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	target, other, foreign, unused := invite(a, true), invite(a, true), invite(b, true), invite(a, false)
+	local := antigravity.Local{Home: t.TempDir()}
+	for _, id := range []string{foreign, unused, ""} {
+		if err := revokePairedDevice(a, local, "", id); err != link.Denied {
+			t.Fatal("unexpected revoke", err)
+		}
+	}
+	if err := revokePairedDevice(a, local, "", target); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.Devices()
+	if err != nil || len(rows) != 1 || rows[0].ID != other || !b.Active(foreign) || a.Active(target) {
+		t.Fatal("wrong scope", err)
 	}
 }

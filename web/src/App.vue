@@ -65,6 +65,7 @@ import Antigravity from './Antigravity.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import InlineImage from './InlineImage.vue'
 import ImageViewer from './ImageViewer.vue'
+import ComposerTools from './ComposerTools.vue'
 import ComposerMenu from './ComposerMenu.vue'
 import {
   applyFileMention,
@@ -954,6 +955,35 @@ function updatedAt(seconds: number) {
 }
 const states = ['全部','待处理','运行中','失败','已完成']
 const stateFilter = ref('全部')
+const listProvider = ref('全部来源')
+const desktopPins = ref<string[]>([])
+const desktopPinKey = () => 'tl.gravity.pin.' + home.value?.device.id
+watch(() => home.value?.device.id, () => {
+  listProvider.value = '全部来源'
+  desktopPins.value = []
+  try {
+    const pins = JSON.parse(localStorage.getItem(desktopPinKey()) || '[]')
+    if (Array.isArray(pins)) desktopPins.value = pins.filter(isDesktopReference)
+  } catch { /* Browser storage is optional. */ }
+}, {immediate:true})
+function pinRow(id: string) {
+  if (!isDesktopReference(id)) return pin(id)
+  desktopPins.value = desktopPins.value.includes(id)
+    ? desktopPins.value.filter(v => v !== id) : [...desktopPins.value, id]
+  try { localStorage.setItem(desktopPinKey(), JSON.stringify(desktopPins.value)) } catch { /* session only */ }
+}
+const allPins = computed(() => new Set([...pinned.value, ...desktopPins.value]))
+const gravityThreads = computed<Summary[]>(() => (desktop.value?.choices || [])
+  .filter(t => (!t.kind || t.kind === 'independent') &&
+    (allProjects.value || (listHome.value?.projectId || '') === t.projectId))
+  .map(t => ({
+    id: t.reference, name: t.name, projectId: t.projectId, updatedAt: t.updatedAt || 0,
+    pending: t.state === 'pending' ? 1 : 0,
+    outcome: t.state === 'failed' ? 'failed' : t.state === 'done' ? 'completed' : '',
+    status: {type: ['running','tool'].includes(t.state || '') ? 'active' : t.state || ''}
+  })))
+const gravityStart = computed(() => desktop.value?.choices.find(t => t.kind === 'workspace' &&
+  !allProjects.value && t.projectId === (listHome.value?.projectId || '')))
 function taskState(t: Summary) {
   if (t.pending) return '待处理'
   if (t.status?.type === 'active') return '运行中'
@@ -964,14 +994,18 @@ function taskState(t: Summary) {
 const priority = (item: Summary) => (item.pending ? 2 : item.status?.type === 'active' ? 1 : 0)
 const groups = computed(() => {
   const term = query.value.trim().toLowerCase()
-  const pins = new Set(pinned.value)
+  const pins = allPins.value
   const top: Summary[] = [],
     rest: Summary[] = []
-  for (const t of threads.value) {
+  const entries = listProvider.value === 'Antigravity' ? gravityThreads.value
+    : listProvider.value === 'Codex' || !gravityThreads.value.length ? threads.value
+    : [...threads.value, ...gravityThreads.value].sort((a,b) => b.updatedAt - a.updatedAt)
+  for (const t of entries) {
     if (stateFilter.value !== '全部' && taskState(t) !== stateFilter.value) continue
     if (
       term &&
       !t.name.toLowerCase().includes(term) &&
+      !(isDesktopReference(t.id) && 'antigravity'.includes(term)) &&
       !(allProjects.value && projectName(t).toLowerCase().includes(term))
     )
       continue
@@ -1392,6 +1426,11 @@ const queueHint = computed(() => {
               :overview="allProjects"
               @select="switchProject"
             />
+            <div v-if="desktop?.choices.length" class="gravity-switch" aria-label="会话来源">
+              <button v-for="p in ['全部来源','Codex','Antigravity']" :key="p"
+                :aria-pressed="listProvider === p" @click="listProvider = p">{{ p }}</button>
+              <button v-if="gravityStart" aria-label="新建 Antigravity 项目对话" @click="desktop?.openNotice(gravityStart.reference)"><PenSquare /></button>
+            </div>
             <div class="filter">
               <select aria-label="任务状态" v-model="stateFilter" class="state-filter">
                 <option v-for="s in states" :key="s" :value="s">{{ s }}</option>
@@ -1420,12 +1459,12 @@ const queueHint = computed(() => {
                 :aria-current="t.id === current ? 'page' : undefined"
                 :title="t.name"
                 :disabled="busy"
-                @click="selectThread(t)"
+                @click="isDesktopReference(t.id) ? desktop?.openNotice(t.id) : selectThread(t)"
               >
                 <MessageSquare v-if="!allProjects && !wide" /><span
                   >{{ t.name
-                  }}<small v-if="allProjects" class="thread-project">{{
-                    projectName(t)
+                  }}<small v-if="allProjects || isDesktopReference(t.id)" class="thread-project">{{
+                    [isDesktopReference(t.id) ? 'Antigravity' : '', allProjects ? projectName(t) : ''].filter(Boolean).join(' · ')
                   }}</small></span
                 >
                 <small v-if="t.questions" class="pending-count">{{
@@ -1435,12 +1474,13 @@ const queueHint = computed(() => {
                 ><small v-else-if="t.status?.type === 'active'" class="good">{{ t.external ? '电脑运行中' : '进行中' }}</small
                 ><small v-else-if="taskState(t)==='失败'">任务失败</small
                 ><small v-else-if="t.external">电脑占用</small
-                ><small v-else>{{ updatedAt(t.updatedAt) }}</small>
+                ><small v-else-if="t.status?.type === 'indexed'">只读</small>
+                <small v-else>{{ t.updatedAt ? updatedAt(t.updatedAt) : '' }}</small>
               </button>
               <button
-                :aria-label="(pinned.includes(t.id) ? '取消置顶 ' : '置顶 ') + t.name"
-                :class="{ pinned: pinned.includes(t.id) }"
-                @click="pin(t.id)"
+                :aria-label="(allPins.has(t.id) ? '取消置顶 ' : '置顶 ') + t.name"
+                :class="{ pinned: allPins.has(t.id) }"
+                @click="pinRow(t.id)"
               >
                 <Pin />
               </button>
@@ -2120,58 +2160,59 @@ const queueHint = computed(() => {
               @blur="closeComposerMenu(false)"
             />
             <div class="bar">
-              <button
-                v-if="canSearchFiles && !waiting"
-                type="button"
-                class="composer-trigger"
-                aria-label="引用项目文件"
-                title="引用项目文件 (@)"
-                :disabled="busy"
-                @mousedown.prevent
-                @click="insertTrigger('@')"
-              >
-                @
-              </button>
-              <button
-                v-if="!waiting"
-                type="button"
-                class="composer-trigger"
-                aria-label="快捷命令"
-                title="快捷命令 (/)"
-                :disabled="busy"
-                @mousedown.prevent
-                @click="insertTrigger('/')"
-              >
-                /
-              </button>
-              <template v-if="transfer && !waiting">
+              <ComposerTools v-if="!waiting">
                 <button
+                  v-if="transfer"
                   type="button"
                   aria-label="添加文件"
                   title="选择或拖入文件，每个最多 512 MiB"
                   :disabled="busy"
                   @click="filePicker?.click()"
                 >
-                  <Paperclip />
+                  <Paperclip /><span class="tool-label">添加文件</span>
                 </button>
-                <input
-                  hidden
-                  multiple
-                  ref="filePicker"
-                  type="file"
-                  aria-label="选择附件"
-                  @change="pickFiles"
-                />
-              </template>
+                <button
+                  v-if="canSearchFiles"
+                  type="button"
+                  class="composer-trigger"
+                  aria-label="引用项目文件"
+                  title="引用项目文件 (@)"
+                  :disabled="busy"
+                  @mousedown.prevent
+                  @click="insertTrigger('@')"
+                >
+                  <span class="trigger-mark">@</span><span class="tool-label">引用项目文件</span>
+                </button>
+                <button
+                  type="button"
+                  class="composer-trigger"
+                  aria-label="快捷命令"
+                  title="快捷命令 (/)"
+                  :disabled="busy"
+                  @mousedown.prevent
+                  @click="insertTrigger('/')"
+                >
+                  <span class="trigger-mark">/</span><span class="tool-label">快捷命令</span>
+                </button>
+                <button
+                  v-if="!wide || !owner"
+                  type="button"
+                  aria-label="网页预览"
+                  @click="full('preview')"
+                >
+                  <Globe /><span class="tool-label">网页预览</span>
+                </button>
+              </ComposerTools>
+              <input
+                v-if="transfer && !waiting"
+                hidden
+                multiple
+                ref="filePicker"
+                type="file"
+                aria-label="选择附件"
+                @change="pickFiles"
+              />
               <Attachment v-if="!waiting" v-model="image" @error="(t) => (notice = t)" />
-              <button
-                v-if="!waiting && (!wide || !owner)"
-                type="button"
-                aria-label="网页预览"
-                @click="full('preview')"
-              >
-                <Globe />
-              </button>
               <button
                 type="button"
                 v-if="!waiting && !(running && hasDraft)"
@@ -2179,27 +2220,33 @@ const queueHint = computed(() => {
                 class="source"
                 @click="details(true)"
               >
-                <Zap v-if="speed === 'fast'" class="fast-icon" aria-hidden="true" />
+                <Zap v-if="speed === 'fast'" class="fast-icon" role="img" aria-label="快速模式" />
                 <span class="model-name">{{ model || data?.model || '当前模型' }} {{ effort }}</span>
-                <span v-if="speed === 'fast'" class="fast-tag">快速</span>
-                <span class="sr-only"> 选择模型</span><ChevronDown />
+                <span class="sr-only"> 选择模型</span><ChevronDown class="model-chevron" />
               </button>
-              <select
+              <label
                 v-if="owner && !waiting && !(running && hasDraft)"
-                v-model="approvalPolicy"
-                :disabled="running || busy"
-                class="policy-select"
-                aria-label="审批模式"
-                title="审批模式"
+                class="policy-control"
+                :class="{ changed: approvalPolicy, disabled: running || busy }"
+                :title="policyLabel(approvalPolicy || data?.approvalPolicy)"
               >
-                <option value="">
-                  {{ data?.approvalPolicy ? `模式：${policyLabel(data.approvalPolicy)}` : '审批：默认' }}
-                </option>
-                <option value="untrusted">仅信任安全命令</option>
-                <option value="on-request">按需审批</option>
-                <option value="on-failure">失败时审批</option>
-                <option value="never">从不询问</option>
-              </select>
+                <ShieldCheck aria-hidden="true" />
+                <select
+                  v-model="approvalPolicy"
+                  :disabled="running || busy"
+                  class="policy-select"
+                  aria-label="审批模式"
+                  title="审批模式"
+                >
+                  <option value="">
+                    {{ data?.approvalPolicy ? `模式：${policyLabel(data.approvalPolicy)}` : '审批：默认' }}
+                  </option>
+                  <option value="untrusted">仅信任安全命令</option>
+                  <option value="on-request">按需审批</option>
+                  <option value="on-failure">失败时审批</option>
+                  <option value="never">从不询问</option>
+                </select>
+              </label>
               <button
                 type="button"
                 v-if="!waiting && running && !hasDraft"
@@ -2484,4 +2531,28 @@ const queueHint = computed(() => {
 
 <style scoped>
 .native-action { color: var(--link); padding-block: 10px; display: inline-block; }
+</style>
+
+<style scoped>
+.gravity-switch {
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.gravity-switch button {
+  flex: auto;
+  justify-content: center;
+  color: var(--sub);
+  font-size: 13px;
+  min-height: 36px;
+  border-radius: 9px;
+}
+.gravity-switch button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+}
+.gravity-switch svg { width: 17px; }
 </style>

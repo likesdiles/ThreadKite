@@ -354,3 +354,51 @@ func TestPairOnceReplayAndRevoke(t *testing.T) {
 		t.Fatal("revocation")
 	}
 }
+
+func TestCancelInviteOnlyPendingInScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.sqlite")
+	open := func(scope string) *Store {
+		s, err := Open(path, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		return s
+	}
+	worker, panel, other := open("desk"), open("desk"), open("elsewhere")
+	invite := func() (string, []byte) {
+		code, err := panel.Invite("owner", "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, key, _ := strings.Cut(code, ".")
+		return id, sealTestRequest(t, id, key, "claim", `{"name":"test phone"}`)
+	}
+	id, wire := invite()
+	if err := panel.CancelInvite(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.serve(context.Background(), id, wire, nil); err == nil {
+		t.Fatal("dismissed invitation accepted")
+	}
+	select {
+	case <-worker.Paired():
+		t.Fatal("failed claim emitted a notification")
+	default:
+	}
+	id, wire = invite()
+	if err := other.CancelInvite(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.serve(context.Background(), id, wire, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-worker.Paired():
+	default:
+		t.Fatal("missing pairing notification")
+	}
+	if err := panel.CancelInvite(id); err != nil || !panel.Active(id) {
+		t.Fatal("late cancellation affected a paired device", err)
+	}
+}

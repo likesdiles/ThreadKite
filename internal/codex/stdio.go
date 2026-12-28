@@ -47,8 +47,16 @@ func (s *stdio) WriteJSON(v any) error {
 	return json.NewEncoder(s.input).Encode(v)
 }
 func (s *stdio) SetWriteDeadline(time.Time) error { return nil }
+
+// BundledCLI is registered during desktop initialization on Windows. Resolve
+// the signed app's CLI directly without changing PATH for tools or terminals.
+var BundledCLI func() (string, error)
+
 func CLI(args ...string) (*exec.Cmd, error) {
 	bin, e := exec.LookPath("codex")
+	if e != nil && BundledCLI != nil {
+		bin, e = BundledCLI()
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -63,7 +71,8 @@ func CLI(args ...string) (*exec.Cmd, error) {
 		args = append([]string{js}, args...)
 		bin = "node.exe"
 	}
-	return exec.Command(bin, args...), nil
+	cmd := exec.Command(bin, args...)
+	return cmd, cmd.Err
 }
 func StartStdio(ctx context.Context, root string) (*Client, error) {
 	cmd, e := CLI("app-server", "--listen", "stdio://")

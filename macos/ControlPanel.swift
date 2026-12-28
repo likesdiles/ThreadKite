@@ -23,43 +23,35 @@ private final class InsetList: NSView {
   }
 }
 
-// A static illustration. No layers, display link or animation while idle.
-private final class Devices: NSView {
-  var connected = false { didSet { if oldValue != connected { needsDisplay = true } } }
+private class Pane: NSView {
+  override var isFlipped: Bool { true }
+}
+
+private final class SidebarButton: NSButton {
   override func draw(_ dirtyRect: NSRect) {
-    let accent = NSColor.systemIndigo
-    let ink = NSColor.labelColor.withAlphaComponent(0.8)
-    let fill = NSColor.windowBackgroundColor
-    func box(
-      _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat, _ color: NSColor,
-      stroke: Bool = false
-    ) {
-      let p = NSBezierPath(
-        roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: r, yRadius: r)
-      color.setFill()
-      p.fill()
-      if stroke {
-        p.lineWidth = 2.5
-        ink.setStroke()
-        p.stroke()
-      }
+    let chosen = state == .on
+    if chosen || isHighlighted {
+      NSColor.controlAccentColor.withAlphaComponent(isHighlighted ? 0.22 : 0.13).setFill()
+      NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
     }
-    box(24, 6, 118, 118, 59, accent.withAlphaComponent(0.08))
-    box(20, 32, 105, 68, 6, fill, stroke: true)
-    box(25, 37, 95, 58, 3, accent.withAlphaComponent(0.13))
-    box(10, 27, 125, 6, 3, fill, stroke: true)
-    box(55, 29, 15, 2, 1, ink)
-    box(102, 17, 39, 75, 8, fill, stroke: true)
-    box(114, 85, 15, 3, 1.5, ink)
-    box(115, 21, 13, 1.5, 0.75, ink)
-    let symbol = NSImage(
-      systemSymbolName: connected ? "checkmark.circle.fill" : "wifi", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(paletteColors: [connected ? .systemGreen : accent]))
-    symbol?.draw(in: NSRect(x: 111, y: 43, width: 21, height: 21))
-    let mark = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(paletteColors: [accent]))
-    mark?.draw(in: NSRect(x: 45, y: 52, width: 35, height: 28))
+    let color = chosen ? NSColor.controlAccentColor : NSColor.labelColor
+    let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+      .applying(.init(paletteColors: [color]))
+    image?.withSymbolConfiguration(config)?.draw(
+      in: NSRect(x: 12, y: (bounds.height - 18) / 2, width: 19, height: 18),
+      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    let attrs: [NSAttributedString.Key: Any] = [
+      .foregroundColor: color,
+      .font: NSFont.systemFont(ofSize: 14, weight: chosen ? .semibold : .regular),
+    ]
+    let h = title.size(withAttributes: attrs).height
+    title.draw(at: NSPoint(x: 42, y: (bounds.height - h) / 2), withAttributes: attrs)
   }
+}
+
+private struct PairedDevice: Decodable {
+  let id, name, role: String
+  let issued: TimeInterval
 }
 
 final class ControlPanel: NSObject, NSWindowDelegate {
@@ -70,6 +62,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
   let empty = NSTextField(labelWithString: "")
   let count = NSTextField(labelWithString: "")
   let all = NSButton()
+  let manageSync = NSButton()
   let network = NSPopUpButton(frame: .zero, pullsDown: false)
   let sync = NSButton(checkboxWithTitle: "自动同步新增项目（仅机主设备）", target: nil, action: nil)
   let terminal = NSButton(checkboxWithTitle: "允许机主使用完整终端权限", target: nil, action: nil)
@@ -77,14 +70,43 @@ final class ControlPanel: NSObject, NSWindowDelegate {
   let auto = NSButton(checkboxWithTitle: "启动时打开 Codex 桌面", target: nil, action: nil)
   let save = NSButton()
   let notice = NSTextField(labelWithString: "")
-  private let devices = Devices()
+  enum Page: Int, CaseIterable {
+    case projects, devices, network, codex, antigravity, settings
+    var title: String { ["共享项目", "设备管理", "连接与网络", "Codex", "Antigravity", "通用设置"][rawValue] }
+    var symbol: String {
+      ["folder", "iphone", "network", "terminal", "sparkles", "gearshape"][rawValue]
+    }
+  }
+  private(set) var currentPage = Page.projects
+  private var pages = [Pane]()
+  private var links = [SidebarButton]()
+  private let sectionStatus = NSTextField(labelWithString: "")
+  private let launchStatus = NSTextField(labelWithString: "")
+  private let contactStatus = NSTextField(labelWithString: "")
+  private let deviceStatus = NSTextField(labelWithString: "")
+  private let gravityStatus = NSTextField(labelWithString: "")
+  let pairedList = NSScrollView()
+  let grantList = NSScrollView()
+  private var requestID = 0
+  private var paired = [PairedDevice]()
+  private let desktop = NSButton()
+  private let connect = NSButton()
+  private let stop = NSButton()
+  private let contacts = NSButton()
+  private let reset = NSButton()
+  private let certificate = NSButton()
+  private let energy = NSPopUpButton()
+  let filter = NSSegmentedControl(
+    labels: ["全部", "固定", "自动同步"], trackingMode: .selectOne, target: nil, action: nil)
   private let status = NSTextField(labelWithString: "")
   private let detail = NSTextField(labelWithString: "")
   private let pair = NSButton()
   private let pause = NSButton()
   let gravity = NSButton()
   private let diagnostic = NSButton()
-  private let more = NSButton()
+  private let codexDiagnostic = NSButton()
+  private let address = NSTextField(labelWithString: "")
+  private let copyAddress = NSButton()
   private let add = NSButton()
   var selection: ProjectSelection
   var synced = Set<String>()
@@ -92,20 +114,21 @@ final class ControlPanel: NSObject, NSWindowDelegate {
   var sites: [RelaySite] = []
   var firstSite = 1
   var originalChoice = 0
+  var activeSite: String?
   var activeHost = ""
   var initialAuto = false
   var initialLogin = false
   var loading = true
   var saving = false
-  private var lastState: String?
 
   init(owner: MenuController) {
     self.owner = owner
     previous = owner.config?.projects ?? []
     selection = ProjectSelection(fixed: previous)
-    let frame = NSRect(x: 0, y: 0, width: 816, height: 554)
+    let frame = NSRect(x: 0, y: 0, width: 884, height: 610)
     window = NSWindow(
-      contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+      contentRect: frame,
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: true)
     super.init()
     window.isReleasedWhenClosed = false
@@ -115,7 +138,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     window.titlebarAppearsTransparent = true
     window.isMovableByWindowBackground = true
     window.isRestorable = false
-    window.standardWindowButton(.zoomButton)?.isHidden = true
+    window.contentMinSize = frame.size
     let canvas = Canvas(frame: frame)
     window.contentView = canvas
     build(canvas)
@@ -129,28 +152,40 @@ final class ControlPanel: NSObject, NSWindowDelegate {
   }
 
   private func build(_ root: NSView) {
-    func place(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
-      v.frame = NSRect(x: x, y: y, width: w, height: h)
-      root.addSubview(v)
-    }
-    func label(
-      _ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ x: CGFloat, _ y: CGFloat,
-      _ w: CGFloat
+    var host = root
+    let stretch: NSView.AutoresizingMask = [.width]
+    let fill: NSView.AutoresizingMask = [.width, .height]
+    let right: NSView.AutoresizingMask = [.minXMargin]
+    let bottom: NSView.AutoresizingMask = [.minYMargin]
+    func place(
+      _ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat,
+      _ mask: NSView.AutoresizingMask = []
     ) {
-      let v = NSTextField(labelWithString: text)
-      v.font = .systemFont(ofSize: size, weight: weight)
-      place(v, x, y, w, 30)
+      v.frame = NSRect(x: x, y: y, width: w, height: h)
+      v.autoresizingMask = mask
+      host.addSubview(v)
+    }
+    func text(
+      _ title: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ size: CGFloat = 13,
+      _ weight: NSFont.Weight = .regular, _ label: NSTextField = NSTextField(labelWithString: "")
+    ) {
+      label.stringValue = title
+      label.font = .systemFont(ofSize: size, weight: weight)
+      label.textColor = weight == .regular || size < 12 ? .secondaryLabelColor : .labelColor
+      label.lineBreakMode = .byTruncatingTail
+      place(label, x, y, w, size + 10)
     }
     func button(
-      _ b: NSButton, _ text: String, _ action: Selector, _ x: CGFloat, _ y: CGFloat,
-      _ w: CGFloat, symbol: String? = nil, target: AnyObject? = nil, primary: Bool = false
+      _ b: NSButton, _ title: String, _ action: Selector, _ x: CGFloat, _ y: CGFloat,
+      _ w: CGFloat, _ mask: NSView.AutoresizingMask = [], target: AnyObject? = nil,
+      icon: String? = nil, primary: Bool = false
     ) {
-      b.title = text
-      b.bezelStyle = .rounded
-      b.target = target ?? self
+      b.title = title
+      b.target = target ?? owner
       b.action = action
-      if let symbol {
-        b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      b.bezelStyle = .rounded
+      if let icon {
+        b.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
         b.imagePosition = .imageLeading
         b.imageScaling = .scaleProportionallyDown
       }
@@ -158,90 +193,252 @@ final class ControlPanel: NSObject, NSWindowDelegate {
         b.controlSize = .large
         b.bezelColor = .systemIndigo
       }
-      place(b, x, y, w, primary ? 38 : 30)
+      place(b, x, y, w, primary ? 38 : 30, mask)
+    }
+    func rule(_ y: CGFloat, _ mask: NSView.AutoresizingMask = [.width]) {
+      let line = NSBox()
+      line.boxType = .separator
+      place(line, 0, y, 600, 1, mask)
     }
     let divider = NSBox()
     divider.boxType = .separator
-    place(divider, 224, 0, 1, 554)
+    place(divider, 224, 0, 1, 610, [.height])
     let brand = NSImageView()
     brand.image = NSImage(contentsOf: owner.base.appendingPathComponent("ThreadKite.png"))
     brand.imageScaling = .scaleProportionallyUpOrDown
     brand.wantsLayer = true
     brand.layer?.cornerRadius = 8
     brand.layer?.masksToBounds = true
-    place(brand, 32, 53, 34, 34)
-    label("ThreadKite", 20, .bold, 75, 56, 144)
-    place(devices, 36, 110, 152, 130)
-    status.alignment = .center
-    status.font = .systemFont(ofSize: 16, weight: .semibold)
-    place(status, 8, 249, 208, 24)
-    detail.alignment = .center
-    detail.textColor = .secondaryLabelColor
-    detail.font = .systemFont(ofSize: 12)
+    place(brand, 24, 46, 36, 36)
+    text("ThreadKite", 69, 51, 142, 19, .bold)
+    text("", 24, 101, 182, 13, .semibold, status)
+    text("", 24, 124, 180, 12, .regular, detail)
     detail.lineBreakMode = .byTruncatingMiddle
-    place(detail, 10, 278, 204, 20)
     button(
-      pair, "配对手机", #selector(MenuController.pair), 24, 311, 176, symbol: "qrcode", target: owner,
-      primary: true)
-    button(pause, "暂停手机入口", #selector(MenuController.toggle), 24, 358, 176, target: owner)
-    button(gravity, "Antigravity App…", #selector(MenuController.configureGravity), 24, 402, 176, target: owner)
-    button(
-      diagnostic, "连接诊断", #selector(MenuController.diagnose), 20, 499, 113, symbol: "stethoscope",
-      target: owner)
-    button(more, "更多", #selector(options), 135, 499, 70)
-    label("共享项目", 21, .bold, 253, 38, 115)
-    count.textColor = .secondaryLabelColor
-    count.font = .systemFont(ofSize: 12)
-    place(count, 356, 45, 174, 20)
-    button(add, "添加文件夹", #selector(addFolders), 658, 35, 132, symbol: "plus")
-    place(search, 254, 80, 442, 26)
-    button(all, "全选", #selector(selectAllVisible), 703, 77, 87)
-    let list = InsetList()
-    place(list, 254, 117, 532, 198)
-    installList(list)
-    label("连接方式", 13, .medium, 254, 340, 97)
-    place(network, 353, 333, 436, 31)
-    network.setAccessibilityLabel("连接方式")
-    terminal.toolTip = "允许机主设备使用当前 Mac 账户的完整 Shell 权限，可访问项目以外的目录。"
-    for (i, v) in [sync, terminal, login, auto].enumerated() {
-      place(v, i % 2 == 0 ? 253 : 537, i < 2 ? 379 : 417, i % 2 == 0 ? 278 : 248, 23)
+      pair, "配对手机", #selector(MenuController.pair), 18, 151, 188, icon: "qrcode", primary: true)
+    button(pause, "暂停手机入口", #selector(MenuController.toggle), 18, 190, 188)
+    text("工作台", 25, 244, 162, 11, .semibold)
+    text("桌面接入", 25, 398, 162, 11, .semibold)
+    for page in Page.allCases {
+      let i = page.rawValue
+      let link = SidebarButton()
+      link.title = page.title
+      link.setAccessibilityLabel(page.title)
+      link.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
+      link.isBordered = false
+      link.tag = i
+      link.target = self
+      link.action = #selector(navigate(_:))
+      place(link, 14, [266, 305, 344, 420, 459, 549][i], 196, 36, page == .settings ? bottom : [])
+      links.append(link)
+      let content = Pane()
+      place(content, 254, 40, 600, 482, fill)
+      pages.append(content)
+      host = content
+      text(page.title, 0, 0, 232, 23, .bold)
+      host = root
     }
+    host = pages[Page.projects.rawValue]
+    text("", 106, 9, 280, 12, .regular, count)
+    button(add, "添加文件夹", #selector(addFolders), 465, -1, 140, right, target: self, icon: "plus")
+    filter.target = self
+    filter.action = #selector(filterProjects)
+    filter.selectedSegment = 0
+    filter.setAccessibilityLabel("项目范围")
+    place(filter, 0, 48, 202, 28)
+    place(search, 214, 49, 297, 26, stretch)
+    button(all, "全选", #selector(selectAllVisible), 516, 47, 89, right, target: self)
+    button(manageSync, "管理同步", #selector(MenuController.showSynced), 516, 47, 89, right)
+    let list = InsetList()
+    place(list, 0, 88, 600, 349, fill)
+    installList(list)
+    place(sync, 0, 454, 298, 24, bottom)
+    place(terminal, 310, 454, 290, 24, bottom)
+
+    host = pages[Page.devices.rawValue]
+    text("", 0, 46, 590, 13, .regular, deviceStatus)
+    button(
+      NSButton(), "刷新", #selector(reloadDetails), 515, 0, 90, right, target: self,
+      icon: "arrow.clockwise")
+    place(pairedList, 0, 84, 600, 338, fill)
+    button(
+      reset, "撤销全部配对…", #selector(MenuController.reset), 453, 449, 152, [.minXMargin, .minYMargin])
+    reset.contentTintColor = .systemRed
+    let hint = NSTextField(labelWithString: "")
+    text("撤销全部配对也会使未使用的邀请失效。", 0, 456, 440, 12, .regular, hint)
+    hint.autoresizingMask = bottom
+
+    host = pages[Page.network.rawValue]
+    text("连接方式", 0, 66, 150, 14, .semibold)
+    network.setAccessibilityLabel("连接方式")
+    place(network, 137, 58, 466, 31, stretch)
+    text("局域网适合同一 Wi-Fi 下使用。跨网访问可导入已有站点文件。", 0, 104, 600)
+    rule(153)
+    text("连接工具", 0, 182, 300, 15, .semibold)
+    button(
+      diagnostic, "连接诊断", #selector(MenuController.diagnose), -5, 219, 129, icon: "stethoscope")
+    button(NSButton(), "免服务器连接向导", #selector(MenuController.connectionGuide), 128, 219, 166)
+    button(certificate, "显示局域网证书", #selector(MenuController.certificate), 300, 219, 158)
+    text("切换连接方式需保存更改，已配对的手机可能需要重新扫码。", 0, 264, 590)
+
+    rule(318)
+    text("当前入口", 0, 345, 300, 15, .semibold)
+    text("", 0, 386, 430, 13, .regular, address)
+    address.isSelectable = true
+    button(
+      copyAddress, "复制地址", #selector(copySite), 461, 378, 144, right, target: self,
+      icon: "doc.on.doc")
+
+    host = pages[Page.codex.rawValue]
+    text("", 0, 48, 595, 13, .regular, sectionStatus)
+    button(
+      desktop, "一键启用 Codex 共享…", #selector(MenuController.openDesktop), -5, 87, 217,
+      icon: "terminal", primary: true)
+    button(codexDiagnostic, "连接诊断", #selector(MenuController.diagnose), 220, 92, 125)
+    rule(157)
+    text("启动选项", 0, 186, 400, 15, .semibold)
+    place(auto, 0, 224, 390, 24)
+    text("保存后，启动 ThreadKite 时会按此选项打开 Codex。", 0, 253, 592)
+    text("重开 Codex 时自动连接", 0, 316, 345, 14, .medium)
+    text("", 0, 343, 445, 13, .regular, launchStatus)
+    button(connect, "", #selector(MenuController.toggleSharedLaunch), 461, 313, 144, right)
+    button(stop, "停止本次启动的共享服务…", #selector(MenuController.stopDaemon), -5, 421, 232)
+
+    host = pages[Page.antigravity.rawValue]
+    text("", 0, 48, 600, 13, .regular, gravityStatus)
+    button(
+      NSButton(), "刷新", #selector(reloadDetails), 515, 0, 90, right, target: self,
+      icon: "arrow.clockwise")
+    text("项目授权", 0, 102, 300, 15, .semibold)
+    button(gravity, "管理授权…", #selector(MenuController.configureGravity), 463, 94, 142, right)
+    place(grantList, 0, 139, 600, 340, fill)
+
+    host = pages[Page.settings.rawValue]
+    text("启动与电源", 0, 62, 300, 15, .semibold)
+    place(login, 0, 99, 340, 24)
+    text("任务期间防止自动睡眠", 0, 151, 320, 14, .medium)
+    energy.addItems(withTitles: EnergyPolicy.allCases.map(\.title))
+    energy.target = self
+    energy.action = #selector(changeEnergy)
+    energy.setAccessibilityLabel("任务期间防止自动睡眠")
+    place(energy, 362, 143, 241, 31, right)
+    text("仅在已接入的 Codex 任务执行期间保持唤醒，屏幕仍可关闭。选择后立即生效。", 0, 183, 600)
+    rule(227)
+    text("通知", 0, 254, 320, 15, .semibold)
+    text("", 0, 288, 405, 13, .regular, contactStatus)
+    button(contacts, "设置通知联系人…", #selector(MenuController.contact), 430, 275, 175, right)
+    rule(345)
+    text("帮助", 0, 376, 225, 15, .semibold)
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+    text("ThreadKite  " + (version ?? "") + (build.map { "  ·  构建 " + $0 } ?? ""), 0, 415, 360)
+    button(NSButton(), "查看接入说明", #selector(MenuController.manual), 455, 403, 150, right)
     for control: NSControl in [network, sync, terminal, login, auto] {
       control.target = self
       control.action = #selector(edit)
     }
-    let rule = NSBox()
-    rule.boxType = .separator
-    place(rule, 254, 466, 532, 1)
+
+    host = root
+    let line = NSBox()
+    line.boxType = .separator
+    place(line, 254, 539, 600, 1, [.width, .minYMargin])
     notice.font = .systemFont(ofSize: 12)
     notice.maximumNumberOfLines = 2
     notice.lineBreakMode = .byWordWrapping
     notice.cell?.wraps = true
-    place(notice, 254, 494, 365, 44)
-    button(save, "", #selector(applySettings), 625, 491, 165, primary: true)
+    place(notice, 254, 565, 414, 40, [.width, .minYMargin])
+    button(
+      save, "", #selector(applySettings), 690, 552, 170, [.minXMargin, .minYMargin], target: self,
+      primary: true)
     save.keyEquivalent = "s"
     save.keyEquivalentModifierMask = [.command]
     window.initialFirstResponder = table
+    show(.projects)
+  }
+
+  @objc private func navigate(_ sender: NSButton) {
+    if let page = Page(rawValue: sender.tag) { show(page) }
+  }
+
+  func show(_ page: Page) {
+    currentPage = page
+    edit()
+    for index in pages.indices {
+      let selected = index == page.rawValue
+      pages[index].isHidden = !selected
+      links[index].state = selected ? .on : .off
+      links[index].setAccessibilityValue(selected ? "已选中" : "")
+    }
+    window.title = "ThreadKite · " + page.title
+    refreshState()
+    reloadDetails()
+    window.recalculateKeyViewLoop()
+  }
+
+  @objc func findProjects() {
+    show(.projects)
+    window.makeFirstResponder(search)
+    search.selectText(nil)
+  }
+
+  @objc func showSettings() { show(.settings) }
+
+  @objc private func changeEnergy() {
+    owner.chooseEnergy(EnergyPolicy.allCases[energy.indexOfSelectedItem])
+    refreshState()
+  }
+
+  @objc private func copySite() {
+    guard let cfg = owner.config, cfg.relay, let site = RelaySite(cfg.config) else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString("https://" + site.host, forType: .string)
+    copyAddress.title = "已复制"
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      self?.copyAddress.title = "复制地址"
+    }
   }
 
   func refreshState() {
-    let cfg = owner.config
-    let online = owner.ready
-    let paused = cfg != nil && !owner.enabled
-    let title = cfg == nil ? "连接你的手机" : paused ? "手机入口已暂停" : online ? "手机入口已就绪" : "尚未连接"
-    let info = cfg == nil ? "选择要共享的本机项目" : online || paused ? activeHost : owner.state
-    let key = title + info + String(owner.syncIssue)
-    guard key != lastState else { return }
-    lastState = key
-    devices.connected = online
-    status.stringValue = title
-    detail.stringValue = owner.syncIssue ? "自动同步异常，请检查设置" : info
-    detail.toolTip = online ? "本机服务已就绪。跨网连通性请在手机上确认。" : detail.stringValue
+    let configured = owner.config != nil
+    let paused = configured && !owner.enabled
+    let online = configured && owner.ready && owner.enabled
+    status.stringValue = !configured ? "连接你的手机" : paused ? "手机入口已暂停" : "尚未连接"
+    status.textColor = .labelColor
+    if online {
+      let label = NSMutableAttributedString(string: "●  手机入口已就绪")
+      label.addAttribute(
+        .foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: 1))
+      status.attributedStringValue = label
+    }
+    detail.stringValue =
+      owner.syncIssue
+      ? "自动同步异常，请检查设置" : !configured ? "选择要共享的本机项目" : online || paused ? activeHost : owner.state
+    detail.toolTip = online && !owner.syncIssue ? "本机服务已就绪，跨网连通性请在手机上确认。" : detail.stringValue
     pause.title = paused ? "恢复手机入口" : "暂停手机入口"
-    pause.isEnabled = cfg != nil
+    pause.isEnabled = configured
     pair.isEnabled = online
-    diagnostic.isEnabled = cfg != nil
-    gravity.isEnabled = cfg != nil
+    diagnostic.isEnabled = configured
+    codexDiagnostic.isEnabled = configured
+    let site = activeSite
+    address.stringValue = site.map { "https://" + $0 } ?? (configured ? activeHost : "尚未启用手机入口")
+    address.toolTip = address.stringValue
+    copyAddress.isHidden = site == nil
+    gravity.isEnabled = configured
+    desktop.isEnabled = configured && owner.enabled
+    connect.isEnabled = configured
+    connect.title = owner.sharedLaunch ? "关闭自动连接" : "开启自动连接…"
+    launchStatus.stringValue = owner.lastStatus?.launchMessage ?? owner.launchStatus.rawValue
+    sectionStatus.stringValue = configured ? owner.state : "请先在「共享项目」中选择项目并启用手机入口。"
+    stop.isHidden = owner.lastStatus?.canStop != true
+    certificate.isHidden = owner.config?.relay != false
+    certificate.isEnabled = online
+    contacts.isEnabled = configured
+    contactStatus.stringValue =
+      !configured
+      ? "请先启用手机入口。" : owner.config?.contact.isEmpty == false ? "已设置 Web Push 通知联系人" : "未在此处设置通知联系人"
+    if currentPage == .settings { energy.selectItem(withTitle: EnergyPolicy.current.title) }
+    reset.isEnabled = online
+    stop.isEnabled = configured
   }
 
   func refreshStartup() {
@@ -258,8 +455,9 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     loading = false
     sync.isEnabled = items != nil || sync.state == .on
     sync.toolTip = items == nil ? "暂时无法读取 Codex 项目记录" : "未勾选的已有项目仍然排除，协作者的权限保持不变。"
-    synced = Set(owner.config?.synced.map(\.path) ?? [])
-    selection.include(items ?? [])
+    let additions = owner.config?.synced ?? []
+    synced = Set(additions.map(\.path))
+    selection.include((items ?? []) + additions)
     refreshList()
   }
 
@@ -267,33 +465,127 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     if owner.config?.ownerManifest == nil {
       synced.removeAll()
       sync.state = .off
-      table.reloadData()
+      refreshList()
     }
-    lastState = nil
+    reloadDetails()
     refreshState()
     edit()
   }
 
-  @objc private func options() {
-    let menu = NSMenu()
-    func item(_ title: String, _ action: Selector) {
-      menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = owner
+  // Load private lists only when their page is opened. Ignore replies for an
+  // old page or a previous project scope, even if the window is still alive.
+  @objc func reloadDetails() {
+    requestID += 1
+    let ticket = requestID
+    let devices = currentPage == .devices
+    guard devices || currentPage == .antigravity else { return }
+    let label = devices ? deviceStatus : gravityStatus
+    let list = devices ? pairedList : grantList
+    list.documentView = nil
+    paired.removeAll()
+    guard let cfg = owner.config else {
+      label.stringValue = "请先在「共享项目」中启用手机入口。"
+      return
     }
-    if let cfg = owner.config {
-      if owner.enabled { item("一键启用 Codex 共享…", #selector(MenuController.openDesktop)) }
-      item(owner.launchOption, #selector(MenuController.toggleSharedLaunch))
-      owner.energyMenu(menu)
-      if cfg.ownerManifest != nil { item("查看自动同步的项目…", #selector(MenuController.showSynced)) }
-      item("设置通知联系人…", #selector(MenuController.contact))
-      if owner.ready {
-        if !cfg.relay { item("显示局域网证书", #selector(MenuController.certificate)) }
-        item("撤销全部已配对设备…", #selector(MenuController.reset))
+    label.toolTip = nil
+    label.stringValue = "正在读取…"
+    owner.read(devices ? cfg.command("devices") : ["threadline", "-antigravity-status"]) {
+      [weak self] ok, text in
+      guard let self, self.requestID == ticket, self.owner.config == cfg else { return }
+      let data = Data(text.utf8)
+      if devices, ok, let records = try? JSONDecoder().decode([PairedDevice].self, from: data) {
+        self.paired = records
+        label.stringValue =
+          records.isEmpty ? "尚未配对设备，点击左侧「配对手机」开始。" : "当前共享范围内有 \(records.count) 台已配对设备"
+        self.render(
+          list,
+          records.map { d in
+            let role = ["reader": "只读", "operator": "任务控制", "owner": "机主"][d.role] ?? d.role
+            let date = DateFormatter.localizedString(
+              from: Date(timeIntervalSince1970: d.issued), dateStyle: .medium, timeStyle: .short)
+            return (d.name, "\(role)  ·  \(d.id.suffix(8))  ·  \(date) 配对")
+          }, devices: true)
+      } else if !devices, ok, let state = try? JSONDecoder().decode(GravityStatus.self, from: data)
+      {
+        label.stringValue = state.label
+        label.toolTip = state.label
+        let rows = state.Rules.map { rule -> (String, String) in
+          let name =
+            rule.Root == "*"
+            ? "跟随 Codex · \(rule.Projects ?? 0) 个项目 · \(rule.Workspaces ?? 0) 个可新建" : rule.Root
+          let mode =
+            [
+              "read": "只读", "send": "可发送", "create": "新建独立对话", "all": "可发送和新建",
+              "review": "逐次审批", "review-all": "逐次审批和新建", "off": "已排除",
+            ][rule.Mode] ?? rule.Mode
+          let skipped = rule.Skipped?.count ?? 0
+          return (
+            name,
+            "\(rule.Device.suffix(8))  ·  \(mode)  ·  \(rule.Sessions) 条会话"
+              + (skipped > 0 ? "  ·  \(skipped) 个未同步" : "")
+          )
+        }
+        self.render(list, rows.isEmpty ? [("尚未授权", "点击「管理授权」选择机主设备和项目。")] : rows, devices: false)
+      } else {
+        label.stringValue = "暂时无法读取，请检查连接或刷新重试。"
       }
-      menu.addItem(.separator())
     }
-    item("免服务器连接向导…", #selector(MenuController.connectionGuide))
-    item("查看接入说明", #selector(MenuController.manual))
-    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height), in: more)
+  }
+
+  private func render(_ list: NSScrollView, _ rows: [(String, String)], devices: Bool) {
+    list.hasVerticalScroller = true
+    list.autohidesScrollers = true
+    list.drawsBackground = false
+    let content = Pane(
+      frame: NSRect(x: 0, y: 0, width: list.contentSize.width, height: CGFloat(rows.count * 64)))
+    content.autoresizingMask = [.width]
+    for (index, row) in rows.enumerated() {
+      let y = CGFloat(index * 64)
+      for (value, title) in [(row.0, true), (row.1, false)] {
+        let text = NSTextField(labelWithString: value)
+        text.lineBreakMode = .byTruncatingMiddle
+        text.toolTip = value
+        text.textColor = title ? .labelColor : .secondaryLabelColor
+        text.font = title ? .systemFont(ofSize: 14, weight: .medium) : .systemFont(ofSize: 12)
+        text.frame = NSRect(
+          x: 0, y: y + (title ? 10 : 33), width: content.bounds.width - (devices ? 125 : 10),
+          height: 20)
+        text.autoresizingMask = [.width]
+        content.addSubview(text)
+      }
+      if devices {
+        let button = NSButton(title: "撤销配对…", target: self, action: #selector(revoke(_:)))
+        button.tag = index
+        button.setAccessibilityLabel("撤销配对 " + row.0 + " " + paired[index].id.suffix(8))
+        button.frame = NSRect(x: content.bounds.width - 111, y: y + 16, width: 108, height: 30)
+        button.autoresizingMask = [.minXMargin]
+        content.addSubview(button)
+      }
+      let line = NSBox()
+      line.boxType = .separator
+      line.frame = NSRect(x: 0, y: y + 63, width: content.bounds.width, height: 1)
+      line.autoresizingMask = [.width]
+      content.addSubview(line)
+    }
+    list.documentView = content
+  }
+
+  @objc private func revoke(_ sender: NSButton) {
+    guard let cfg = owner.config, currentPage == .devices, paired.indices.contains(sender.tag),
+      sender.superview === pairedList.documentView
+    else { return }
+    let device = paired[sender.tag]
+    guard
+      owner.ask(
+        "撤销这台设备的配对？", "\(device.name) · \(device.id.suffix(8))\n此设备需要重新扫码，其他设备不受影响。",
+        ["取消", "撤销配对"]) == 1, owner.config == cfg
+    else { return }
+    sender.isEnabled = false
+    owner.read(cfg.command("revoke") + [device.id]) { [weak self] ok, _ in
+      guard let self, self.owner.config == cfg else { return }
+      self.reloadDetails()
+      if !ok { _ = self.owner.ask("请核对撤销结果", "请刷新设备列表，并在 Antigravity 中核对该设备的项目授权。") }
+    }
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -301,6 +593,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     return !dirty || owner.ask("放弃未保存的更改？", "手机仍会使用原来的设置。", ["继续编辑", "放弃更改"]) == 1
   }
   func windowWillClose(_ notification: Notification) {
+    requestID += 1
     window.delegate = nil
     table.delegate = nil
     table.dataSource = nil

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -91,5 +92,53 @@ func TestLiveOverviewScope(t *testing.T) {
 	}
 	if _, err := parent.Overview(ctx, map[*Workspace]string{ignored: "other"}, nil, true, ""); err == nil {
 		t.Fatal("unregistered workspace accepted")
+	}
+}
+
+func TestThreadRowsPreferCurrentProject(t *testing.T) {
+	projects := map[string]*Workspace{"old": {Root: "old"}, "new": {Root: "new"}}
+	resolve := func(t threadRow) *Workspace { return projects[t.Cwd] }
+	for _, owner := range []bool{true, false} {
+		if !owner {
+			delete(projects, "new")
+		}
+		reads := map[string]int{}
+		call := func(_ context.Context, method string, args M) (json.RawMessage, error) {
+			switch method {
+			case "thread/list":
+				if args["useStateDbOnly"] == true {
+					if args["cursor"] == nil {
+						return json.Marshal(M{"nextCursor": "page2"})
+					}
+					return json.Marshal(M{"data": []M{{"id": "moved", "cwd": "new"}}})
+				}
+				if args["cursor"] != nil {
+					t.Fatal("cursor from another index")
+				}
+				return json.Marshal(M{"data": []M{{"id": "moved", "cwd": "old"}, {"id": "moved", "cwd": "old"}, {"id": "legacy", "cwd": "old"}, {"id": "hidden", "cwd": "old"}, {"id": "other", "cwd": "elsewhere"}}})
+			case "thread/read":
+				id := args["threadId"].(string)
+				reads[id]++
+				if args["includeTurns"] != false {
+					t.Fatal("read history during overview")
+				}
+				cwd := "new"
+				if id == "legacy" {
+					cwd = "old"
+				} else if id == "hidden" {
+					cwd = "elsewhere"
+				}
+				return json.Marshal(M{"thread": M{"id": id, "cwd": cwd}})
+			}
+			t.Fatal(method)
+			return nil, nil
+		}
+		rows, err := threadRows(context.Background(), call, M{}, resolve)
+		if err != nil || len(rows) != len(projects) || rows[len(rows)-1].ID != "legacy" || reads["other"] != 0 || reads["legacy"] != 1 || reads["hidden"] != 1 {
+			t.Fatal(rows, reads, err)
+		}
+		if owner && (rows[0].ID != "moved" || rows[0].Cwd != "new" || reads["moved"] != 0) || !owner && reads["moved"] != 1 {
+			t.Fatal(rows, reads)
+		}
 	}
 }

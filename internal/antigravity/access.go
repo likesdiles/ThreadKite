@@ -16,13 +16,14 @@ import (
 	"threadline/internal/platform"
 )
 
-// Each local opt-in is bound to one owner device and one canonical project.
+// Each local opt-in is bound to one owner and a project or the host catalog.
 // Only the desktop can change it. Revocation retires the record directory.
 type Access struct {
-	Device string
-	Root   string
-	Key    string
-	Mode   string
+	automatic bool
+	Device    string
+	Root      string
+	Key       string
+	Mode      string
 }
 
 func (a Access) CanStart() bool {
@@ -37,8 +38,17 @@ func (a Access) filename() string {
 	return hex.EncodeToString(d[:]) + ".json"
 }
 func (a Access) valid() bool {
-	return deviceID.MatchString(a.Device) && deviceID.MatchString(a.Key) && (a.Discover() || a.CanStart()) &&
-		filepath.IsAbs(a.Root) && filepath.Clean(a.Root) == a.Root && filepath.Dir(a.Root) != a.Root
+	return deviceID.MatchString(a.Device) && deviceID.MatchString(a.Key) && (a.Discover() || a.CanStart()) && a.validRoot()
+}
+func (a Access) validRoot() bool {
+	return filepath.IsAbs(a.Root) && filepath.Clean(a.Root) == a.Root && filepath.Dir(a.Root) != a.Root
+}
+func (a Access) validPolicy() bool {
+	if a.Root == AllProjects {
+		return deviceID.MatchString(a.Device) && deviceID.MatchString(a.Key) && (a.Discover() || a.CanStart())
+	}
+	return deviceID.MatchString(a.Device) && deviceID.MatchString(a.Key) &&
+		(a.Mode == "off" || a.Discover() || a.CanStart()) && a.validRoot()
 }
 func (l Local) rules() string           { return filepath.Join(l.dir(), "access") }
 func (l Local) records(a Access) string { return filepath.Join(l.dir(), "sessions-"+a.Key) }
@@ -54,12 +64,12 @@ func (l Local) rule(name string) (Access, bool) {
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 16385))
-	if err != nil || len(b) > 16384 || json.Unmarshal(b, &a) != nil || !a.valid() || name != a.filename() {
+	if err != nil || len(b) > 16384 || json.Unmarshal(b, &a) != nil || !a.validPolicy() || name != a.filename() {
 		return Access{}, false
 	}
 	return a, true
 }
-func (l Local) Accesses() []Access {
+func (l Local) Policies() []Access {
 	if !l.ready() || !private(l.rules(), true) {
 		return nil
 	}
@@ -80,37 +90,70 @@ func (l Local) Accesses() []Access {
 }
 
 func (l Local) access(q Request) (Access, bool) {
-	a, ok := l.rule((Access{Device: q.Device, Root: q.Root}).filename())
-	if !ok || a.Device != q.Device || a.Root != q.Root {
+	a, ok := l.policy(q.Device, q.Root)
+	if !ok && l.inherits(q.Device, q.Root) {
+		if all, found := l.policy(q.Device, AllProjects); found {
+			a = Access{automatic: true, Device: q.Device, Root: q.Root, Mode: all.Mode, Key: l.projects(all).Keys[q.Root]}
+		}
+	}
+	if !a.valid() {
 		return Access{}, false
 	}
 	real, e := filepath.EvalSymlinks(q.Root)
 	return a, e == nil && real == q.Root
 }
 
+func newKey() (string, error) {
+	key := make([]byte, 16)
+	_, err := rand.Read(key)
+	return hex.EncodeToString(key), err
+}
+
 // Configure is only called from a local user action. Preserve existing hooks,
 // including configurations that contain comments or third-party commands.
 func (l Local) Configure(exe, root, device, mode string) (string, error) {
 	a := Access{Device: device, Root: root, Mode: mode}
-	if !filepath.IsAbs(l.Home) || !filepath.IsAbs(root) || !deviceID.MatchString(device) {
+	if !filepath.IsAbs(l.Home) || (root != AllProjects && !filepath.IsAbs(root)) || !deviceID.MatchString(device) {
 		return "", unavailable
 	}
 	path := filepath.Join(l.rules(), a.filename())
-	if mode == "off" {
+	if mode == "off" || mode == "follow" {
 		if !l.ready() || !private(l.rules(), true) {
 			return "", unavailable
+		}
+		if mode == "follow" {
+			prior, ok := l.policy(device, root)
+			if !ok || prior.Mode != "off" {
+				return "", unavailable
+			}
+		} else if _, auto := l.policy(device, AllProjects); root != AllProjects && auto {
+			key, err := newKey()
+			if err != nil {
+				return "", err
+			}
+			a.Key = key
+			if !a.validPolicy() {
+				return "", unavailable
+			}
+			return "该项目已排除，不再自动授权。单会话授权仍独立生效。", l.store(path, a)
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return "", err
 		}
+		if mode == "follow" {
+			return "已取消排除。", nil
+		}
+		if root == AllProjects {
+			return "已关闭自动授权，单独设置的项目和会话不变。", nil
+		}
 		return "已撤销项目授权。单独配置的会话授权仍由 grants.json 管理。", nil
 	}
-	key := make([]byte, 16)
-	if _, err := rand.Read(key); err != nil {
+	key, err := newKey()
+	if err != nil {
 		return "", err
 	}
-	a.Key = hex.EncodeToString(key)
-	if !a.valid() || !l.ValidateProject(root) {
+	a.Key = key
+	if !a.validPolicy() || (root != AllProjects && !l.ValidateProject(root)) {
 		return "", unavailable
 	}
 	if err := l.setup(exe, true); err != nil {
@@ -126,7 +169,9 @@ func (l Local) Configure(exe, root, device, mode string) (string, error) {
 		return "", unavailable
 	}
 	note := "请在 Antigravity App 的「自动化」中确认并开启 ThreadKite，再刷新手机工作台。"
-	if a.Discover() {
+	if root == AllProjects {
+		note += " 主机会自动同步这台机主设备的全部 Codex 共享项目。单独设置的项目优先。"
+	} else if a.Discover() {
 		if err := l.installHooks(root, exe, a.reviews()); err != nil {
 			if a.reviews() {
 				return "", errors.New("未更改授权。请将 ~/.threadkite-ag/hooks.review.json 的 threadkite 项合并到项目 .agents/hooks.json，保留其他配置后重试")
@@ -178,6 +223,15 @@ func (l Local) installHooks(root, exe string, review bool) error {
 	got, _ := json.Marshal(actual["threadkite"])
 	v2, _ := json.Marshal(extended["threadkite"])
 	if !bytes.Equal(want, got) && !bytes.Equal(v2, got) {
+		// Older standard hooks only support stopping before the next invocation.
+		if !review {
+			legacy := hookConfig(exe)["threadkite"].(map[string]any)
+			delete(legacy, "PostInvocation")
+			old, _ := json.Marshal(legacy)
+			if bytes.Equal(old, got) {
+				return nil
+			}
+		}
 		return unavailable
 	}
 	return nil
@@ -254,16 +308,44 @@ func (l Local) registration(a Access, name string) (Grant, bool) {
 		title = "独立对话"
 	}
 	label := title + " · " + st.ModTime().Local().Format("01/02 15:04") + " · " + id[len(id)-4:]
-	g := Grant{Device: a.Device, Root: a.Root, Thread: id, Name: label, Send: independent || a.Mode != "read", dedicated: independent}
+	g := Grant{updated: st.ModTime().Unix(), registered: true, Device: a.Device, Root: a.Root, Thread: id, Name: label, Send: independent || a.Mode != "read", dedicated: independent}
+	if !independent && g.Send && !a.reviews() {
+		g.turnKey = a.Key
+	}
 	if !independent && a.reviews() {
 		g.reviewKey = a.Key
 	}
 	return g, true
 }
 
+// A first invocation can register a history thread while AgentAPI is
+// acknowledging a send. Allow only this promotion in the same grant generation.
+func (g Grant) stillValid(next Grant) bool {
+	return g == next || (g.historyKey != "" && g.Send && !g.indexed && !g.registered && !g.dedicated &&
+		next.registered && next.Send && !next.dedicated && !next.indexed && next.controller() == g.historyKey &&
+		g.Device == next.Device && g.Thread == next.Thread && g.Root == next.Root)
+}
+
+func (g Grant) controller() string {
+	if g.reviewKey != "" {
+		return g.reviewKey
+	}
+	return g.turnKey
+}
+func (l Local) Controller(q Request) (Grant, bool) {
+	g, ok := l.grant(q)
+	return g, ok && g.controller() != ""
+}
+
 func (g Grant) Independent() bool { return g.dedicated }
 
+const WorkspaceUpload = "workspace"
+
 func (l Local) CanAttach(device, root, thread string) bool {
+	if thread == WorkspaceUpload {
+		a, ok := l.access(Request{Device: device, Root: root})
+		return ok && a.CanStart() && a.Discover() && l.WorkspaceOnline(root)
+	}
 	g, ok := l.grant(Request{Device: device, Root: root, Thread: thread, Send: true})
 	return ok && !g.dedicated
 }

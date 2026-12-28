@@ -2,9 +2,7 @@ import { test, expect } from '@playwright/test'
 import { resolve, join } from 'node:path'
 
 test.use({ viewport: { width: 960, height: 696 }, colorScheme: 'light' })
-test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ page }) => {
-  const errors: string[] = []
-  page.on('pageerror', (e) => errors.push(e.message))
+test.beforeEach(async ({ page }) => {
   const root = resolve('../cmd/threadline/panel/dist')
   await page.route('**/*', (route) => {
     const u = new URL(route.request().url())
@@ -17,39 +15,51 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
     return route.fulfill({ path: join(root, path) })
   })
   await page.addInitScript(() => {
+    const fresh = location.search === '?new'
     const settings = {
-      Folders: ['D:\\Projects\\Atlas Studio', 'D:\\Projects\\ThreadKite'],
-      Network: 'saved',
+      Folders: fresh ? [] : ['D:\\Projects\\Atlas Studio', 'D:\\Projects\\ThreadKite'],
+      Network: fresh ? 'lan' : 'saved',
       Sync: false,
       Shared: false,
       Terminal: false,
       Energy: 'off',
-      SavedSite: '',
       SiteFile: '',
-      Ports: '5173,8080',
+      Ports: fresh ? '' : '5173,8080',
     }
     const state = {
       Settings: settings,
       TerminalAvailable: true,
       DesktopConnected: false,
-      Configured: true,
+      Synced: [] as string[],
+      cancelled: [] as string[],
+      Configured: !fresh,
       Managed: false,
-      SavedSite: 'desk.example.org',
-      Codex: true,
+      SavedSite: fresh ? '' : 'desk.example.org',
+      Codex: !fresh,
       Login: false,
       Running: false,
       RelayPending: false,
       Starting: false,
       Address: '',
       Problem: '',
-      Devices: [
-        { role: 'owner', id: '1'.repeat(32), name: '测试手机' },
-        { role: 'operator', id: '2'.repeat(32), name: '协作者' },
-      ],
+      Devices: fresh
+        ? []
+        : [
+            { role: 'owner', id: '1'.repeat(32), name: '测试手机' },
+            { role: 'operator', id: '2'.repeat(32), name: '协作者' },
+          ],
       Gravity: {
         Configured: true,
         Online: true,
-        Rules: [] as { Device: string; Root: string; Mode: string; Sessions: number }[],
+        UserHook: true,
+        Rules: [] as {
+          Device: string
+          Root: string
+          Mode: string
+          Sessions: number
+          Projects: number
+          Workspaces: number
+        }[],
       },
     }
     const Desktop = {
@@ -65,30 +75,51 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
         state.Address = v ? 'https://desk.example.org' : ''
       },
       Save: async (s: typeof settings, migrate: boolean) => {
-        if (!migrate && !state.Managed) throw Error('请确认迁移')
+        if (state.Configured && !migrate && !state.Managed) throw Error('请确认迁移')
         if (s.Ports === '22') throw Error('端口不可用')
-        state.Managed = true
+        state.Managed = state.Configured = true
         state.Settings = JSON.parse(JSON.stringify(s))
-        await Desktop.Enable(true)
+        if (fresh) state.Starting = true
+        else await Desktop.Enable(true)
       },
       OpenCodex: async (mode: string) => {
         if (!state.Settings.Shared || !state.Running) throw Error('共享未开启')
         if (mode === 'desktop') state.DesktopConnected = true
         return mode === 'cli' ? '已打开共享 CLI' : '已请求启动'
       },
-      Pair: async () => ({ Image: '/icon-192.png', Fingerprint: 'ABC'.repeat(20) }),
+      CancelPair: async (id: string) => {
+        state.cancelled.push(id)
+      },
+      Pair: async () => ({
+        ID: '3'.repeat(32),
+        Image: '/icon-192.png',
+        Fingerprint: 'ABC'.repeat(20),
+      }),
       Diagnose: async () => '兼容性检查通过',
       Revoke: async (id: string) => {
         state.Devices = state.Devices.filter((d) => d.id !== id)
       },
       Gravity: async (r: string, d: string, m: string) => {
-        if (d !== '1'.repeat(32) || !state.Settings.Folders.includes(r)) throw Error('拒绝')
-        state.Gravity.Rules = m === 'off' ? [] : [{ Device: d, Root: r, Mode: m, Sessions: 1 }]
+        if (d !== '1'.repeat(32) || (r !== '*' && !state.Settings.Folders.includes(r)))
+          throw Error('拒绝')
+        state.Gravity.Rules =
+          m === 'off'
+            ? []
+            : [{ Device: d, Root: r, Mode: m, Sessions: 1, Projects: 3, Workspaces: 0 }]
         return m === 'off' ? '已撤销' : '已授权'
       },
     }
-    Object.assign(window, { fixture: state, go: { main: { Desktop } } })
+    const runtime = {
+      EventsOn(name: string, action: () => void) {
+        window.addEventListener(name, action)
+      },
+    }
+    Object.assign(window, { fixture: state, runtime, go: { main: { Desktop } } })
   })
+})
+test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
   await page.goto('https://panel.test/')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await button('从 Codex 选择').click()
@@ -101,11 +132,15 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await expect(page.getByText('不共享', { exact: true })).toHaveCount(0)
   await button('移除 D:\\Projects\\临时项目').click()
   await page.getByLabel('自动同步 Codex', { exact: false }).check()
+  await page.keyboard.press('Control+,')
   await page.getByLabel('任务防休眠').selectOption('always')
+  await page.keyboard.press('Control+f')
+  await expect(page.getByLabel('搜索项目')).toBeFocused()
   await button('添加文件夹').click()
   await page.getByLabel('搜索项目').fill('没有此项目')
   await expect(page.getByText('没有匹配的项目')).toBeVisible()
   await page.getByLabel('搜索项目').clear()
+  await button('连接与网络').click()
   await page.getByLabel('预览端口').fill('22')
   await button('接管并启动').click()
   await expect(page.getByRole('dialog')).toContainText('旧版 ThreadKite 计划任务')
@@ -118,14 +153,16 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await button('接管并启动').click()
   await button('确认并启动').click()
   await expect(button('暂停手机入口')).toBeEnabled()
+  await button('通用设置').click()
   await expect(page.getByLabel('任务防休眠')).toHaveValue('always')
-  await expect(page.getByLabel('自动同步 Codex')).toBeChecked()
   await page.getByLabel('登录 Windows 后启动').check()
   await expect(page.getByLabel('登录 Windows 后启动')).toBeChecked()
+  await button('共享项目').click()
+  await expect(page.getByLabel('自动同步 Codex')).toBeChecked()
   await page.screenshot({
     path: resolve('../.local/win-kit/screens/panel-' + test.info().project.name + '.png'),
   })
-  await button('Codex 与终端').click()
+  await button('Codex').click()
   const share = page.getByLabel('连接 Codex 共享服务')
   const terminal = page.getByLabel('允许机主设备使用完整终端')
   await expect(share).not.toBeChecked()
@@ -186,9 +223,11 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await button('Antigravity').click()
   await expect(page.locator('#device option')).toHaveCount(1)
+  await expect(page.getByLabel('授权范围')).toHaveValue('*')
   await page.getByLabel('项目权限').selectOption('review')
   await button('添加授权').click()
   await expect(page.getByRole('dialog')).toContainText('50 秒')
+  await expect(page.getByRole('dialog')).toContainText('现在和今后共享的所有项目')
   await button('取消').click()
   await expect(button('撤销')).toHaveCount(0)
   await button('添加授权').click()
@@ -213,7 +252,7 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await button('撤销').click()
   await button('撤销授权').click()
   await expect(button('撤销')).toHaveCount(0)
-  await button('配对设备').click()
+  await button('设备管理').click()
   await button('撤销配对').last().click()
   await page.getByRole('dialog').getByRole('button', { name: '撤销配对' }).click()
   await expect(button('撤销配对')).toHaveCount(1)
@@ -221,4 +260,97 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await expect(button('启动手机入口')).toBeEnabled()
   await expect(button('配对手机')).toBeDisabled()
   expect(errors).toEqual([])
+})
+
+test('Windows 首次启用 · 入口就绪才弹码，托盘操作不覆盖确认框', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('https://panel.test/?new')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const tray = (name: string, changes = {}) =>
+    page.evaluate(
+      ({ name, changes }) => {
+        Object.assign((window as unknown as { fixture: object }).fixture, changes)
+        window.dispatchEvent(new Event('desktop:' + name))
+      },
+      { name, changes },
+    )
+  const launch = button('一键启用并配对')
+  await expect(page.getByText(/未找到可用的 Codex CLI/)).toBeVisible()
+  await button('添加文件夹').click()
+  await expect(launch).toBeDisabled()
+  await tray('changed', { Codex: true })
+  await expect(launch).toBeEnabled()
+  await expect(button('启动手机入口')).toHaveCount(0)
+  await expect(button('配对手机')).toHaveCount(0)
+  await page.screenshot({
+    path: resolve('../.local/win-kit/screens/first-' + test.info().project.name + '.png'),
+  })
+  await page.getByLabel('自动同步 Codex').check()
+  await page.keyboard.press('Control+s')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('确认共享范围')
+  await tray('codex')
+  await expect(page.getByRole('heading', { name: '共享项目' })).toBeVisible()
+  await button('确认并启动').click()
+  await expect(page.getByText('正在启动主机')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  await tray('changed', { Running: true, Starting: false, RelayPending: true })
+  await expect(page.getByText('正在连接中继')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  await tray('changed', { RelayPending: false, Address: 'https://192.168.1.5:8787' })
+  await expect(dialog).toContainText('扫码配对手机')
+  await tray('changed', { Devices: [{ id: '4'.repeat(32), role: 'reader', name: '其它设备' }] })
+  await expect(dialog).toContainText('关闭后未使用的码将失效')
+  await tray('changed', { Devices: [{ id: '3'.repeat(32), role: 'owner', name: '机主手机' }] })
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('已配对设备 · 机主手机')).toBeVisible()
+  await button('设备管理').click()
+  await expect(page.getByText('机主手机 · 机主')).toBeVisible()
+  await button('共享项目').click()
+  await tray('changed', { Synced: ['D:\\Projects\\数据看板', 'D:\\Projects\\新应用'] })
+  await button('自动同步').click()
+  await expect(page.locator('.folders .row')).toHaveCount(1)
+  await button('固定 D:\\Projects\\新应用').click()
+  await expect(page.getByText('固定 2 · 自动同步 0')).toBeVisible()
+  await button('还原').click()
+  await expect(page.getByText('固定 1 · 自动同步 1')).toBeVisible()
+  await page.screenshot({
+    path: resolve('../.local/win-kit/screens/dark-' + test.info().project.name + '.png'),
+  })
+  for (const label of ['共享项目', '设备管理', '连接与网络', 'Codex', 'Antigravity', '通用设置']) {
+    await button(label).click()
+    await page.setViewportSize({ width: 640, height: 540 })
+    expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await page.locator('.body').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    )
+  }
+  await tray('codex')
+  await expect(page.getByRole('heading', { name: 'PowerShell 终端' })).toBeVisible()
+  await tray('diagnose')
+  await expect(page.getByText('兼容性检查通过')).toBeVisible()
+  await tray('pause')
+  await expect(button('启动手机入口')).toBeEnabled()
+  await tray('resume')
+  await expect(button('配对手机')).toBeEnabled()
+  const cancellations = () =>
+    page.evaluate(
+      () => (window as unknown as { fixture: { cancelled: string[] } }).fixture.cancelled,
+    )
+  expect(await cancellations()).toEqual([])
+  await tray('changed', { Devices: [] })
+  await tray('pair')
+  await expect(dialog).toContainText('扫码配对手机')
+  await button('关闭二维码').click()
+  await expect.poll(cancellations).toEqual(['3'.repeat(32)])
+  await tray('pair')
+  await expect(dialog).toContainText('扫码配对手机')
+  await tray('hidden')
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(cancellations).toHaveLength(2)
+  await tray('pair')
+  await expect(dialog).toContainText('扫码配对手机')
+  await tray('changed', { Running: false })
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(cancellations).toHaveLength(3)
 })

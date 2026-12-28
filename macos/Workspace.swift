@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SQLite3
 
 struct LocalProject: Codable, Equatable {
   let name: String
@@ -101,7 +102,68 @@ enum Profile {
     let path = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? home + "/.codex"
     return URL(fileURLWithPath: path).appendingPathComponent(".codex-global-state.json")
   }
-  static func discovered() -> [LocalProject]? {
+  static var projectDatabase: URL {
+    projectIndex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite")
+  }
+
+  // Newer desktops keep updating project_roots after the JSON index stops
+  // changing. Only a missing project schema permits legacy discovery. Never
+  // resurrect an old list on a locked, invalid or intentionally empty index.
+  private static func indexedProjects(for cfg: Settings?) throws -> [LocalProject]? {
+    let file = projectDatabase
+    if !fm.fileExists(atPath: file.path) { return nil }
+    let attrs = try fm.attributesOfItem(atPath: file.path)
+    guard attrs[.type] as? FileAttributeType == .typeRegular,
+      (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid()
+    else { throw Failure.invalid }
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK
+    else { throw Failure.invalid }
+    sqlite3_busy_timeout(db, 100)
+    func prepare(_ sql: String) throws -> OpaquePointer {
+      var statement: OpaquePointer?
+      guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement
+      else { throw Failure.invalid }
+      return statement
+    }
+    let schema = try prepare(
+      "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('projects','project_roots')")
+    defer { sqlite3_finalize(schema) }
+    guard sqlite3_step(schema) == SQLITE_ROW else { throw Failure.invalid }
+    if sqlite3_column_int(schema, 0) == 0 { return nil }
+    guard sqlite3_column_int(schema, 0) == 2 else { throw Failure.invalid }
+    let query = try prepare("""
+      SELECT r.path, p.created_at_ms FROM projects p JOIN project_roots r ON r.project_id=p.id
+      ORDER BY p.position,p.id,r.position LIMIT 1025
+      """)
+    defer { sqlite3_finalize(query) }
+    let since = cfg?.syncStart
+    let existing = Set(cfg?.synced.map(\.path) ?? [])
+    var paths = [String]()
+    for _ in 0...1024 {
+      switch sqlite3_step(query) {
+      case SQLITE_DONE: return LocalProject.folders(paths, canonicalOnly: true)
+      case SQLITE_ROW:
+        guard sqlite3_column_type(query, 0) == SQLITE_TEXT,
+          sqlite3_column_type(query, 1) == SQLITE_INTEGER,
+          let bytes = sqlite3_column_text(query, 0),
+          let path = String(bytes: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(query, 0))),
+            encoding: .utf8), !path.utf8.contains(0)
+        else { throw Failure.invalid }
+        if let since, !existing.contains(path),
+          sqlite3_column_int64(query, 1) <= Int64(since.timeIntervalSince1970 * 1000)
+        { continue }
+        paths.append(path)
+      default: throw Failure.invalid
+      }
+    }
+    throw Failure.invalid
+  }
+  static func discovered(for cfg: Settings? = nil) -> [LocalProject]? {
+    do {
+      if let projects = try indexedProjects(for: cfg) { return projects }
+    } catch { return nil }
     let file = projectIndex
     if !fm.fileExists(atPath: file.path) { return [] }
     guard let attrs = try? fm.attributesOfItem(atPath: file.path),
@@ -129,10 +191,13 @@ struct ProjectRevision: Equatable {
     }
   }
   let index: Stamp?
+  let database, wal: Stamp?
   let fixed: Stamp?
   let synced: Stamp?
   init(_ cfg: Settings) {
     index = Stamp.read(Profile.projectIndex.path)
+    database = Stamp.read(Profile.projectDatabase.path)
+    wal = Stamp.read(Profile.projectDatabase.path + "-wal")
     fixed = cfg.manifest.flatMap(Stamp.read)
     synced = cfg.ownerManifest.flatMap(Stamp.read)
   }
@@ -150,6 +215,15 @@ struct Settings: Codable, Equatable {
   var initial: String?
   var ownerManifest: String?
   var excluded: [String]?
+  var syncStartedAt: Date?
+  // Older profiles did not record an opt-in date. A project missing from
+  // the legacy baseline is not necessarily new to this user.
+  var syncStart: Date? {
+    guard ownerManifest != nil else { return nil }
+    if let syncStartedAt { return syncStartedAt }
+    let attrs = try? Profile.fm.attributesOfItem(atPath: Profile.file.path)
+    return attrs?[.creationDate] as? Date ?? .distantFuture
+  }
   var synced: [LocalProject] {
     guard let ownerManifest else { return [] }
     return (try? Profile.load(URL(fileURLWithPath: ownerManifest), [LocalProject].self)) ?? []
@@ -168,6 +242,7 @@ struct Settings: Codable, Equatable {
     }
   }
   mutating func enableSync(known: [LocalProject]) {
+    syncStartedAt = Date()
     ownerManifest = Profile.menu.appendingPathComponent("owner-" + UUID().uuidString + ".json").path
     excluded = known.map(\.path)
   }
@@ -213,6 +288,8 @@ struct Settings: Codable, Equatable {
     }
     switch action {
     case "pair": args += ["-invite-only", "-require-running"]
+    case "revoke": args.append("-revoke-device")
+    case "devices": args.append("-list-devices")
     case "owners": args.append("-list-owners")
     case "reset": args.append("-reset-devices")
     case "socket": args.append("-print-socket")

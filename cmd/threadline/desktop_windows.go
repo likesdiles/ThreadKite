@@ -43,13 +43,15 @@ import (
 var panelAssets embed.FS
 
 type Desktop struct {
-	mu        sync.Mutex
-	ctx       context.Context
-	base, exe string
-	host      *worker
-	problem   string
-	closing   bool
-	shared    *desktopRoute
+	mu          sync.Mutex
+	ctx         context.Context
+	base, exe   string
+	host        *worker
+	problem     string
+	closing     bool
+	exiting     atomic.Bool
+	shared      *desktopRoute
+	pendingPair string
 }
 
 type worker struct {
@@ -66,7 +68,10 @@ func (w *worker) snapshot() Ready {
 	return w.ready
 }
 
-func init() { launchDesktop = runPanel }
+func init() {
+	launchDesktop = runPanel
+	codex.BundledCLI = storeCLI
+}
 
 func runPanel() bool {
 	check := len(os.Args) == 2 && os.Args[1] == "-panel-check"
@@ -107,8 +112,18 @@ func runPanel() bool {
 	var verified atomic.Bool
 	app := &options.App{
 		Title: "ThreadKite", Width: 960, Height: 696, MinWidth: 640, MinHeight: 540,
-		StartHidden: hidden, HideWindowOnClose: true,
-		Windows:          &wwin.Options{Theme: wwin.Light, WindowClassName: "ThreadKiteDesktop", DLLSearchPaths: wwin.DLLSearchSystem32},
+		StartHidden: hidden,
+		// A hidden Win32 window does not guarantee a WebView visibilitychange.
+		// Explicitly retire a displayed or in-flight invitation on close-to-tray.
+		OnBeforeClose: func(ctx context.Context) bool {
+			if d.exiting.Load() {
+				return false
+			}
+			ui.EventsEmit(ctx, "desktop:hidden")
+			ui.WindowHide(ctx)
+			return true
+		},
+		Windows:          &wwin.Options{Theme: wwin.SystemDefault, WindowClassName: "ThreadKiteDesktop", DLLSearchPaths: wwin.DLLSearchSystem32},
 		BackgroundColour: options.NewRGB(247, 248, 251),
 		AssetServer:      &assetserver.Options{Assets: files}, Bind: []interface{}{d},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "ThreadKite-Desktop-v1", OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { show() }},
@@ -127,9 +142,57 @@ func runPanel() bool {
 					systray.SetTooltip("ThreadKite · 手机工作台")
 					systray.SetOnClick(func(systray.IMenu) { show() })
 					systray.AddMenuItem("打开 ThreadKite", "").Click(show)
-					systray.AddMenuItem("Antigravity App", "").Click(func() { show(); ui.EventsEmit(ctx, "desktop:gravity") })
+					action := func(name, event string) *systray.MenuItem {
+						item := systray.AddMenuItem(name, "")
+						item.Click(func() { show(); ui.EventsEmit(ctx, event) })
+						return item
+					}
 					systray.AddSeparator()
-					systray.AddMenuItem("退出并停止手机入口", "").Click(func() { ui.Quit(ctx) })
+					pair := action("配对手机…", "desktop:pair")
+					toggle := systray.AddMenuItem("启动手机入口", "")
+					var pause atomic.Bool
+					toggle.Click(func() {
+						event := "desktop:resume"
+						if pause.Load() {
+							event = "desktop:pause"
+						}
+						show()
+						ui.EventsEmit(ctx, event)
+					})
+					action("Codex 共享…", "desktop:codex")
+					diagnose := action("连接诊断…", "desktop:diagnose")
+					systray.SetOnRClick(func(menu systray.IMenu) {
+						// Read only the current worker snapshot. Do not launch a
+						// discovery process or wait on a save in the tray thread.
+						var running, ready, managed, configured bool
+						if d.mu.TryLock() {
+							running = d.host != nil
+							if running {
+								r := d.host.snapshot()
+								ready = r.Scope != "" && !r.RelayPending
+							}
+							if p, err := loadProfile(d.base); err == nil {
+								managed, configured = p.Managed, p.Project != ""
+							}
+							d.mu.Unlock()
+						}
+						pause.Store(running)
+						if running {
+							toggle.SetTitle("暂停手机入口")
+						} else {
+							toggle.SetTitle("启动手机入口")
+						}
+						for item, enabled := range map[*systray.MenuItem]bool{pair: ready, toggle: managed, diagnose: configured} {
+							if enabled {
+								item.Enable()
+							} else {
+								item.Disable()
+							}
+						}
+						_ = menu.ShowMenu()
+					})
+					systray.AddSeparator()
+					systray.AddMenuItem("退出并停止手机入口", "").Click(d.Exit)
 				}, func() {})
 			}()
 		},
@@ -149,13 +212,13 @@ func runPanel() bool {
 		// round-trip through the Go binding, with no tray or resident startup.
 		app.SingleInstanceLock = nil
 		app.Windows.WebviewUserDataPath = filepath.Join(filepath.Dir(base), "webview")
-		app.HideWindowOnClose = false
+		app.OnBeforeClose = nil
 		app.OnStartup = func(ctx context.Context) { d.mu.Lock(); d.ctx = ctx; d.mu.Unlock() }
 		app.OnShutdown = nil
 		app.OnDomReady = func(ctx context.Context) {
 			ui.EventsOnce(ctx, "panel:verified", func(...any) { verified.Store(true); ui.Quit(ctx) })
 			ui.WindowExecJS(ctx, `(async()=>{for(let i=0;i<100;i++){
-    if(document.querySelector('#ports') && window.go?.main?.Desktop?.OpenCodex){
+    if(document.querySelector('#projects') && document.querySelectorAll('nav button').length===6 && window.go?.main?.Desktop?.OpenCodex && window.go.main.Desktop.CancelPair){
      const state=await window.go.main.Desktop.State()
      if(state.Settings.Network==='lan' && !state.Managed && state.TerminalAvailable && !state.Settings.Terminal && !state.Settings.Shared)window.runtime.EventsEmit('panel:verified')
      return
@@ -230,6 +293,7 @@ func (d *Desktop) startLocked() error {
 			return
 		}
 		w.input.Close()
+		_ = d.cancelPairLocked(d.pendingPair)
 		d.host = nil
 		d.problem = "主机未连接。请检查 Codex、项目目录、网络及 8787 端口。"
 		d.mu.Unlock()
@@ -243,6 +307,7 @@ func (d *Desktop) stopLocked() {
 	if w == nil {
 		return
 	}
+	_ = d.cancelPairLocked(d.pendingPair)
 	d.host = nil
 	w.input.Close()
 	select {
@@ -267,7 +332,7 @@ func (d *Desktop) State() (PanelState, error) {
 	if e != nil && !os.IsNotExist(e) {
 		return PanelState{}, errors.New("无法安全读取原设置，请检查配置文件权限")
 	}
-	_, cliErr := exec.LookPath("codex")
+	_, cliErr := codex.CLI()
 	state := PanelState{Settings: p.settings(), SavedSite: p.Host, Configured: p.Project != "", Managed: p.Managed, Codex: cliErr == nil, Login: d.login(), Problem: d.problem, Devices: []link.Device{}, Gravity: antigravity.Default().Status()}
 	state.TerminalAvailable = workspace.TerminalAvailable()
 	state.DesktopConnected = d.shared != nil && d.shared.count.Load() > 0
@@ -287,6 +352,12 @@ func (d *Desktop) State() (PanelState, error) {
 			state.Devices, e = db.Devices()
 			if e != nil {
 				return state, e
+			}
+			for _, device := range state.Devices {
+				if device.ID == d.pendingPair {
+					d.pendingPair = ""
+					break
+				}
 			}
 		}
 	}
@@ -341,11 +412,11 @@ func (d *Desktop) Save(s PanelSettings, migrate bool) error {
 	if e != nil {
 		return e
 	}
-	if _, e = exec.LookPath("codex"); e != nil {
-		return errors.New("请先安装并登录 Codex CLI，再重开 ThreadKite")
+	if _, e = codex.CLI(); e != nil {
+		return errors.New("未找到可用的 Codex CLI，请检查桌面版或安装官方 CLI 后重试")
 	}
-	for _, a := range antigravity.Default().Accesses() {
-		if previous.hasRoot(a.Root) && !p.hasRoot(a.Root) {
+	for _, a := range antigravity.Default().Policies() {
+		if a.Mode != "off" && previous.hasRoot(a.Root) && !p.hasRoot(a.Root) {
 			return errors.New("请先在 Antigravity 页撤销将移除项目的授权")
 		}
 	}
@@ -429,7 +500,29 @@ func (d *Desktop) Login(enabled bool) error {
 	return key.DeleteValue("ThreadKite")
 }
 
-type Pairing struct{ Image, Fingerprint string }
+type Pairing struct{ ID, Image, Fingerprint string }
+
+func (d *Desktop) CancelPair(id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.cancelPairLocked(id)
+}
+
+func (d *Desktop) cancelPairLocked(id string) error {
+	if id == "" || id != d.pendingPair {
+		return nil
+	}
+	db, err := d.readyDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.CancelInvite(id); err != nil {
+		return err
+	}
+	d.pendingPair = ""
+	return nil
+}
 
 func (d *Desktop) Pair() (Pairing, error) {
 	d.mu.Lock()
@@ -456,10 +549,19 @@ func (d *Desktop) Pair() (Pairing, error) {
 	if e != nil {
 		return info, e
 	}
+	info.ID, _, _ = strings.Cut(token, ".")
 	image, e := qr.Encode(address+"/#"+token, qr.Medium, 320)
 	if e != nil {
+		_ = db.CancelInvite(info.ID)
 		return info, e
 	}
+	if d.pendingPair != "" {
+		if e := db.CancelInvite(d.pendingPair); e != nil {
+			_ = db.CancelInvite(info.ID)
+			return Pairing{}, e
+		}
+	}
+	d.pendingPair = info.ID
 	info.Image = "data:image/png;base64," + base64.StdEncoding.EncodeToString(image)
 	return info, nil
 }
@@ -506,18 +608,7 @@ func (d *Desktop) Revoke(device string) error {
 		return e
 	}
 	defer db.Close()
-	if e = db.Revoke(device); e != nil {
-		return e
-	}
-	local := antigravity.Default()
-	for _, a := range local.Accesses() {
-		if a.Device == device {
-			if _, e = local.Configure(d.exe, a.Root, a.Device, "off"); e != nil {
-				return errors.New("配对已撤销，请在 Antigravity 页清理残留的项目授权")
-			}
-		}
-	}
-	return nil
+	return revokePairedDevice(db, antigravity.Default(), d.exe, device)
 }
 func (d *Desktop) Gravity(root, device, mode string) (string, error) {
 	d.mu.Lock()
@@ -539,7 +630,7 @@ func (d *Desktop) Gravity(root, device, mode string) (string, error) {
 			return "", e
 		}
 	}
-	if !canGrant(p, devices, device, root, mode, local.Accesses()) {
+	if !canGrant(p, devices, device, root, mode, local.Policies()) {
 		return "", errors.New("请重新选择当前项目和已配对的机主设备")
 	}
 	return local.Configure(d.exe, root, device, mode)
@@ -559,7 +650,10 @@ func (d *Desktop) Diagnose() (string, error) {
 	}
 	return strings.TrimSpace(string(b)), nil
 }
-func (d *Desktop) Exit() { ui.Quit(d.ctx) }
+func (d *Desktop) Exit() {
+	d.exiting.Store(true)
+	ui.Quit(d.ctx)
+}
 
 // These are local panel actions only. Neither the executable nor the
 // project or socket path comes from a browser argument.

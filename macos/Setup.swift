@@ -39,17 +39,19 @@ extension MenuController {
           SMAppService.openSystemSettingsLoginItems()
         }
       }
-    } catch { _ = ask("未开启登录启动", "请把 ThreadKite 安装在「应用程序」中，再通过菜单栏开启登录启动。") }
+    } catch { _ = ask("未开启登录启动", "请把 ThreadKite 安装在「应用程序」中，再通过「通用设置」开启登录启动。") }
   }
 }
 
 extension ControlPanel {
   func loadNetwork() {
     network.removeAllItems()
+    activeSite = nil
     activeHost = "局域网 · 同一 Wi-Fi"
     network.addItem(withTitle: "局域网 · 同一 Wi-Fi 下使用")
     if let old = owner.config, old.relay {
-      activeHost = RelaySite(old.config)?.host ?? "请检查原站点文件"
+      activeSite = RelaySite(old.config)?.host
+      activeHost = activeSite ?? "请检查原站点文件"
       network.addItem(withTitle: "跨网访问 · \(activeHost)（当前）")
       network.selectItem(at: 1)
     }
@@ -83,6 +85,7 @@ extension ControlPanel {
     let n = selection.selected.count
     save.title = saving ? "检查中…" : first ? "一键启用并配对" : "保存更改"
     save.isEnabled = !saving && !loading && dirty && n > 0 && n <= 256
+    manageSync.isEnabled = !dirty && !saving && !loading
     notice.textColor = .secondaryLabelColor
     if loading {
       notice.stringValue = "正在读取本机 Codex 项目…"
@@ -94,7 +97,12 @@ extension ControlPanel {
     } else if n == 0 {
       notice.stringValue = "请至少选择一个允许手机访问的项目。"
     } else if first && sites.isEmpty && network.indexOfSelectedItem == 0 {
-      notice.stringValue = "同一 Wi-Fi 可直接使用。点更多查看免服务器连接向导。"
+      notice.stringValue = "同一 Wi-Fi 可直接使用。可到「连接与网络」查看向导。"
+    } else if !synced.isDisjoint(with: selection.selected) {
+      notice.textColor = .systemOrange
+      notice.stringValue = "已将仅机主项目勾选为固定共享，保存后协作者也能访问。"
+    } else if filter.selectedSegment == 2 && currentPage == .projects && !dirty && owner.config?.ownerManifest != nil {
+      notice.stringValue = "仅机主可见。勾选项目并保存会改为固定共享。"
     } else if !first && scopeChanged {
       notice.stringValue = "更改授权范围后，手机可能需要重新扫码。"
     } else if first {
@@ -181,8 +189,10 @@ extension ControlPanel {
       terminal: terminal.state == .on)
     guard assignSite(&cfg) else { return }
     let first = owner.config == nil
+    let promoted = synced.intersection(selection.selected).count
+    let warning = promoted > 0 ? "有 \(promoted) 个仅机主项目将改为固定共享，协作者也可访问。\n" : ""
     if !first
-      && owner.ask("更改手机授权范围？", "旧连接会断开，现有终端和预览会结束。授权范围或站点变化时，需要重新扫码。", ["应用设置", "返回"]) != 0
+      && owner.ask("更改手机授权范围？", warning + "旧连接会断开，现有终端和预览会结束。授权范围或站点变化时，需要重新扫码。", ["应用设置", "返回"]) != 0
     {
       return
     }
@@ -201,7 +211,7 @@ extension ControlPanel {
         try Profile.save(picked, to: url)
         cfg.manifest = url.path
       }
-      let current = sync.state == .on ? Profile.discovered() : nil
+      let current = sync.state == .on ? Profile.discovered(for: owner.config) : nil
       if sync.state == .on {
         guard let current else {
           report("暂时无法读取 Codex 项目，请稍后重试。")
@@ -209,6 +219,7 @@ extension ControlPanel {
         }
         if let old = owner.config, old.ownerManifest != nil {
           cfg.ownerManifest = old.ownerManifest
+          cfg.syncStartedAt = old.syncStart
           cfg.excluded = old.excluded
           if picked != previous {
             cfg.excluded = Array(Set((old.excluded ?? []) + previous.map(\.path)))

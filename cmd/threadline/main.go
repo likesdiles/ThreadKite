@@ -70,10 +70,14 @@ func main() {
 }
 func run() error {
 	agStatus := flag.Bool("antigravity-status", false, "local Antigravity Sidecar and project grant status")
-	agAccess := flag.String("antigravity-access", "", "local project access: read, send, create, all, review, review-all or off")
+	agAccess := flag.String("antigravity-access", "", "local access (-project '*' follows all shared projects): read, send, create, all, review, review-all, off, follow")
 	agDevice := flag.String("antigravity-device", "", "owner device ID for project access")
 	agSetup := flag.Bool("antigravity-setup", false, "create a disabled Antigravity App sidecar and empty local grants")
+	agWorker := flag.String("antigravity-worker", "", "run a single-folder Antigravity Sidecar")
+	agWorkspace := flag.Bool("antigravity-workspace", false, "prepare a single-folder Antigravity Sidecar for -project DIR")
 	agSidecar := flag.Bool("antigravity-sidecar", false, "run inside Antigravity App")
+	agUserHook := flag.Bool("antigravity-user-hook", false, "handle user-level events only for authorized App workspaces")
+	agInstallHook := flag.Bool("antigravity-install-user-hook", false, "install an optional user hook without replacing existing configuration")
 	agHook := flag.Bool("antigravity-hook", false, "handle status and opt-in review hooks for shared Antigravity conversations")
 	residentMode := flag.String("resident", "", "per-user service: setup, start, check, pair")
 	site := flag.String("site", "", "ThreadKite deployment file for -resident setup")
@@ -115,10 +119,42 @@ func run() error {
 	quiet := flag.Bool("quiet", false, "start without printing or creating an enrollment")
 	energyPath := flag.String("energy-policy", "", "local macOS idle sleep policy file (managed menu)")
 	owners := flag.Bool("list-owners", false, "list paired owner devices in the local project scope")
+	devices := flag.Bool("list-devices", false, "list paired devices for this project scope")
+	revoke := flag.String("revoke-device", "", "revoke a paired device in this project scope")
 	reset := flag.Bool("reset-devices", false, "revoke all paired devices in this scope and exit")
 	flag.Parse()
+	revokeRequested := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "revoke-device" {
+			revokeRequested = true
+		}
+	})
+	if revokeRequested && (len(*revoke) != 32 || strings.Trim(*revoke, "0123456789abcdef") != "") {
+		return errors.New("expected a paired device ID")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *agWorkspace {
+		if flag.NFlag() != 2 || flag.NArg() != 0 || *project == "" {
+			return errors.New("use -antigravity-workspace -project DIR")
+		}
+		exe, e := os.Executable()
+		if e != nil {
+			return e
+		}
+		name, e := antigravity.Default().SetupWorkspace(exe, *project)
+		if e != nil {
+			return e
+		}
+		fmt.Println(name)
+		return nil
+	}
+	if *agWorker != "" {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("unexpected worker arguments")
+		}
+		return antigravity.Default().Worker(ctx, *agWorker)
+	}
 	if *agAccess != "" || *agDevice != "" {
 		if flag.NFlag() != 3 || flag.NArg() != 0 || *project == "" || *agDevice == "" || *agAccess == "" {
 			return errors.New("use -antigravity-access MODE -antigravity-device ID -project DIR")
@@ -134,13 +170,23 @@ func run() error {
 		fmt.Println(msg)
 		return nil
 	}
-	if *agSetup || *agSidecar || *agHook || *agStatus {
+	if *agSetup || *agSidecar || *agHook || *agStatus || *agUserHook || *agInstallHook {
 		if len(os.Args) != 2 {
 			return errors.New("run the Antigravity command without other arguments")
 		}
 		local := antigravity.Default()
 		if *agStatus {
 			return json.NewEncoder(os.Stdout).Encode(local.Status())
+		}
+		if *agUserHook {
+			return json.NewEncoder(os.Stdout).Encode(local.UserHook(os.Stdin))
+		}
+		if *agInstallHook {
+			exe, e := os.Executable()
+			if e != nil {
+				return e
+			}
+			return local.InstallUserHook(exe)
 		}
 		if *agHook {
 			return json.NewEncoder(os.Stdout).Encode(local.Hook(os.Stdin))
@@ -336,7 +382,11 @@ func run() error {
 	if !*localNet && *bind != "127.0.0.1" && (*origin == "" || *cert == "" || *tlsKey == "") {
 		return errors.New("LAN access requires TLS")
 	}
-	if *lab && (*owners || *printSocket || *inviteOnly || *reset || *quiet || *project != "" || *thread != "" || *sock != "" || *shell || *list != "") {
+	deviceCommand := *owners || *devices || revokeRequested
+	if (*devices && revokeRequested) || ((*devices || revokeRequested) && (*owners || *printSocket || *inviteOnly || *reset)) {
+		return errors.New("use a single device management command")
+	}
+	if *lab && (deviceCommand || *printSocket || *inviteOnly || *reset || *quiet || *project != "" || *thread != "" || *sock != "" || *shell || *list != "") {
 		return errors.New("lab cannot use real workspace resources")
 	}
 	if *sock == "stdio" && (*thread != "" || *initial != "" || *requireRunning || *printSocket) {
@@ -423,7 +473,7 @@ func run() error {
 		return errors.New("select -lab, -project DIR, or -socket PATH -thread ID")
 	}
 	var l net.Listener
-	if *owners || *printSocket || *inviteOnly || *reset {
+	if deviceCommand || *printSocket || *inviteOnly || *reset {
 		if *origin == "" {
 			if *port == 0 {
 				return errors.New("specify the original stable origin or loopback port")
@@ -462,7 +512,7 @@ func run() error {
 		if !*lab {
 			database = filepath.Join(*dbdir, "devices.sqlite")
 		}
-		if *localNet && (!*inviteOnly || *residentMode == "pair") && !*printSocket && !*reset && !*owners {
+		if *localNet && (!*inviteOnly || *residentMode == "pair") && !*printSocket && !*reset && !deviceCommand {
 			bundle, e := lan.Prepare(*dbdir, *bind)
 			if e != nil {
 				return e
@@ -496,12 +546,22 @@ func run() error {
 			return err
 		}
 	}
-	if *owners {
+	if revokeRequested {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return revokePairedDevice(db, antigravity.Default(), exe, *revoke)
+	}
+	if *owners || *devices {
 		devices, err := db.Devices()
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(ownerChoices(devices))
+		if *owners {
+			return json.NewEncoder(os.Stdout).Encode(ownerChoices(devices))
+		}
+		return json.NewEncoder(os.Stdout).Encode(devices)
 	}
 	if *reset {
 		return db.Reset()
@@ -687,6 +747,10 @@ func run() error {
 	done := make(chan error, 1)
 	var tunnel chan bool
 	var changes chan Ready
+	var paired <-chan struct{}
+	if managed.Managed {
+		paired = db.Paired()
+	}
 	if *remote {
 		roots, e := relay.RootCAs(*ca)
 		if e != nil {
@@ -749,6 +813,8 @@ func run() error {
 			ready.RelayPending = !connected
 		case update := <-changes:
 			ready.SyncIssue, ready.Synced = update.SyncIssue, update.Synced
+		case <-paired:
+			// Re-emit readiness so the panel refreshes devices without polling.
 		}
 	}
 }

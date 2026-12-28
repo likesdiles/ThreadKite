@@ -17,13 +17,16 @@ import (
 type Local struct{ Home string }
 
 type Grant struct {
-	dedicated bool
-	reviewKey string
-	Device    string `json:"device"`
-	Root      string `json:"root"`
-	Thread    string `json:"thread"`
-	Name      string `json:"name"`
-	Send      bool   `json:"send"`
+	updated             int64
+	registered, indexed bool
+	historyKey, turnKey string
+	dedicated           bool
+	reviewKey           string
+	Device              string `json:"device"`
+	Root                string `json:"root"`
+	Thread              string `json:"thread"`
+	Name                string `json:"name"`
+	Send                bool   `json:"send"`
 }
 
 var deviceID = regexp.MustCompile("^[0-9a-f]{32}$")
@@ -121,6 +124,12 @@ func (l Local) grant(q Request) (Grant, bool) {
 			return g, !q.Send || g.Send
 		}
 	}
+	if a.automatic && a.Discover() {
+		if list := l.history(q.Device, map[string]Access{q.Root: a}, q.Thread); len(list) == 1 {
+			g := list[0]
+			return g, !q.Send || g.Send
+		}
+	}
 	return Grant{}, false
 }
 
@@ -199,10 +208,7 @@ func reviewConfig(exe string) map[string]any { return hookSettings(exe, true) }
 func hookSettings(exe string, review bool) map[string]any {
 	command := hookCommand(exe)
 	events := map[string]any{}
-	names := []string{"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"}
-	if review {
-		names = append(names, "PostInvocation")
-	}
+	names := []string{"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop", "PostInvocation"}
 	for _, name := range names {
 		timeout := 3
 		if name == "PreToolUse" && review {
@@ -215,4 +221,64 @@ func hookSettings(exe string, review bool) map[string]any {
 		events[name] = []any{entry}
 	}
 	return map[string]any{"threadkite": events}
+}
+
+// This hook never intercepts tool calls or changes workspace trust.
+func userHookConfig(exe string) map[string]any {
+	command := strings.TrimSuffix(hookCommand(exe), " -antigravity-hook") + " -antigravity-user-hook"
+	events := map[string]any{}
+	for _, name := range []string{"SessionStart", "PreInvocation", "PostInvocation", "Stop"} {
+		events[name] = []any{map[string]any{"type": "command", "command": command, "timeout": 3}}
+	}
+	return map[string]any{"threadkite_user": events}
+}
+func (l Local) userHookFile() string { return filepath.Join(l.Home, ".gemini/config/hooks.json") }
+func (l Local) InstallUserHook(exe string) error {
+	path := l.userHookFile()
+	if !l.ready() || !filepath.IsAbs(exe) || hookCommand(exe) == "" {
+		return unavailable
+	}
+	if real, err := filepath.EvalSymlinks(filepath.Dir(path)); err != nil || real != filepath.Dir(path) {
+		return unavailable
+	}
+	return create(path, userHookConfig(exe))
+}
+
+func (l Local) UserHookInstalled() bool {
+	path := l.userHookFile()
+	if !private(path, false) {
+		return false
+	}
+	exe, e := os.Executable()
+	if e != nil {
+		return false
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return false
+	}
+	defer f.Close()
+	var cfg map[string]json.RawMessage
+	if json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&cfg) != nil {
+		return false
+	}
+	var v map[string]any
+	if json.Unmarshal(cfg["threadkite_user"], &v) != nil {
+		return false
+	}
+	got, _ := json.Marshal(v)
+	want, _ := json.Marshal(userHookConfig(exe)["threadkite_user"])
+	return bytes.Equal(got, want)
+}
+
+func (l Local) userHookFor(root string) bool {
+	if !l.ValidateProject(root) || !l.UserHookInstalled() {
+		return false
+	}
+	for _, a := range l.Accesses() {
+		if a.Root == root && a.Discover() && a.automatic {
+			return true
+		}
+	}
+	return false
 }

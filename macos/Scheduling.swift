@@ -39,7 +39,7 @@ extension MenuController {
     syncing = true
     let token = epoch
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      let known = autoreleasepool { Profile.discovered() }
+      let known = autoreleasepool { Profile.discovered(for: cfg) }
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.syncing = false

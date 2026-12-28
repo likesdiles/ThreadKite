@@ -11,6 +11,8 @@ import {
   rmSync,
   existsSync,
 } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { once } from 'node:events'
@@ -19,7 +21,7 @@ import { createHash } from 'node:crypto'
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
 test('Antigravity 原会话 · 真实配对和 Sidecar，模拟 agentapi', async ({ page }) => {
-  test.setTimeout(95000)
+  test.setTimeout(160000)
   test.skip(process.platform === 'win32', 'local Unix socket')
   const home = realpathSync(
     mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'tk-ag-')),
@@ -75,6 +77,11 @@ test('Antigravity 原会话 · 真实配对和 Sidecar，模拟 agentapi', async
 const fs = require('fs')
 const [op, ...args] = process.argv.slice(2)
 if (op === '--help') console.log('get-conversation-metadata new-conversation send-message --as-user')
+else if (op === 'new-conversation' && args[0].startsWith('在本项目中新建')) {
+  const files=JSON.parse(args[0].split('\\n').at(-1))
+  if(files.length!==1||fs.readFileSync(files[0],'utf8')!=='first upload')process.exit(4)
+  console.log(JSON.stringify({response:{newConversation:{conversationId:'${second}',prompt:args[0]}}}))
+}
 else if (op === 'new-conversation') {
   if (args.length !== 2 || args[0] !== '--model=pro' || !args[1].startsWith('独立新建')) process.exit(2)
   fs.appendFileSync(${JSON.stringify(started)},'once')
@@ -90,6 +97,14 @@ else if (op === 'get-conversation-metadata') {
   const metadata = {rootConversationId:args[0],workspaces:[{workspaceFolderAbsoluteUri:require('url').pathToFileURL(${JSON.stringify(root)}).href}]}
   if (args[0] === '${independent}') metadata.workspaces=[]
   console.log(JSON.stringify({response:{conversationMetadata:{metadata}}}))
+} else if(op==='send-message' && args[1]==='${second}'){
+  const content=args[2]
+  if(!['继续','自动接续'].includes(content))process.exit(2)
+  const first=content==='继续'
+  fs.appendFileSync(${JSON.stringify(join(otherLogs, 'transcript.jsonl'))},first?
+  ${JSON.stringify(step(1, 'USER_INPUT', 'USER_EXPLICIT', '<USER_REQUEST>继续</USER_REQUEST>') + step(2, 'PLANNER_RESPONSE', 'MODEL', '收到回答'))}:
+  ${JSON.stringify(step(5, 'USER_INPUT', 'USER_EXPLICIT', '<USER_REQUEST>自动接续</USER_REQUEST>') + step(6, 'PLANNER_RESPONSE', 'MODEL', '已自动接续'))})
+  console.log(JSON.stringify({response:{sendMessage:{recipientId:args[1],content}}}))
 } else if (op === 'send-message') {
   if (args[0] !== '--as-user' || args[1] !== '--model=flash' || args[2] !== '${thread}') process.exit(2)
   if (args[3].startsWith('附件测试')) {
@@ -204,6 +219,17 @@ else if (op === 'get-conversation-metadata') {
     await dialog.getByLabel('本轮模型').selectOption('flash')
     const draft = dialog.getByLabel('继续桌面对话')
     const picker = dialog.getByLabel('桌面对话', { exact: true })
+    writeFileSync(join(root, 'mention-target.txt'), 'ok')
+    writeFileSync(join(otherRoot, 'mention-private.txt'), 'not selected')
+    await draft.fill('查看 @mention-')
+    const menu = dialog.getByRole('listbox', { name: '项目文件建议' })
+    await expect(menu).toContainText('mention-target.txt')
+    await expect(menu).not.toContainText('mention-private.txt')
+    await draft.press('Tab')
+    await expect(draft).toHaveValue('查看 @mention-target.txt ')
+    await draft.fill('/cle')
+    await dialog.getByRole('option', { name: /clear/ }).click()
+    await expect(draft).toHaveValue('')
     const text = '继续验证 & "第二轮"' + '。'.repeat(480)
     await draft.fill(text)
     await expect(picker).toBeEnabled({ timeout: 1500 })
@@ -370,10 +396,10 @@ else if (op === 'get-conversation-metadata') {
     await expect(entry).toHaveCount(0)
 
     // A new local rule is required even for an existing paired owner.
-    const access = (mode: string) =>
+    const access = (mode: string, project = root) =>
       execFileSync(
         bin,
-        ['-antigravity-access', mode, '-project', root, '-antigravity-device', device],
+        ['-antigravity-access', mode, '-project', project, '-antigravity-device', device],
         { env },
       )
     const reload = async () => {
@@ -387,7 +413,59 @@ else if (op === 'get-conversation-metadata') {
           ),
         )
     }
-    access('review-all')
+    // Exercise automatic grants through the live host, including the single-root case.
+    access('read', '*')
+    const automaticCount = () => {
+      const status = JSON.parse(
+        execFileSync(bin, ['-antigravity-status'], { env, encoding: 'utf8' }),
+      )
+      return status.Rules.find((r: { Root: string }) => r.Root === '*')?.Projects
+    }
+    await expect.poll(automaticCount, { timeout: 8000 }).toBe(multi ? 2 : 1)
+    expect(existsSync(join(root, '.agents/hooks.json'))).toBe(true)
+    expect(existsSync(join(otherRoot, '.agents/hooks.json'))).toBe(multi)
+    // An existing thread appears without a SessionStart or PreInvocation event.
+    const index = join(home, '.gemini/antigravity/conversation_summaries.db')
+    const db = new DatabaseSync(index)
+    db.exec(`CREATE TABLE conversation_summaries(conversation_id,workspace_uris,title,last_modified_time,
+      parent_conversation_id,nesting_depth,agent_name,app_data_dir,step_count);
+      CREATE TABLE conversation_parents(conversation_id,parent_id);
+      CREATE TABLE conversations_fts(conversation_id,archived,chunk_index,title);`)
+    db.prepare(
+      "INSERT INTO conversation_summaries VALUES(?,?,'已有项目历史',1,'',0,'','antigravity',1)",
+    ).run(second, JSON.stringify([pathToFileURL(root).href]))
+    db.close()
+    await reload()
+    const search = page.getByRole('searchbox', { name: '搜索会话' })
+    await search.fill('已有项目历史')
+    const historyRow = page.getByRole('button', { name: /已有项目历史.*Antigravity/ })
+    await expect(historyRow).toBeVisible()
+    await page.getByRole('button', { name: '置顶 已有项目历史', exact: true }).click()
+    await expect(
+      page.getByRole('button', { name: '取消置顶 已有项目历史', exact: true }),
+    ).toBeVisible()
+    await historyRow.click()
+    await expect(picker).toContainText('已有项目历史')
+    await expect(dialog.getByText('独立对话')).toBeVisible()
+    const updated = new DatabaseSync(index)
+    updated
+      .prepare(
+        "INSERT INTO conversation_summaries VALUES(?,?,'自动增加另一条历史',2,'',0,'','antigravity',1)",
+      )
+      .run(thread, JSON.stringify([pathToFileURL(root).href]))
+    updated.close()
+    await expect(picker).toContainText('自动增加另一条历史', { timeout: 38000 })
+    await expect(picker).toHaveValue(second)
+    await expect(dialog.getByText('独立对话')).toBeVisible()
+    await expect(dialog.getByLabel('发送到桌面')).toHaveCount(0)
+    await dialog.getByLabel('返回 Codex').click()
+    access('off', '*')
+    rmSync(index)
+    expect(automaticCount()).toBeUndefined()
+    // Review hooks have a different timeout. Merge the fixture's own entry only.
+    rmSync(join(root, '.agents/hooks.json'))
+    access('review-all', multi ? root : '*')
+    if (!multi) await expect.poll(automaticCount, { timeout: 8000 }).toBe(1)
     await reload()
     await entry.click()
     await expect(dialog.getByText(/自动化专属项目/)).toBeVisible()
@@ -543,6 +621,32 @@ else if (op === 'get-conversation-metadata') {
       }
     }
     expect(hook('PreInvocation')).toEqual({})
+    await dialog.getByLabel('刷新桌面对话').click()
+    await draft.fill('第一条排队')
+    const enqueue = dialog.getByRole('button', { name: '排队发送' })
+    await enqueue.click()
+    await dialog.getByText(/消息队列 ·/).click()
+    await draft.fill('第二条排队')
+    await enqueue.click()
+    await dialog.getByRole('button', { name: '移到最前' }).click()
+    const queued = dialog.locator('.queued')
+    await expect(queued.first()).toContainText('第二条排队')
+    await queued.first().getByRole('button', { name: '编辑' }).click()
+    await dialog.getByLabel('修改排队消息').fill('修改后的消息')
+    await dialog.getByRole('button', { name: '保存修改' }).click()
+    await expect(queued.first()).toContainText('修改后的消息')
+    for (const count of [1, 0]) {
+      await queued.first().getByRole('button', { name: '移除' }).click()
+      await expect(queued).toHaveCount(count)
+    }
+    await draft.fill('补充一条要求')
+    await dialog.getByRole('button', { name: '补充指令' }).click()
+    await expect(dialog.getByRole('status')).toContainText('补充内容已暂存')
+    expect(hook('PreInvocation', { invocationNum: 1 })).toEqual({
+      injectSteps: [{ userMessage: '补充一条要求' }],
+    })
+    expect(hook('PreInvocation')).toEqual({})
+    await draft.fill('翻页保留草稿')
     const largeTool = (id: string) =>
       hook('PreToolUse', {
         toolCall: { id, name: 'write_file', args: { content: 'x'.repeat(8193) } },
@@ -598,7 +702,7 @@ else if (op === 'get-conversation-metadata') {
     expect(hook('PreInvocation')).toEqual({})
     const revoke = invoke('four')
     await expect(review).toContainText('approval-four.txt', { timeout: 9000 })
-    access('off')
+    access('off', multi ? root : '*')
     expect((await revoke()).decision).toBe('deny')
     await dialog.getByLabel('刷新桌面对话').click()
     await expect(dialog.getByRole('alert')).toBeVisible()
@@ -606,6 +710,90 @@ else if (op === 'get-conversation-metadata') {
     await reload()
     await expect(page.getByRole('button', { name: '刷新会话' })).toBeVisible()
     await expect(entry).toHaveCount(0)
+    // A workspace worker starts a conversation with an attachment. User hooks
+    // then expose control and release a queued turn once when it becomes idle.
+    access('all', '*')
+    execFileSync(bin, ['-antigravity-install-user-hook'], { env })
+    await expect.poll(automaticCount, { timeout: 8000 }).toBe(multi ? 2 : 1)
+    const name = execFileSync(bin, ['-antigravity-workspace', '-project', root], {
+      env,
+      encoding: 'utf8',
+    }).trim()
+    const key = name.slice('threadkite-'.length)
+    const w = spawn(bin, ['-antigravity-worker=' + key], { env, stdio: 'inherit' })
+    jobs.push(w)
+    await expect.poll(() => existsSync(join(home, '.threadkite-ag', key + '.sock'))).toBeTruthy()
+    const installed = JSON.parse(
+      execFileSync(bin, ['-antigravity-status'], { env, encoding: 'utf8' }),
+    )
+    expect(installed.UserHook).toBe(true)
+    expect(installed.Rules.find((r: { Root: string }) => r.Root === '*').Workspaces).toBe(1)
+    await reload()
+    await entry.click()
+    await expect(picker).toContainText('新建项目对话')
+    const val = await picker
+      .locator('option')
+      .filter({ hasText: '新建项目对话' })
+      .getAttribute('value')
+    await picker.selectOption(val!)
+    await dialog.getByLabel('新对话消息').fill('在本项目中新建')
+    const [firstChooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      dialog.getByLabel('添加文件或图片').click(),
+    ])
+    await firstChooser.setFiles({
+      name: 'first.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('first upload'),
+    })
+    await expect(dialog.getByLabel('移除 first.txt')).toBeVisible()
+    const outfile = join(otherLogs, 'transcript.jsonl')
+    writeFileSync(outfile, step(0, 'PLANNER_RESPONSE', 'MODEL', '如何处理？\n1. 继续\n2. 返回'))
+    await dialog.getByRole('button', { name: '发送到桌面' }).click()
+    await expect(picker).toHaveValue(second)
+    await dialog.getByText('回答问题 · 1').click()
+    await dialog.getByRole('button', { name: /1.*继续/ }).click()
+    await dialog.getByText('提交回答').click()
+    await expect(dialog.getByText('收到回答')).toBeVisible()
+    const userHook = (hookEventName: string, extra = {}) =>
+      execFileSync(bin, ['-antigravity-user-hook'], {
+        env,
+        input: JSON.stringify({
+          conversationId: second,
+          hookEventName,
+          transcriptPath: join(otherLogs, 'transcript_full.jsonl'),
+          workspacePaths: [root],
+          invocationNum: 0,
+          ...extra,
+        }),
+      })
+    userHook('PreInvocation')
+    await dialog.getByLabel('刷新桌面对话').click()
+    await dialog.getByLabel('继续桌面对话').fill('自动接续')
+    await dialog.getByText('排队发送').click()
+    await expect(dialog.getByText(/消息队列 ·/)).toBeVisible()
+    userHook('Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
+    await dialog.getByLabel('刷新桌面对话').click()
+    await expect(dialog.getByRole('status')).toContainText('后台任务仍在运行')
+    await expect(dialog.getByText('补充指令', { exact: true })).toHaveCount(0)
+    await expect(dialog.getByText('下一步停止')).toHaveCount(0)
+    writeFileSync(
+      outfile,
+      step(3, 'SYSTEM_MESSAGE', 'SYSTEM', '[Message] sender=' + second + '/task-2 priority=HIGH'),
+      { flag: 'a' },
+    )
+    userHook('PreInvocation')
+    await dialog.getByLabel('刷新桌面对话').click()
+    await expect(dialog.getByText('下一步停止')).toBeVisible()
+    expect(readFileSync(outfile, 'utf8')).not.toContain('已自动接续')
+    writeFileSync(outfile, step(4, 'PLANNER_RESPONSE', 'MODEL', '后台工作结束'), { flag: 'a' })
+    userHook('Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
+    await expect(dialog.getByText('已自动接续')).toBeVisible({ timeout: 15000 })
+    expect(readFileSync(outfile, 'utf8').split('已自动接续')).toHaveLength(2)
+    await draft.fill('/new')
+    await draft.press('Enter')
+    await expect(picker).toHaveValue(val!)
+    await expect(dialog.getByLabel('新对话消息')).toHaveValue('')
   } finally {
     for (const job of jobs.reverse())
       if (job.exitCode === null && job.signalCode === null) {

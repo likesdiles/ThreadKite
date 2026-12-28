@@ -37,18 +37,20 @@ func workspacePath(path string) string {
 	return strings.ToUpper(p[:1]) + p[1:]
 }
 
-func (l Local) pipe() (string, *windows.SID, error) {
+func (l Local) pipe() (string, *windows.SID, error) { return l.pipeAt("") }
+func (l Local) pipeAt(key string) (string, *windows.SID, error) {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return "", nil, err
 	}
 	sid := u.User.Sid
-	key := sha256.Sum256([]byte(sid.String() + "\x00" + l.dir()))
-	return fmt.Sprintf("\\\\.\\pipe\\ThreadKite-AG-%x", key[:16]), sid, nil
+	digest := sha256.Sum256([]byte(sid.String() + "\x00" + l.dir() + key))
+	return fmt.Sprintf("\\\\.\\pipe\\ThreadKite-AG-%x", digest[:16]), sid, nil
 }
 
-func (l Local) listen() (net.Listener, error) {
-	path, sid, err := l.pipe()
+func (l Local) listen() (net.Listener, error) { return l.listenAt("") }
+func (l Local) listenAt(key string) (net.Listener, error) {
+	path, sid, err := l.pipeAt(key)
 	if err != nil {
 		return nil, err
 	}
@@ -56,8 +58,9 @@ func (l Local) listen() (net.Listener, error) {
 	return winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: "O:" + sid.String() + "D:P(A;;GA;;;" + sid.String() + ")", InputBufferSize: 65536, OutputBufferSize: 65536})
 }
 
-func (l Local) dial(ctx context.Context) (net.Conn, error) {
-	path, sid, err := l.pipe()
+func (l Local) dial(ctx context.Context) (net.Conn, error) { return l.dialAt(ctx, "") }
+func (l Local) dialAt(ctx context.Context, key string) (net.Conn, error) {
+	path, sid, err := l.pipeAt(key)
 	if err != nil {
 		return nil, err
 	}

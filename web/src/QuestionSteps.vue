@@ -5,6 +5,7 @@ import type { Question } from './thread'
 import LiveRegion from './LiveRegion.vue'
 
 const props = defineProps<{
+  title?: string
   questions: Question[]
   target?: string
   reason?: string
@@ -35,7 +36,7 @@ function recommended(label: string) {
   <div v-if="current" class="questions">
     <div class="step-head">
       <MessageCircleQuestion />
-      <b>{{ mcp ? 'MCP · ' + target : 'Codex 需要你的回答' }}</b>
+      <b>{{ title || (mcp ? 'MCP · ' + target : 'Codex 需要你的回答') }}</b>
       <span>{{ index + 1 }} / {{ questions.length }}</span>
       <button v-if="optional" :disabled="disabled" @click="$emit('later')">
         稍后回答<ChevronDown />
@@ -80,12 +81,7 @@ function recommended(label: string) {
         :disabled="disabled"
         @input="answers[index] = ($event.target as HTMLTextAreaElement).value"
       />
-      <LiveRegion
-        :id="errorId"
-        tag="small"
-        politeness="assertive"
-        :class="{ 'sr-only': !tooLong }"
-      >
+      <LiveRegion :id="errorId" tag="small" politeness="assertive" :class="{ 'sr-only': !tooLong }">
         {{ tooLong ? '回答过长，请缩短到 4000 字节以内。' : '' }}
       </LiveRegion>
     </div>

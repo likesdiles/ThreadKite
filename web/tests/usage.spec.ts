@@ -402,6 +402,7 @@ test('多次向前翻页后能回到最新消息，离屏历史可以再次查�
     await page.getByRole('button', { name: '回到最新消息' }).click()
     await expect(messages.last()).toBeInViewport()
     await expect(messages.last()).toContainText('对话编号 49')
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true)
   })
 })
 
@@ -634,6 +635,25 @@ test('Android 通知复用当前会话，分享只进入草稿，传输中心保
     })))
     const send = page.getByRole('button', {name: '发送', exact: true})
     await expect(send).toBeDisabled()
+    // The hidden live region after the last row must not extend the page.
+    // Only the timeline and a multiline draft should have scroll range.
+    const editor = page.getByLabel('继续对话')
+    await editor.fill('第一行\n第二行\n第三行')
+    for (const height of [348, 755]) {
+      await page.setViewportSize({ width: 360, height })
+      await expect.poll(() => page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight)
+        const footer = document.querySelector('.conversation footer')!
+        const form = footer.querySelector('form')!
+        const padding = parseFloat(getComputedStyle(footer).paddingBottom)
+        return [window.scrollY, Math.round(innerHeight - form.getBoundingClientRect().bottom - padding)]
+      })).toEqual([0, 0])
+    }
+    await editor.fill('长草稿\n'.repeat(36))
+    expect(await editor.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeInViewport({ ratio: 1 })
+    await editor.fill('')
+    await page.setViewportSize({ width: 375, height: 780 })
     await page.locator('input[type=file]:not([multiple])').setInputFiles(resolve('public/icon-192.png'))
     await page.getByRole('button', { name: '添加到草稿' }).click()
     await expect(send).toBeEnabled()

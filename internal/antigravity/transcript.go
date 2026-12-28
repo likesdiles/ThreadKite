@@ -24,16 +24,20 @@ type Item struct {
 }
 
 type Snapshot struct {
-	Control   *Control `json:"control,omitempty"`
-	Created   string   `json:"-"`
-	Before    string   `json:"before,omitempty"`
-	Items     []Item   `json:"items"`
-	Revision  uint64   `json:"revision"`
-	Stamp     string   `json:"stamp"`
-	State     string   `json:"state"`
-	Model     string   `json:"model,omitempty"`
-	Truncated bool     `json:"truncated,omitempty"`
-	Writable  bool     `json:"writable"`
+	// Local continuity evidence, excluded from JSON and phone snapshots.
+	userStep      string
+	taskResume    bool
+	CompletedTurn string   `json:"completedTurn,omitempty"`
+	Control       *Control `json:"control,omitempty"`
+	Created       string   `json:"-"`
+	Before        string   `json:"before,omitempty"`
+	Items         []Item   `json:"items"`
+	Revision      uint64   `json:"revision"`
+	Stamp         string   `json:"stamp"`
+	State         string   `json:"state"`
+	Model         string   `json:"model,omitempty"`
+	Truncated     bool     `json:"truncated,omitempty"`
+	Writable      bool     `json:"writable"`
 }
 
 type event struct {
@@ -44,7 +48,10 @@ type event struct {
 func (l Local) eventPath(id string) string { return filepath.Join(l.dir(), id+".json") }
 
 // Status collection remains independent from opt-in tool decisions.
-func (l Local) Hook(in io.Reader) hookOutput {
+func (l Local) Hook(in io.Reader) hookOutput     { return l.handleHook(in, false) }
+func (l Local) UserHook(in io.Reader) hookOutput { return l.handleHook(in, true) }
+
+func (l Local) handleHook(in io.Reader, global bool) hookOutput {
 	var h hookInput
 	empty := hookOutput{}
 	if !l.ready() || json.NewDecoder(io.LimitReader(in, 4<<20)).Decode(&h) != nil || !uuid.MatchString(h.ConversationID) || len(h.WorkspacePaths) != 1 || h.RootConversationID != "" && h.RootConversationID != h.ConversationID {
@@ -52,6 +59,17 @@ func (l Local) Hook(in io.Reader) hookOutput {
 	}
 	h.WorkspacePaths[0] = workspacePath(h.WorkspacePaths[0])
 	h.TranscriptPath = workspacePath(h.TranscriptPath)
+	// A user hook sees events from CLI, IDE and unrelated folders. Filter
+	// before registering a conversation, handling markers or storing events.
+	// Keep tool approval strictly in the per-project hook.
+	if global && (!l.appTranscript(h) || h.HookEventName == "PreToolUse" || h.HookEventName == "PostToolUse" || strings.TrimSpace(h.LastUserInput) == identify) {
+		return empty
+	}
+	if global || (l.appTranscript(h) && h.HookEventName != "PreToolUse" && h.HookEventName != "PostToolUse" && strings.TrimSpace(h.LastUserInput) != identify) {
+		if global != l.userHookFor(h.WorkspacePaths[0]) {
+			return empty
+		}
+	}
 	// A deliberate, exact marker only identifies a candidate. It cannot grant
 	// access. Never scan the App's conversation directory for other threads.
 	if h.HookEventName == "PreInvocation" && strings.TrimSpace(h.LastUserInput) == identify && uuid.MatchString(h.ConversationID) && filepath.IsAbs(h.WorkspacePaths[0]) {
@@ -73,7 +91,7 @@ func (l Local) Hook(in io.Reader) hookOutput {
 	case "PreToolUse":
 		state = "tool"
 	case "Stop":
-		if h.FullyIdle {
+		if h.FullyIdle != nil && *h.FullyIdle {
 			switch h.TerminationReason {
 			case "NO_TOOL_CALL", "TERMINAL_STEP_TYPE":
 				state = "done"
@@ -90,6 +108,7 @@ func (l Local) Hook(in io.Reader) hookOutput {
 	default:
 		return empty
 	}
+	controllers := make(map[string]string)
 	owners := make(map[string]string)
 	shared := false
 	for _, g := range l.Grants() {
@@ -97,6 +116,9 @@ func (l Local) Hook(in io.Reader) hookOutput {
 			continue
 		}
 		shared = true
+		if g.controller() != "" {
+			controllers[g.Device] = g.controller()
+		}
 		if g.reviewKey != "" {
 			owners[g.Device] = g.reviewKey
 		}
@@ -118,6 +140,9 @@ func (l Local) Hook(in io.Reader) hookOutput {
 				return hookOutput{Decision: "deny", Reason: "ThreadKite could not register this conversation for review."}
 			}
 		}
+	}
+	if h.HookEventName != "PreToolUse" {
+		owners = controllers
 	}
 	if len(owners) == 0 || h.HookEventName == "PostToolUse" {
 		return empty
@@ -249,6 +274,7 @@ func (l Local) page(id, cursor string) (Snapshot, error) {
 			return Snapshot{}, unavailable
 		}
 		s.Revision = uint64(*r.Index + 1)
+		s.taskResume = r.Type == "SYSTEM_MESSAGE" && r.Source == "SYSTEM" && r.Status == "DONE" && strings.Contains(r.Content, " sender="+id+"/task-")
 		s.State = "running"
 		role, text := "", ""
 		switch {
@@ -261,6 +287,8 @@ func (l Local) page(id, cursor string) (Snapshot, error) {
 		case r.Status != "DONE":
 			continue
 		case r.Type == "USER_INPUT" && r.Source == "USER_EXPLICIT":
+			user := sha256.Sum256([]byte(r.Content))
+			s.userStep = strconv.Itoa(*r.Index) + ":" + hex.EncodeToString(user[:])
 			role, text = "user", "[请在电脑查看此输入]"
 			if body, ok := strings.CutPrefix(r.Content, "<USER_REQUEST>"); ok {
 				if input, _, ok := strings.Cut(body, "</USER_REQUEST>"); ok {

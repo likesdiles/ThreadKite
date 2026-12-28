@@ -20,9 +20,25 @@ verify: build
 lab: build
 	.local/threadline -lab
 
-.PHONY: portable package relay-check android test-android
+.PHONY: portable windows package relay-check android test-android
 portable: build
 	./scripts/portable.sh
+
+# Standalone GUI previews. Keep the full portable distribution (including
+# legacy CLI tools and optional Android package) separate from these files.
+windows:
+	npm --prefix web run build
+	npm --prefix web run desktop
+	@set -eu; for arch in amd64 arm64; do \
+		export GOOS=windows GOARCH=$$arch CGO_ENABLED=0; \
+		dir=.local/windows/$$arch; mkdir -p "$$dir"; \
+		go build -tags webui,desktop,production -trimpath -ldflags="-s -w -H windowsgui" -o "$$dir/ThreadKite.exe" ./cmd/threadline; \
+		THREADKITE_PANEL_NOTICES=1 node scripts/notices.mjs > "$$dir/THIRD_PARTY_NOTICES.txt"; \
+		cp LICENSE "$$dir/"; \
+		(cd "$$dir" && shasum -a 256 ThreadKite.exe > ThreadKite.exe.sha256 && shasum -a 256 -c ThreadKite.exe.sha256 && \
+			zip -Xq - ThreadKite.exe ThreadKite.exe.sha256 LICENSE THIRD_PARTY_NOTICES.txt > "../ThreadKite-windows-$$arch.zip"); \
+		(cd .local/windows && unzip -tq "ThreadKite-windows-$$arch.zip" && shasum -a 256 "ThreadKite-windows-$$arch.zip" > "ThreadKite-windows-$$arch.zip.sha256"); \
+	done
 test-android:
 	./scripts/test-android.sh
 android:

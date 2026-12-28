@@ -31,6 +31,7 @@ type Project struct {
 }
 type App struct {
 	Gravity      antigravity.Local
+	desktopQueue promptQueues
 	Peers        *link.Peers
 	Energy       func() string
 	uploads      workspace.Uploads
@@ -302,6 +303,9 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			}
 		}
 		return result, err
+	}
+	if op == "antigravity.usage" && owner && a.Store != nil && a.Store.Active(d.ID) && len(a.desktopThreads(d, projects)) > 0 {
+		return a.Gravity.Usage(d.ID), nil
 	}
 	if op == "antigravity.list" && owner && a.Store != nil && a.Store.Active(d.ID) {
 		return a.desktopThreads(d, projects), nil
