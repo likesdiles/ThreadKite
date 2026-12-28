@@ -312,6 +312,7 @@ internal/relay/fleet.go
 internal/relay/fleet_test.go
 internal/relay/relay.go
 internal/relay/relay_test.go
+internal/wintest/owner_windows.go
 internal/workspace/images.go
 internal/workspace/images_test.go
 internal/workspace/terminal_unix.go

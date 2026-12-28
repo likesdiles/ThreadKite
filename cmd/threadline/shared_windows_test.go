@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 	"threadline/internal/codex"
 	"threadline/internal/platform"
+	"threadline/internal/wintest"
 )
 
 // Exercise the installed CLI proxy against a temporary UDS fixture. A real
@@ -108,3 +109,5 @@ req.end()`
 		t.Fatal("lost phone connection", e)
 	}
 }
+
+func TestMain(m *testing.M) { os.Exit(wintest.Run(m)) }

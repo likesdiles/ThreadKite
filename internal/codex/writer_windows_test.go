@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"threadline/internal/platform"
+	"threadline/internal/wintest"
 )
 
 func TestDesktopWriterWindows(t *testing.T) {
@@ -45,3 +46,5 @@ func TestDesktopWriterWindows(t *testing.T) {
 		t.Fatal("writer release missed")
 	}
 }
+
+func TestMain(m *testing.M) { os.Exit(wintest.Run(m)) }

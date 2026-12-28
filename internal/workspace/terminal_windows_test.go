@@ -30,7 +30,7 @@ func TestDesktopConPTY(t *testing.T) {
 		for range 220 {
 			out, e := tools.Shell("owner", "read", "")
 			if e != nil {
-				t.Fatal(e)
+				t.Fatal("read failed while waiting for", s, e)
 			}
 			if strings.Contains(out, s) {
 				return

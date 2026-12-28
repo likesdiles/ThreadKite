@@ -66,7 +66,12 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 		return nil, e
 	}
 	shell := filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
-	exe, e := windows.UTF16PtrFromString(shell)
+	// A resident worker has redirected stdin and stdout for the private
+	// GUI control stream. Bind all three shell handles explicitly to the
+	// pseudo console, including when the parent has no console of its own.
+	// The command is fixed, with no project path or user input in its text.
+	launcher := filepath.Join(system, "cmd.exe")
+	exe, e := windows.UTF16PtrFromString(launcher)
 	if e != nil {
 		return nil, e
 	}
@@ -74,8 +79,8 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 	if e != nil {
 		return nil, e
 	}
-	line, e := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{shell, "-NoLogo", "-NoProfile", "-NoExit", "-Command",
-		"Remove-Module PSReadLine -ErrorAction SilentlyContinue; [Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)"}))
+	const initShell = `Remove-Module PSReadLine -ErrorAction SilentlyContinue; [Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)`
+	line, e := windows.UTF16PtrFromString(`"` + launcher + `" /d /q /v:off /s /c ""` + shell + `" -NoLogo -NoProfile -NoExit -Command "` + initShell + `" <CONIN$ >CONOUT$ 2>&1"`)
 	if e != nil {
 		return nil, e
 	}

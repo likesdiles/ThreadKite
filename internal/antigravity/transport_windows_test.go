@@ -1,6 +1,10 @@
 package antigravity
 
-import "testing"
+import (
+	"os"
+	"testing"
+	"threadline/internal/wintest"
+)
 
 func TestDesktopWindowsPaths(t *testing.T) {
 	for _, s := range []string{"C:/项目/工作", "/c:/项目/工作", "C:\\项目\\工作"} {
@@ -20,3 +24,5 @@ func TestDesktopWindowsPaths(t *testing.T) {
 		t.Fatal("shell expansion")
 	}
 }
+
+func TestMain(m *testing.M) { os.Exit(wintest.Run(m)) }
