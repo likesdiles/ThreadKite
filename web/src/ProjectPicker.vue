@@ -45,7 +45,8 @@ function choose(event: Event) {
   font-size: 15px;
 }
 .project-picker:focus-within {
-  outline: 2px solid var(--link);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .project-picker svg:first-child {
   color: var(--link);

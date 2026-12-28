@@ -34,6 +34,9 @@ function onBackdropClick() {
 defineExpose({
   showModal,
   close,
+  contains(node: Node | null) {
+    return !!dialog.value?.contains(node)
+  },
   get open() {
     return !!dialog.value?.open
   },

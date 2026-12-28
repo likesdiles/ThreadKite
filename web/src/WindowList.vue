@@ -16,12 +16,62 @@ const start = ref(0)
 const end = ref(40)
 const offsets = shallowRef<number[]>([0])
 const large = computed(() => keys.value.length > (props.timeline ? 100 : 60))
+const focusedKey = ref('')
+const focusedIndex = computed(() => (focusedKey.value ? keys.value.indexOf(focusedKey.value) : -1))
 const rows = computed(() => {
-  const from = large.value ? start.value : 0
-  return props.items.slice(from, large.value ? end.value : undefined).map((item, n) => ({
-    item, index: n + from, key: keys.value[n + from],
-  }))
+  const total = props.items.length
+  if (!total) return [] as { item: T; index: number; key: string; gap: number }[]
+  const from = large.value ? Math.min(start.value, total) : 0
+  const to = large.value ? Math.min(end.value, total) : total
+  const indices: number[] = []
+  const fi = large.value ? focusedIndex.value : -1
+  if (fi >= 0 && fi < from) indices.push(fi)
+  for (let i = from; i < to; i++) indices.push(i)
+  if (fi >= to && fi < total) indices.push(fi)
+  const sums = offsets.value
+  return indices.map((index, pos) => {
+    const prev = pos > 0 ? indices[pos - 1] : -1
+    const gap =
+      large.value && prev >= 0 && index > prev + 1
+        ? Math.max(0, (sums[index] ?? 0) - (sums[prev + 1] ?? 0))
+        : 0
+    return { item: props.items[index], index, key: keys.value[index], gap }
+  })
 })
+const topSpacer = computed(() => {
+  if (!large.value || !rows.value.length) return 0
+  return offsets.value[rows.value[0].index] ?? 0
+})
+const bottomSpacer = computed(() => {
+  if (!large.value || !rows.value.length) return 0
+  const last = rows.value[rows.value.length - 1].index + 1
+  return Math.max(0, (offsets.value[props.items.length] ?? 0) - (offsets.value[last] ?? 0))
+})
+const FOCUSABLE_IN_ROW =
+  'button:not([disabled]), a[href], input:not([disabled]):not([hidden]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+function onFocusIn(event: FocusEvent) {
+  const rowEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-row-key]')
+  if (rowEl && root.value?.contains(rowEl)) {
+    focusedKey.value = rowEl.dataset.rowKey || ''
+  }
+}
+function onFocusOut(event: FocusEvent) {
+  const next = event.relatedTarget as Node | null
+  if (next && root.value?.contains(next)) return
+  if (next) {
+    focusedKey.value = ''
+    return
+  }
+  const keyAtBlur = focusedKey.value
+  queueMicrotask(() => {
+    if (focusedKey.value !== keyAtBlur) return
+    const active = document.activeElement
+    if (active && root.value?.contains(active)) return
+    if (active !== document.body || keys.value.includes(keyAtBlur)) {
+      focusedKey.value = ''
+    }
+  })
+}
 let scroller: HTMLElement | null
 let observer: ResizeObserver | undefined
 let frame = 0
@@ -75,6 +125,12 @@ function scroll() {
 }
 watch(keys, (ids, old) => {
   const current = new Set(ids)
+  const hadFocus = !!focusedKey.value && !!old?.includes(focusedKey.value)
+  const oldFocusedIndex = hadFocus ? old!.indexOf(focusedKey.value) : -1
+  const focusedRemoved = hadFocus && !current.has(focusedKey.value)
+  const activeWasInside =
+    !!root.value &&
+    (root.value.contains(document.activeElement) || document.activeElement === document.body)
   for (const key of heights.keys()) if (!current.has(key)) heights.delete(key)
   const y = viewport()
   const oldIndex = locate(y)
@@ -87,6 +143,37 @@ watch(keys, (ids, old) => {
   // final visual offset after the new page and its controls have rendered.
   pendingLayout = !!props.timeline && large.value
   range(y + (props.timeline ? delta : 0))
+  if (focusedRemoved) {
+    focusedKey.value = ''
+    if (activeWasInside && ids.length) {
+      void nextTick(() => {
+        const mounted = rows.value
+        if (!mounted.length || !root.value) return
+        let nearest = mounted[0]
+        let bestDist = Math.abs(nearest.index - oldFocusedIndex)
+        for (const row of mounted) {
+          const dist = Math.abs(row.index - oldFocusedIndex)
+          if (dist < bestDist) {
+            bestDist = dist
+            nearest = row
+          }
+        }
+        const rowEl = Array.from(root.value.children).find(
+          (el) => (el as HTMLElement).dataset.rowKey === nearest.key,
+        ) as HTMLElement | undefined
+        if (!rowEl) return
+        const target = rowEl.querySelector<HTMLElement>(FOCUSABLE_IN_ROW)
+        if (target) {
+          focusedKey.value = nearest.key
+          target.focus()
+        } else {
+          rowEl.setAttribute('tabindex', '-1')
+          focusedKey.value = nearest.key
+          rowEl.focus()
+        }
+      })
+    }
+  }
   void nextTick(scroll)
 }, { immediate: true })
 
@@ -141,15 +228,23 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <div ref="root" class="window-list">
-    <div v-if="large" aria-hidden="true" :style="{ height: offsets[start] + 'px' }"></div>
-    <div v-for="row in rows" :key="row.key" v-measure :data-row-key="row.key" class="window-row">
+  <div ref="root" class="window-list" @focusin="onFocusIn" @focusout="onFocusOut">
+    <div v-if="large" aria-hidden="true" class="window-spacer" :style="{ height: topSpacer + 'px' }"></div>
+    <div
+      v-for="row in rows"
+      :key="row.key"
+      v-measure
+      :data-row-key="row.key"
+      class="window-row"
+      :style="row.gap ? { marginTop: row.gap + 'px' } : undefined"
+    >
       <slot :item="row.item" :index="row.index" />
     </div>
-    <div v-if="large" aria-hidden="true" :style="{ height: (offsets[items.length] - offsets[end]) + 'px' }"></div>
+    <div v-if="large" aria-hidden="true" class="window-spacer" :style="{ height: bottomSpacer + 'px' }"></div>
   </div>
 </template>
 <style scoped>
 .window-row { display: flow-root; min-width: 0; }
-.window-list { overflow-anchor: none; }
+.window-spacer { flex: none; }
+.window-list { display: flex; flex-direction: column; overflow-anchor: none; }
 </style>

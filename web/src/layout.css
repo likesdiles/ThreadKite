@@ -107,7 +107,9 @@
   outline: none;
 }
 .split .filter:focus-within {
-  border-color: var(--link);
+  border-color: var(--focus-ring-color);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .split .inbox h2 {
   margin: 18px 10px 6px;

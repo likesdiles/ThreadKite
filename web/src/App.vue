@@ -60,6 +60,7 @@ import ImageViewer from './ImageViewer.vue'
 import AccessibleDialog from './AccessibleDialog.vue'
 import LiveRegion from './LiveRegion.vue'
 import { isImageFile, type Picture } from './pictures'
+import { useFocusRestoration } from './useFocusRestoration'
 const {
   changeProject,
   overview,
@@ -125,10 +126,16 @@ if (isDesktopReference(initialDesktop)) {
   watch(desktop, instance => instance?.openNotice(initialDesktop), { once: true, flush: 'post' })
 }
 const hostInputId = useId()
+const workspaceEl = ref<HTMLElement>()
+let sheetTrigger: HTMLElement | null = null
+const panelFocus = useFocusRestoration({
+  fallback: () => document.getElementById('main-content'),
+})
 const picture = ref<Picture>()
 watch([current, () => home.value?.device.id, () => home.value?.projectId], () => {
   picture.value = undefined
   panel.value = ''
+  panelFocus.clear()
 })
 function viewFile(path: string) {
   picture.value = localPicture(path)
@@ -717,10 +724,35 @@ function setHosts(value?: string) {
   }
 }
 function full(p: typeof panel.value) {
+  if (p) {
+    if (!panel.value) {
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      const trigger =
+        sheet.value?.open && active && sheet.value.contains(active) ? sheetTrigger : active
+      panelFocus.capture(trigger)
+    }
+    sheet.value?.close()
+    panel.value = p
+    void panelFocus.focusInto(() =>
+      workspaceEl.value?.querySelector<HTMLElement>(':scope > .surface:not(.conversation)'),
+    )
+    return
+  }
   sheet.value?.close()
-  panel.value = p
+  const wasOpen = !!panel.value
+  panel.value = ''
+  if (wasOpen) void panelFocus.restore()
+}
+function skipToMain() {
+  const main = !panel.value
+    ? document.getElementById('main-content')
+    : workspaceEl.value?.querySelector<HTMLElement>(':scope > .surface:not(.conversation) main')
+  main?.focus()
 }
 async function details(modelSheet = false) {
+  if (!sheet.value?.open && document.activeElement instanceof HTMLElement) {
+    sheetTrigger = document.activeElement
+  }
   cancelChecks()
   creating.value = false
   showModels.value = modelSheet
@@ -782,6 +814,7 @@ async function retry() {
 function insert(text: string) {
   draft.value = [draft.value, text].filter(Boolean).join('\n')
   panel.value = ''
+  panelFocus.clear()
   notice.value = '已放入草稿，核对后再发送。'
 }
 const canRetry = computed(
@@ -906,7 +939,10 @@ const queueHint = computed(() => {
       <path fill="currentColor" fill-rule="evenodd" d="M22 0 32 11 17.65 23.5 C16.1 28.61 12.35 28.38 8.85 28.12 C5.65 27.88 3 29.2 0 32 V27.1 C3.6 23.57 6.1 23.45 9.55 24.05 C12 24.4 13.95 24.05 14.9 22.1 L9 10.7 Z M17.3 4.95 V8.85 L21.23 11.35 17.3 13.95 V17.85 L26.15 12.45 V10.25 Z" />
     </symbol>
   </svg>
-  <div class="workspace" :class="{ split: wide && home }">
+  <div ref="workspaceEl" class="workspace" :class="{ split: wide && home }">
+    <a v-if="wide && home" href="#main-content" class="skip-link" @click.prevent="skipToMain">
+      跳到主内容
+    </a>
     <main v-if="!home">
       <section class="empty pair">
         <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
@@ -1169,7 +1205,7 @@ const queueHint = computed(() => {
           </div>
           <button aria-label="连接详情" title="连接详情" @click="details()"><Ellipsis /></button>
         </header>
-        <main v-if="mode === 'list'" class="welcome">
+        <main v-if="mode === 'list'" id="main-content" tabindex="-1" class="welcome">
           <section>
             <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
             <h1>{{ home.control && home.project ? '今天要做什么？' : '选择会话' }}</h1>
@@ -1193,7 +1229,7 @@ const queueHint = computed(() => {
             <p v-else>从左侧打开要查看的对话</p>
           </section>
         </main>
-        <main v-else ref="history" class="history" @scroll.passive="trackScroll">
+        <main v-else id="main-content" tabindex="-1" ref="history" class="history" @scroll.passive="trackScroll">
           <section v-if="!data" class="empty">
             <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
             <h1>{{ mode === 'new' ? '今天要做什么？' : '正在读取会话' }}</h1>

@@ -449,6 +449,7 @@ web/src/screenshot.ts
 web/src/style.css
 web/src/thread.ts
 web/src/transfers.ts
+web/src/useFocusRestoration.ts
 web/static.go
 web/tests/a11y.spec.ts
 web/tests/antigravity.spec.ts
