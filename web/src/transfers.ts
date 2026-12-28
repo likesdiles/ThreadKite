@@ -137,7 +137,8 @@ export function useAttachments() {
     cancelUpload()
     files.value = []
   }
-  async function upload(thread: string) {
+  async function upload(thread: string, desktopProject?: string) {
+    const scope = desktopProject === undefined ? { thread } : { thread, projectId: desktopProject }
     const controller = new AbortController()
     active = controller
     const items = files.value
@@ -169,7 +170,7 @@ export function useAttachments() {
         if (signal.aborted) throw Error('aborted')
         progress.value = '正在传到电脑 · ' + (ids.length + 1) + '/' + items.length
         keys.push(key)
-        const meta = { name: f.name, size: f.size, thread }
+        const meta = { name: f.name, size: f.size, ...scope }
         let id = checkpoint(key)
         const status = () => call<number>('upload.status', { ...meta, id }, signal)
         let offset = 0
@@ -203,7 +204,7 @@ export function useAttachments() {
             }
             reconcile = true
             try {
-              return await call<number>('upload.chunk', { id, thread, offset, data, files: completed }, signal)
+              return await call<number>('upload.chunk', { id, ...scope, offset, data, files: completed }, signal)
             } catch (e) {
               // A direct write can land between the status check and its HTTPS retry.
               if ((e as Error).message === 'unavailable' && (await status()) === end) return end
@@ -244,7 +245,7 @@ export function useAttachments() {
         throw Error('已暂停上传。15 分钟内再点发送可从断点继续。')
       if (controller.signal.aborted) {
         keys.forEach(release)
-        for (const id of ids) void call('upload.cancel', { id, thread }).catch(() => {})
+        for (const id of ids) void call('upload.cancel', { id, ...scope }).catch(() => {})
         throw Error('已取消上传，文件仍在草稿中。')
       }
       throw Error('上传中断，消息未发送。15 分钟内重试发送可续传原文件。')

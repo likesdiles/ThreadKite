@@ -126,7 +126,8 @@ struct PanelCheck {
       app.delegate = session
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
         guard let p = session.owner.panel, !p.loading, session.owner.ready,
-          p.selection.selected.count == 3, p.network.indexOfSelectedItem == 1
+          p.selection.selected.count == 3, p.network.indexOfSelectedItem == 1,
+          p.gravity.isEnabled, p.gravity.action == #selector(MenuController.configureGravity)
         else { exit(12) }
         // The child's user-interface process should never supervise services.
         session.owner.poll()
@@ -140,6 +141,9 @@ struct PanelCheck {
       return
     }
     app.finishLaunching()
+    let sample = #"{"Configured":true,"Online":false,"Rules":[{"Device":"1234567890abcdef","Root":"/work/sample","Mode":"review","Sessions":2}]}"#
+    let gravity = try JSONDecoder().decode(GravityStatus.self, from: Data(sample.utf8))
+    precondition(gravity.label.contains("未连接") && gravity.Rules.first?.title.contains("review") == true)
     checkMessages()
     checkSharedLaunch()
     let owner = MenuController()

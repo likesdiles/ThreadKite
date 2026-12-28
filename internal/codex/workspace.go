@@ -25,9 +25,12 @@ type Summary struct {
 	} `json:"status"`
 }
 type Model struct {
-	Model   string `json:"model"`
-	Name    string `json:"displayName"`
-	Efforts []struct {
+	Fast         *bool  `json:"supportsFast,omitempty"`
+	IsDefault    bool   `json:"isDefault,omitempty"`
+	DefaultSpeed string `json:"defaultSpeed,omitempty"`
+	Model        string `json:"model"`
+	Name         string `json:"displayName"`
+	Efforts      []struct {
 		Effort string `json:"reasoningEffort"`
 	} `json:"supportedReasoningEfforts"`
 	Hidden bool `json:"hidden"`
@@ -356,13 +359,37 @@ func (w *Workspace) Models(ctx context.Context, thread string) ([]Model, error) 
 			return nil, err
 		}
 		var res struct {
-			Data       []Model
+			Data []struct {
+				Model
+				ServiceTiers         []struct{ ID string }
+				AdditionalSpeedTiers []string
+				DefaultServiceTier   json.RawMessage
+			}
 			NextCursor string
 		}
 		if err = json.Unmarshal(raw, &res); err != nil {
 			return nil, err
 		}
-		for _, m := range res.Data {
+		for _, entry := range res.Data {
+			m := entry.Model
+			m.Fast, m.DefaultSpeed = nil, ""
+			if entry.ServiceTiers != nil || entry.AdditionalSpeedTiers != nil {
+				fast := false
+				for _, tier := range entry.ServiceTiers {
+					if tier.ID == "priority" || tier.ID == "fast" {
+						fast = true
+					}
+				}
+				for _, tier := range entry.AdditionalSpeedTiers {
+					if tier == "fast" || tier == "priority" {
+						fast = true
+					}
+				}
+				m.Fast = &fast
+			}
+			if string(entry.DefaultServiceTier) != "null" {
+				m.DefaultSpeed = speedOf(entry.DefaultServiceTier)
+			}
 			if !m.Hidden && m.Model != "" && !seen[m.Model] {
 				out = append(out, m)
 				seen[m.Model] = true
@@ -512,7 +539,8 @@ func (w *Workspace) open(ctx context.Context, id string, mode accessMode) (*Sess
 			s.mu.Unlock()
 			raw, e = w.Client.Call(ctx, "thread/resume", M{"threadId": id, "excludeTurns": true})
 			var joined struct {
-				Thread struct {
+				ServiceTier json.RawMessage
+				Thread      struct {
 					ID, Cwd string
 					Status  struct{ Type string }
 				}
@@ -520,6 +548,7 @@ func (w *Workspace) open(ctx context.Context, id string, mode accessMode) (*Sess
 			if e == nil && json.Unmarshal(raw, &joined) == nil && joined.Thread.ID == id && w.allowed(id, joined.Thread.Cwd) {
 				s.mu.Lock()
 				if s.joining {
+					s.seedSpeed(joined.ServiceTier)
 					s.writable = true
 					if !s.activitySeen && joined.Thread.Status.Type != "" {
 						s.running = joined.Thread.Status.Type == "active"
@@ -554,20 +583,34 @@ func (w *Workspace) New(ctx context.Context, a Action) (string, error) {
 	if !w.operations.take("", a.Nonce) {
 		return "", ErrStale
 	}
-	startArgs := M{"cwd": w.Root}
+	start := M{"cwd": w.Root}
 	if a.ApprovalPolicy != "" {
-		startArgs["approvalPolicy"] = a.ApprovalPolicy
+		start["approvalPolicy"] = a.ApprovalPolicy
 	}
-	b, err := w.Client.Call(ctx, "thread/start", startArgs)
+	if a.Speed != "" {
+		tier, err := serviceTier(a.Speed)
+		if err != nil || w.Lab {
+			return "", ErrStale
+		}
+		start["serviceTier"] = tier
+		if a.Model != "" {
+			start["model"] = a.Model
+		}
+	}
+	b, err := w.Client.Call(ctx, "thread/start", start)
 	if err != nil {
 		return "", err
 	}
 	var r struct {
 		ApprovalPolicy string
 		Thread         struct{ ID, Cwd, ApprovalPolicy string }
+		ServiceTier    json.RawMessage
 	}
 	if json.Unmarshal(b, &r) != nil || !w.allowed(r.Thread.ID, r.Thread.Cwd) {
 		return "", errors.New("invalid workspace")
+	}
+	if a.Speed != "" && speedOf(r.ServiceTier) != a.Speed {
+		return "", requestRejection("Codex 未确认所选速度，消息未发送。请检查模型和账号支持情况。")
 	}
 	id := r.Thread.ID
 	s := w.register(id)
@@ -578,6 +621,7 @@ func (w *Workspace) New(ctx context.Context, a Action) (string, error) {
 		policy = r.ApprovalPolicy
 	}
 	s.mu.Lock()
+	s.seedSpeed(r.ServiceTier)
 	s.writable = true
 	s.joining = false
 	s.approvalPolicy = policy

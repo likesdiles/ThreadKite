@@ -131,9 +131,9 @@ const marker = join(dir, 'project', 'proof.txt')
       /printf threadline-once >> proof\.txt/,
     )
   }
-  const send = async (text) => {
+  const send = async (text, action = '发送') => {
     await page.getByLabel('继续对话').fill(text)
-    await button(page, '发送').click()
+    await button(page, action).click()
     await page.getByText(text, { exact: true }).waitFor()
   }
   try {
@@ -206,7 +206,8 @@ const marker = join(dir, 'project', 'proof.txt')
     console.log('interrupted, input restored')
     await send('TL_STEER')
     await button(page, '中断任务').waitFor()
-    await send('TL_SUPPLEMENT')
+    // Waiting for 发送 here would start a fifth turn once the slow response finishes.
+    await send('TL_SUPPLEMENT', '补充')
     await second.getByText('TL_SUPPLEMENT', { exact: true }).waitFor({ timeout: 16000 })
     await page.getByText('TL_LOCAL_REPLY', { exact: true }).waitFor()
     await shot(page, 'final')

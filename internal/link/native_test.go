@@ -274,3 +274,53 @@ func TestNativeSocketAuthAndReplay(t *testing.T) {
 	f.Sender("", false)("done", "demo-thread")
 	denied(c)
 }
+
+func TestDesktopNoticesOnlyOnOptedInOwnerDevice(t *testing.T) {
+	f := new(Feed)
+	d := Device{ID: "me", Role: "owner"}
+	start := readBatch(t, f, d, Batch{})
+	f.DesktopResult("me", "ag-one", "done")
+	f.DesktopResult("them", "ag-two", "failed")
+	f.DesktopResult("me", "ag-three", "running")
+	for _, tc := range []struct {
+		dev             Device
+		supports, grant bool
+		want            int
+	}{
+		{d, true, true, 1}, {d, false, true, 0}, {d, true, false, 0}, {Device{ID: "me", Role: "operator"}, true, true, 0},
+	} {
+		raw, _ := json.Marshal(map[string]any{"epoch": start.Epoch, "antigravity": tc.supports, "immediate": true})
+		value, err := f.Next(t.Context(), tc.dev, "native.wait", raw, func(project string) bool { return tc.grant && project == "desktop:ag-one" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := value.(Batch).Events
+		if len(events) != tc.want || tc.want > 0 && (events[0].Kind != "agDone" || events[0].Thread != "ag-one") {
+			t.Fatalf("unexpected desktop event %v", events)
+		}
+	}
+}
+
+func TestDesktopApprovalsRequireLiveGrant(t *testing.T) {
+	f := new(Feed)
+	d := Device{ID: "me", Role: "owner"}
+	start := readBatch(t, f, d, Batch{})
+	f.DesktopResult("me", "ag-pending", "review")
+	raw, _ := json.Marshal(map[string]any{"epoch": start.Epoch, "antigravity": true, "immediate": true, "latest": true})
+	read := func(live bool) []Event {
+		res, err := f.Wait(t.Context(), d, "native.wait", raw, func(string) bool { return true }, func(project, thread, kind string) bool {
+			return live && project == "desktop:ag-pending" && thread == "ag-pending" && kind == "agApproval"
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(Batch).Events
+	}
+	if len(read(false)) != 0 || len(read(true)) != 1 || read(true)[0].Kind != "agApproval" {
+		t.Fatal("pending replay")
+	}
+	f.DesktopResult("me", "ag-pending", "clear")
+	if got := read(false); len(got) != 1 || got[0].Kind != "clear" {
+		t.Fatal(got)
+	}
+}

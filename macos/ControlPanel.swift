@@ -82,6 +82,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
   private let detail = NSTextField(labelWithString: "")
   private let pair = NSButton()
   private let pause = NSButton()
+  let gravity = NSButton()
   private let diagnostic = NSButton()
   private let more = NSButton()
   private let add = NSButton()
@@ -183,6 +184,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
       pair, "配对手机", #selector(MenuController.pair), 24, 311, 176, symbol: "qrcode", target: owner,
       primary: true)
     button(pause, "暂停手机入口", #selector(MenuController.toggle), 24, 358, 176, target: owner)
+    button(gravity, "Antigravity App…", #selector(MenuController.configureGravity), 24, 402, 176, target: owner)
     button(
       diagnostic, "连接诊断", #selector(MenuController.diagnose), 20, 499, 113, symbol: "stethoscope",
       target: owner)
@@ -239,6 +241,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     pause.isEnabled = cfg != nil
     pair.isEnabled = online
     diagnostic.isEnabled = cfg != nil
+    gravity.isEnabled = cfg != nil
   }
 
   func refreshStartup() {

@@ -275,6 +275,44 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd Upgrade -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
           timeout 600 python3 scripts/android-upgrade.py || { tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Install the pinned Codex CLI for the Windows proxy test
+        run: npm install --global @openai/codex@0.180.0
+      - name: Verify Windows proxy, named pipes, ConPTY, writer locks and migration
+        env:
+          THREADLINE_WINDOWS_PROXY: '1'
+        run: go test -v -count=1 -timeout=120s -run '^TestDesktop' ./cmd/threadline ./internal/antigravity ./internal/workspace ./internal/codex
+      - name: Build and verify the embedded Windows panel
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          npm --prefix web ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          npm --prefix web run build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          npm --prefix web run desktop
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $exe = Join-Path $env:RUNNER_TEMP 'ThreadKite.exe'
+          go build -tags 'webui,desktop,production' -trimpath -ldflags '-s -w -H windowsgui' -o $exe ./cmd/threadline
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $process = Start-Process -FilePath $exe -ArgumentList '-panel-check' -PassThru
+          if (!$process.WaitForExit(45000)) { $process.Kill(); throw 'Desktop check timed out' }
+          if ($process.ExitCode -ne 0) { throw 'WebView2 or desktop bridge check failed' }
   native:
     needs: mac
     runs-on: ${{ matrix.os }}
@@ -305,10 +343,14 @@ jobs:
           $bin = Get-Item test/*windows-amd64/threadline.exe
           $help = & $bin.FullName -h 2>&1
           if ($LASTEXITCODE -ne 0 -or "$help" -notmatch '-resident') { throw 'Launch failed' }
+          $gui = Get-Item test/*windows-amd64/ThreadKite.exe
+          $process = Start-Process -FilePath $gui.FullName -ArgumentList '-panel-check' -PassThru
+          if (!$process.WaitForExit(45000)) { $process.Kill(); throw 'Desktop check timed out' }
+          if ($process.ExitCode -ne 0) { throw 'WebView2 or desktop bridge check failed' }
   publish:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && needs.android.outputs.official == '1'
     environment: github-release
-    needs: [android, mac, compose, emulator, upgrade, native]
+    needs: [android, mac, compose, emulator, upgrade, windows, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write

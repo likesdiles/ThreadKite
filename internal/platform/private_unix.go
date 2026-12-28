@@ -5,6 +5,7 @@ package platform
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
 )
 
@@ -19,3 +20,6 @@ func FileID(_ *os.File, info os.FileInfo) string {
 	st := info.Sys().(*syscall.Stat_t)
 	return fmt.Sprintf("%x-%x", st.Dev, st.Ino)
 }
+
+func MakePrivateDir(path string) error { return os.MkdirAll(path, 0700) }
+func HideConsole(cmd *exec.Cmd)        {}

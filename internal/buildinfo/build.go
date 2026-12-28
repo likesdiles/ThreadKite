@@ -29,3 +29,16 @@ func ReleasePage() string {
 	}
 	return "https://github.com/" + Repository + "/releases/latest"
 }
+
+// AndroidChanges describes the bundled APK, which can outlive a host release.
+// Omit unknown versions instead of showing notes from a different APK.
+func AndroidChanges(version string) string {
+	switch version {
+	case "0.6.1":
+		return "新增 Antigravity 工具审批、任务完成和失败通知。配对链接输入时会隐藏内容。"
+	case "0.6.0":
+		return "改进临时拒绝恢复、待答提醒、智能省电、分块续传与通知诊断。"
+	default:
+		return ""
+	}
+}

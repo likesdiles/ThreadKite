@@ -68,6 +68,7 @@ async function withProjects(
   run: (url: string, finish: () => void, temp: string) => Promise<void>,
   sync = false,
   push = false,
+  speed = false,
 ) {
   const base = resolve('..')
   const temp = realpathSync(mkdtempSync('/tmp/threadline-projects-'))
@@ -112,6 +113,7 @@ async function withProjects(
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     event('response.created', { response: { id, status: 'in_progress', output: [] } })
     const prompt = Buffer.concat(parts).toString()
+    if (speed) writeFileSync(join(temp, 'tier-' + seq), JSON.parse(prompt).service_tier || 'default')
     if (prompt.includes('演示模型失败') && !prompt.includes('恢复任务')) {
       event('response.failed', {
         response: {
@@ -162,9 +164,26 @@ async function withProjects(
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
   const port = (fixture.address() as { port: number }).port
+  let speedConfig = ''
+  if (speed) {
+    const catalog = join(temp, 'models.json')
+    const model = {
+      slug: 'gpt-5', display_name: 'Test', shell_type: 'unified_exec', visibility: 'list',
+      supported_in_api: true, priority: 1, base_instructions: 'Local fixture',
+      supported_reasoning_levels: [], experimental_supported_tools: [], support_verbosity: false,
+      truncation_policy: { mode: 'tokens', limit: 10000 },
+    }
+    writeFileSync(catalog, JSON.stringify({ models: [
+      { ...model, additional_speed_tiers: ['fast'],
+        service_tiers: [{ id: 'priority', name: 'Fast', description: 'Fast' }] },
+      { ...model, slug: 'standard-only', display_name: 'Standard', priority: 2,
+        additional_speed_tiers: [], service_tiers: [] },
+    ] }))
+    speedConfig = 'service_tier = "fast"\nmodel_catalog_json = "' + catalog + '"\n'
+  }
   writeFileSync(
     join(temp, 'config.toml'),
-    'model = "gpt-5"\nmodel_provider = "demo"\n[model_providers.demo]\nname = "isolated"\nbase_url = "http://127.0.0.1:' +
+    speedConfig + 'model = "gpt-5"\nmodel_provider = "demo"\n[model_providers.demo]\nname = "isolated"\nbase_url = "http://127.0.0.1:' +
       port +
       '/v1"\nwire_api = "responses"\n',
   )
@@ -1765,4 +1784,94 @@ test('桌面端全局快捷键支持搜索、新建、工具面板、Esc 关闭�
     await expect(page.locator('h1')).toHaveText('今天要做什么？')
     await expect(draft).toHaveValue('')
   })
+})
+
+test('快速模式在网页和安卓工作台同步，关闭后不继承默认快速档', async ({ page, context }) => {
+  test.setTimeout(50000)
+  await withProjects(async (url, _, temp) => {
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const picker = page.getByRole('combobox', { name: '快速模式' })
+    const open = (tab: typeof page) => tab.getByRole('button', { name: /选择模型/ }).click()
+    const tier = (i: number) => readFileSync(join(temp, 'tier-' + i), 'utf8')
+    await page.goto(url)
+    await button('新建会话').click()
+    await button('项目甲').click()
+    await open(page)
+    await expect(picker).toContainText('跟随 Codex（已开启）')
+    await picker.selectOption('standard')
+    await button('完成').click()
+    await page.getByLabel('继续对话').fill('同步速度测试')
+    await button('发送').click()
+    await expect(page.locator('.reply')).toHaveCount(1)
+    expect(tier(1)).toBe('default')
+    await page.getByLabel('继续对话').fill('保留输入')
+    await open(page)
+    await expect(picker).toHaveValue('standard')
+    const phone = await context.newPage()
+    try {
+      await phone.addInitScript(() => {
+        Object.defineProperty(navigator, 'userAgent', {
+          value: 'Android ThreadlineAndroid/5 ThreadKite/0.6.0',
+        })
+      })
+      await phone.goto(new URL('/', url).href)
+      await phone.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
+        data: 'tl.device:' + localStorage.getItem('tl.device'),
+      })))
+      await phone.locator('.thread-link').filter({ hasText: '同步速度测试' }).first().click()
+      await open(phone)
+      const mobile = phone.getByRole('combobox', { name: '快速模式' })
+      await expect(mobile).toHaveValue('standard')
+      await picker.selectOption('fast')
+      await expect(picker).toHaveValue('fast')
+      await expect(mobile).toHaveValue('fast')
+      await expect(phone.locator('.session-source')).toContainText('已开启')
+      await button('完成').click()
+      await expect(page.getByLabel('继续对话')).toHaveValue('保留输入')
+      await expect(page.locator('.bar .fast-tag')).toBeVisible()
+      await button('发送').click()
+      await expect(page.locator('.reply')).toHaveCount(2)
+      expect(tier(2)).toBe('priority')
+      await expect(mobile).toBeEnabled()
+      await mobile.selectOption('standard')
+      await expect(mobile).toHaveValue('standard')
+      await expect(page.locator('.bar .fast-tag')).toHaveCount(0)
+      await open(page)
+      await expect(picker).toHaveValue('standard')
+      await button('完成').click()
+      await page.getByLabel('继续对话').fill('标准速度')
+      await button('发送').click()
+      await expect(page.locator('.reply')).toHaveCount(3)
+      expect(tier(3)).toBe('default')
+      await page.reload()
+      await page.locator('.thread-link').filter({ hasText: '同步速度测试' }).first().click()
+      await open(page)
+      await expect(picker).toHaveValue('standard')
+      await button('完成').click()
+      await button('会话列表').click()
+      await page.getByLabel('切换项目').filter({ visible: true }).selectOption({ label: '项目甲' })
+      await button('新建会话').click()
+      await open(page)
+      await expect(picker).toContainText('跟随 Codex（已开启）')
+      await picker.selectOption('fast')
+      const model = page.getByRole('combobox', { name: '模型', exact: true })
+      await model.selectOption('standard-only')
+      await expect(picker.locator('option[value="fast"]')).toBeDisabled()
+      await expect(picker).toHaveValue('')
+      await expect(page.getByRole('dialog')).toContainText('已恢复跟随 Codex')
+      await model.selectOption('gpt-5')
+      await expect(page.getByRole('dialog')).not.toContainText('已恢复跟随 Codex')
+      await picker.selectOption('fast')
+      await button('完成').click()
+      await page.getByLabel('继续对话').fill('独立快速会话')
+      await button('发送').click()
+      await expect(page.locator('.reply')).toHaveCount(1)
+      expect(tier(4)).toBe('priority')
+      await expect(page.locator('.bar .fast-tag')).toBeVisible()
+      await expect(mobile).toHaveValue('standard')
+      expect(readFileSync(join(temp, 'config.toml'), 'utf8')).toContain('service_tier = "fast"')
+    } finally {
+      await phone.close()
+    }
+  }, false, false, true)
 })

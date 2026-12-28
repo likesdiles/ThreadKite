@@ -1,6 +1,6 @@
 # ThreadKite
 
-[English](https://github.com/likesdiles/ThreadKite/blob/main/README.en.md) · [参与贡献](https://github.com/likesdiles/ThreadKite/blob/main/CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
+[English](README.en.md) · [参与贡献](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
 
 [![最新正式版](https://img.shields.io/github/v/release/likesdiles/ThreadKite)](https://github.com/likesdiles/ThreadKite/releases/latest)
 [![构建验证](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml)
@@ -55,7 +55,19 @@
 
 左图为官方账号的示例额度，右图为自定义提供方。点击输入框旁的模型名，可分别查看当前会话提供方和电脑默认认证。旧会话可能沿用原提供方。API Key 和中转站的余额请到相应服务查看。
 
+**快速模式**　在网页或安卓端点击输入框旁的模型名，可查看 Codex 报告的快速模式状态。会话可写且空闲时可开启或关闭，从下一轮起生效。新会话也可选择「跟随 Codex」。切换只影响当前会话，电脑端的默认设置保持不变。快速模式可能消耗更多额度，是否可用取决于 Codex 版本、模型和提供方。
+
 **两个地址各有用途。** 模型中转站的地址填在电脑的 Codex 配置里。ThreadKite 自托管中继负责让浏览器或安卓客户端跨网连接电脑，配对时使用它的 HTTPS 站点。两者可独立选择，同一局域网内使用 ThreadKite 也可以继续通过中转站调用模型。请勿把模型密钥、登录文件或中继密钥粘贴进配对框。
+
+## Antigravity App 与 Gemini（源码预览）
+
+在 Windows 控制面板选择「Antigravity」，或在 Mac 控制面板点「Antigravity App…」。选择已配对的机主设备与项目，确认权限后在 Antigravity 的「自动化」启用 ThreadKite。默认关闭，现有配对不会自动获得访问权。也可以只共享一条会话。
+
+Web 和安卓工作台可以发现授权项目中打开或继续的 Gemini 主会话，翻看历史、选择本轮模型、添加文件和图片、查看工具进度和接收完成提醒。附件传到电脑后由 Gemini 按路径读取。切换对话时分别保留草稿，断线后可核对回执。另行授权后可在自动化专属项目新建独立对话，不会挂载所选文件夹。
+
+选择「逐次审批工具、下一步停止」后，可在工具执行前查看参数、同意或拒绝本次调用，也可请求在下一次模型调用前或调用结束时停止当前轮。**该项目从电脑发起的主会话也会等待审批**，正常情况下约 50 秒无人答复会拒绝本次调用。原有授权保持不变。已弹出的原生审批卡和立即中断仍需在电脑处理。
+
+[安装、授权与撤销方法](docs/antigravity.md) · [审批流程和限制](docs/antigravity.md#逐次审批与下一步停止) · [安卓审批卡示例](docs/screens/antigravity-review.png)
 
 ## 可以做什么
 
@@ -70,13 +82,13 @@
 | 预览本地网站 | 选择开发端口，转发网页与 WebSocket，点选元素或圈选截图后放入草稿 |
 | 及时处理任务 | 接收待审批、待回答、任务失败和任务结束通知 |
 | 查看官方额度 | ChatGPT 登录时查看五小时与每周窗口，以及可用的额度提醒 |
-| 保持后台连接 | Windows 登录计划任务、Linux 用户服务、Mac 菜单栏常驻。Mac 可在任务期间防止自动睡眠 |
+| 保持后台连接 | Windows 系统托盘或旧版登录计划任务、Linux 用户服务、Mac 菜单栏常驻。Mac 和 Windows 图形版可在 Codex 任务期间防止自动睡眠 |
 
 ## 下载与平台支持
 
 从 [GitHub Releases](https://github.com/likesdiles/ThreadKite/releases/latest) 下载对应平台安装包和同名 `.sha256`。Android 选 `ThreadKite-android.apk`，Mac 选文件名含 `darwin-arm64` 的压缩包。Windows 和 Linux 按系统架构选择 amd64 或 arm64。下载后在同一目录运行 `shasum -a 256 -c 文件名.sha256`，Windows 使用 PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256` 比对。
 
-[版本记录与回滚](CHANGELOG.md) · [贡献指南](https://github.com/likesdiles/ThreadKite/blob/main/CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
+[版本记录与回滚](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
 
 下表提供 [ThreadKite 0.9.0 和 Android 0.6.0](https://github.com/likesdiles/ThreadKite/releases/tag/v0.9.0) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
 
@@ -96,7 +108,49 @@ Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的�
 
 ## Windows 快速开始
 
-Windows 10 / 11 可以直接作为运行 Codex 的工作电脑，无需 Mac。当前版本使用 Codex CLI 和当前用户的登录计划任务。先在日常使用的 Windows 账号下安装 Codex CLI，确认能完成一次对话。
+Windows 10 / 11 可以独立运行 Codex。先在日常使用的 Windows 账号下安装 Codex CLI，确认能完成一次对话。
+
+### 图形客户端（源码预览）
+
+当前源码包含统一桌面客户端。上方 0.9.0 下载仍是脚本版。开发中的 Android 0.6.1 增加了 Antigravity 审批和任务结果的原生通知。
+
+**下载预览包**。登录 GitHub，在 [Actions](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml) 选择本仓库中已核对提交且检查通过的构建，下载 Artifacts 下的 `release`。解压后选择 `windows-amd64.zip`（x64）或 `windows-arm64.zip` 结尾的文件，核对同名 `.sha256`，再解压该 ZIP。测试包有保留期限，未经 Windows 发行签名。
+
+**直接在 Windows 上构建**。安装 Go 1.26、Node.js 24 和 Microsoft Edge WebView2 运行时，在仓库根目录用普通用户的 PowerShell 逐行运行。每一步成功后再继续。
+
+```powershell
+npm.cmd --prefix web ci --ignore-scripts
+npm.cmd --prefix web run build
+npm.cmd --prefix web run desktop
+go build -tags 'webui,desktop,production' -trimpath -ldflags '-s -w -H windowsgui' -o .local/ThreadKite.exe ./cmd/threadline
+Start-Process .\.local\ThreadKite.exe
+```
+
+以上命令只生成当前架构的桌面程序。也可以在 Mac 或 Linux 上运行 `npm --prefix web ci --ignore-scripts` 和 `make portable`，从 `.local/packages/` 选择对应架构的 Windows ZIP。
+
+1. 使用含 `ThreadKite.exe` 的新版 x64 或 ARM64 包。解压到固定目录，双击 `ThreadKite.exe`。界面需要 Microsoft Edge WebView2 运行时。
+2. 在「共享项目」点「从 Codex 选择」或手动添加本地文件夹。第一个是主项目，其他目录只对机主开放。选择局域网或导入私有站点文件，按需填写开发端口。
+3. 点「保存并启动」或「接管并启动」。已有脚本安装会先提示停用旧计划任务。保持主项目、站点、端口、共享模式和终端权限不变时，可沿用相同配对范围。局域网地址变化可能需要重新配对。
+4. 点「配对手机」。局域网首次使用先导出公开证书并在手机上核对指纹。授权 Gemini 时打开 [Antigravity](docs/antigravity.md)，选择机主设备和已保存项目。
+
+需要跟进新项目时，可勾选「自动同步 Codex 此后新增的本地项目」。开启前已有但未选择的目录仍不共享。自动加入的目录需先固定才能在 Windows 面板配置 Antigravity。长任务可选择「任务防休眠 → 仅接通电源时」，该设置只在已接入的 Codex 任务运行或等待审批时生效。
+
+![Windows 控制面板，展示主项目、附加项目、站点与配对入口](docs/screens/windows-control.png)
+
+在「Codex 与终端」中可分别开启两项功能，默认都关闭。更改任一开关并保存后，需重新扫码配对，原二维码和旧设备不能沿用。若使用 Antigravity，请为新配对的设备重新授权。
+
+- **连接 Codex 共享服务**。保存后点「打开共享 CLI」，在同一服务中接续对话、审批命令或中断当前任务。「打开共享桌面版」适用于支持共享地址的 Microsoft Store 版本，仍在实验阶段。请等原任务结束并自行退出旧窗口。查看面板的「桌面版已连接」状态，独立窗口里的任务无法直接迁移。
+- **允许机主设备使用完整终端**。需要 Windows 10 1809 及以上的 ConPTY 和 Windows PowerShell。用已配对的机主设备在 Web 或 Android 工作台进入项目，点「终端 → 启动本机终端」。命令以当前 Windows 用户身份运行，可访问项目外的文件。结束终端或连续 10 分钟不输入会关闭会话。
+
+![Windows 的 Codex 共享状态、共享 CLI、桌面版与机主 PowerShell 权限](docs/screens/windows-codex.png)
+
+关闭窗口后，客户端保留在系统托盘。选择退出会停止手机入口。详见[迁移与使用说明](docs/resident.md)。
+
+以上截图使用内嵌面板和模拟数据。[Windows x64 自动测试](.github/workflows/release.yml)检查 WebView2 启动、设置迁移、官方 CLI 代理、命名管道、写锁和 PowerShell 交互。ARM64 目前只做交叉构建。Microsoft Store 桌面接续、托盘操作、登录启动、电源策略和真实 Gemini 审批仍需实机验证。
+
+### 0.9.0 已发布版（命令行）
+
+上方 0.9.0 下载仍使用登录计划任务。图形客户端和脚本只选一种方式管理主机。
 
 1. 从[下载表](#下载与平台支持)选择 x64 或 ARM64 的 ZIP 包，核对 SHA-256 后解压。
 2. 在含有 `threadline.exe` 的目录打开 PowerShell，执行以下命令。
@@ -111,7 +165,7 @@ codex --version
 1. 输入允许访问的项目目录。站点文件一栏留空可使用局域网，跨网访问则输入[自托管中继](docs/deploy.md#自托管中继)生成的私有站点文件路径。要预览网页时，填写明确允许的开发端口，例如 `5173,8080`。
 2. 安装器会创建当前用户的计划任务并立即启动服务。局域网首次连接先[核对证书](#局域网使用)，再在浏览器打开输出的邀请链接。安装了安卓客户端也可以粘贴邀请链接配对。
 
-再配对用 `.\install-windows.ps1 pair`，检查 Codex 兼容性用 `.\install-windows.ps1 check`。停止并禁用登录启动用 `stop`，恢复用 `start`。Windows 版启动专用 Codex 服务，无法直接接管其他独立进程中正在运行的任务。
+再配对用 `.\install-windows.ps1 pair`，检查 Codex 兼容性用 `.\install-windows.ps1 check`。停止并禁用登录启动用 `stop`，恢复用 `start`。脚本版默认启动专用 Codex 服务，无法直接接管其他独立进程中正在运行的任务。
 
 ## macOS 和 Linux
 
@@ -339,6 +393,10 @@ Android 0.4.3 新安装默认使用加强提醒。覆盖升级后，在「连接
 
 **网页预览**支持选择本机 HTTP 开发端口，按需转发 `/api` 与 `/ws`。默认五小时到期，可提前撤销。私有预览与访客分享分开授权，公开链接需机主主动创建。持有公开链接的人可访问对应开发服务的接口，请只分享可安全公开的测试环境。
 
+**端口没出现时**，先确认服务可通过电脑上的 `http://127.0.0.1:端口` 访问。Windows 需在电脑端明确填写允许的端口并保存。Mac 和 Linux 自动发现时会核对进程所属用户和工作目录。请用当前账号从共享项目目录或其子目录启动开发服务，再点「刷新端口」。Mac 多项目模式不接受手动 `-ports`。仅把源码放在项目里，服务仍从其他目录启动，端口就不会自动出现。
+
+**端口已列出但页面无法内嵌时**，可在私有预览右上角点「新窗口打开」。网站设置的 `frame-ancestors 'none'` 会阻止网页内嵌。请保留管理后台的保护，避免创建公开链接。
+
 具体格式、权限、文件大小、断点恢复和端口发现条件见[文件传输](docs/deploy.md#文件传输)与[网页预览](docs/deploy.md#网页预览)。
 
 ## 工作原理
@@ -400,7 +458,7 @@ Web 工作台由工作电脑提供。手机通过可信 HTTPS 站点取得页面
 
 ### 电脑需要一直开着吗
 
-需要。Windows、Linux 和 Mac 都要保持登录、联网和唤醒。Windows 的计划任务或 Linux 的用户服务需要保持运行。Mac 上的 ThreadKite 在菜单栏运行。关闭控制窗口会退出界面进程，手机代理仍运行。可开启任务期间防自动睡眠，合盖、手动睡眠和系统强制睡眠仍可能断线。
+需要。Windows、Linux 和 Mac 都要保持登录、联网和唤醒。Windows 的托盘客户端、旧版计划任务或 Linux 的用户服务需要保持运行。Mac 上的 ThreadKite 在菜单栏运行。关闭控制窗口会退出界面进程，手机代理仍运行。可开启任务期间防自动睡眠，合盖、手动睡眠和系统强制睡眠仍可能断线。
 
 ### 项目更新会同步到手机吗
 
@@ -412,7 +470,7 @@ Web 工作台由工作电脑提供。手机通过可信 HTTPS 站点取得页面
 
 ### 升级时如何保留配对
 
-Windows 和 Linux 先使用安装脚本的 `stop` 选项停止服务，保留配置目录，再运行新版安装脚本。Mac 用户退出旧菜单栏应用，运行新 Mac 包的 `Install.command`。安装器会保留旧版备份。Android 使用同签名 APK 覆盖安装。不要清空浏览器站点数据、私有配置目录或中继密钥。详见[升级与运维](docs/deploy.md#运维)。
+Windows 图形版先关闭 Antigravity 中的 ThreadKite 自动化并退出托盘客户端，更新后在同一路径重新启动并恢复自动化。Windows 脚本版和 Linux 先使用安装脚本的 `stop` 选项停止服务，保留配置目录，再运行新版安装脚本。Mac 用户退出旧菜单栏应用，运行新 Mac 包的 `Install.command`。安装器会保留旧版备份。Android 使用同签名 APK 覆盖安装。不要清空浏览器站点数据、私有配置目录或中继密钥。详见[升级与运维](docs/deploy.md#运维)。
 
 ## 开发与构建
 
@@ -483,7 +541,7 @@ docs/          详细手册与验证记录
 | [macOS 接入](docs/native.md) | 共享服务、官方登录、额度、正常重开与恢复 |
 | [部署手册](docs/deploy.md) | 局域网、中继、预览、多电脑、通知和运维 |
 | [Android](docs/android.md) | 安装、升级、系统保存和后台通知 |
-| [Windows / Linux](docs/resident.md) | CLI 常驻、用户服务与 STUN |
+| [Windows / Linux](docs/resident.md) | 图形版、CLI 常驻、用户服务与 STUN |
 | [权限范围](docs/scope.md) | 授权、协议边界与失败处理 |
 | [设计说明](docs/design.md) | 手机交互与布局设计 |
 | [验证记录](docs/verification.md) | 已验证场景、平台和未覆盖条件 |

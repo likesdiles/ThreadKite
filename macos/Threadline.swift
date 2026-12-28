@@ -167,6 +167,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
           + (cfg.relay ? "  ·  自托管" : "  ·  局域网"))
       menu.addItem(.separator())
       if enabled { add("一键启用 Codex 共享…", #selector(openDesktop)) }
+      add("设置 Antigravity App…", #selector(configureGravity))
       add(launchOption, #selector(toggleSharedLaunch))
       if (enabled && sharedLaunch) || launchStatus == .cleanupFailed { add(launchStatus.rawValue) }
       energyMenu(menu)

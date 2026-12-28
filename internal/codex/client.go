@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"threadline/internal/buildinfo"
@@ -47,6 +48,11 @@ func (c *Client) Events() <-chan Message { return c.events }
 func (c *Client) Done() <-chan struct{}  { return c.done }
 func (c *Client) Close()                 { c.ws.Close() }
 func Dial(ctx context.Context, path string) (*Client, error) {
+	if runtime.GOOS == "windows" {
+		if official, e := SharedSocket(); e == nil && path == official {
+			return dialProxy(ctx, path)
+		}
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
