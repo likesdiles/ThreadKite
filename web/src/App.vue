@@ -35,7 +35,14 @@ import {
   Paperclip,
   FileText,
 } from '@lucide/vue'
-import { useThread, userHasMedia, userPromptText, type Item } from './thread'
+import {
+  useThread,
+  userHasMedia,
+  userPromptText,
+  type Approval,
+  type ApprovalPolicy,
+  type Item,
+} from './thread'
 import PromptQueue from './PromptQueue.vue'
 import UsageCard from './UsageCard.vue'
 import ConnectionHealth from './ConnectionHealth.vue'
@@ -87,6 +94,7 @@ const {
   mode,
   model,
   effort,
+  approvalPolicy,
   image,
   files,
   progress,
@@ -109,6 +117,8 @@ const {
   draft,
   notice,
   approval,
+  batchAcceptApprovals,
+  batchDeclineApprovals,
   running,
   interruptedPrompt,
   interruptedHasMedia,
@@ -811,8 +821,45 @@ const approvalTitle = {
   checkpoint: '请亲自确认这条命令',
   stdin: '向运行中的终端写入？',
   network: '允许这次网络访问吗？',
-  permission: '授予本轮临时权限？',
+  permission: '授予权限？',
   input: '回答问题',
+}
+const approvalKindLabel: Record<Approval['type'], string> = {
+  mcp: 'MCP',
+  command: '命令',
+  file: '文件',
+  checkpoint: '确认',
+  stdin: '终端',
+  network: '网络',
+  permission: '权限',
+  input: '问题',
+}
+const policyLabels: Record<Exclude<ApprovalPolicy, ''>, string> = {
+  untrusted: '每次询问',
+  'on-request': '按需审批',
+  'on-failure': '失败时审批',
+  never: '自动批准',
+}
+function policyLabel(policy?: string) {
+  return policy && policy in policyLabels
+    ? policyLabels[policy as Exclude<ApprovalPolicy, ''>]
+    : policy || '默认审批'
+}
+const canAcceptOnce = computed(
+  () =>
+    !!approval.value &&
+    (!approval.value.availableDecisions?.length ||
+      approval.value.availableDecisions.includes('accept')),
+)
+const canAcceptSession = computed(
+  () =>
+    owner.value &&
+    !!approval.value?.availableDecisions?.includes('acceptForSession'),
+)
+function approvalPreview(item: Approval) {
+  const raw = item.target || item.command || item.reason || approvalTitle[item.type]
+  const line = raw.split(/\r?\n/)[0]?.trim() || approvalTitle[item.type]
+  return line.length > 64 ? line.slice(0, 64) + '…' : line
 }
 const listStatus = computed(() => {
   if (!listReady.value && !listError.value && (mode.value !== 'list' || !error.value))
@@ -1134,7 +1181,10 @@ const queueHint = computed(() => {
             </button>
             <div class="caption">
               <span v-if="data.lab">本地演练 · 模型回复由测试服务提供</span>
-              <span v-else>{{ data.external ? '电脑独立窗口 · 只读同步' : data.writable ? '已连接原会话' : '只读会话' }}</span>
+              <span v-else
+                >{{ data.external ? '电脑独立窗口 · 只读同步' : data.writable ? '已连接原会话' : '只读会话'
+                }}<template v-if="data.approvalPolicy"> · 审批模式：{{ policyLabel(data.approvalPolicy) }}</template></span
+              >
             </div>
             <WindowList :key="current" :items="rows" :row-key="(row, i) => row.items[0].id || String(i)"
               :estimate="112" timeline v-slot="{ item: row, index }">
@@ -1438,7 +1488,41 @@ const queueHint = computed(() => {
             </section>
           </template>
           <section v-if="approval && data" class="approval" :key="approval.key">
-            <p v-if="data.approvals.length > 1">共 {{ data.approvals.length }} 项，请逐项处理。</p>
+            <div v-if="data.approvals.length > 1" class="approval-queue">
+              <p class="approval-queue-head">
+                共 {{ data.approvals.length }} 项待处理{{
+                  owner && batchAcceptApprovals.length >= 2
+                    ? `（其中 ${batchAcceptApprovals.length} 项可批量批准）`
+                    : '，请逐项处理。'
+                }}
+              </p>
+              <ul>
+                <li v-for="item in data.approvals" :key="item.key" :class="{ active: item.key === approval.key }">
+                  <span class="approval-badge">{{ approvalKindLabel[item.type] }}</span>
+                  <code>{{ approvalPreview(item) }}</code>
+                </li>
+              </ul>
+              <div
+                v-if="owner && (batchAcceptApprovals.length >= 2 || batchDeclineApprovals.length >= 2)"
+                class="batch-actions"
+              >
+                <button
+                  v-if="batchDeclineApprovals.length >= 2"
+                  :disabled="busy || !online"
+                  @click="act('declineAll')"
+                >
+                  全部拒绝 ({{ batchDeclineApprovals.length }})
+                </button>
+                <button
+                  v-if="batchAcceptApprovals.length >= 2"
+                  class="primary"
+                  :disabled="busy || !online"
+                  @click="act('acceptAll')"
+                >
+                  <Check />全部允许 ({{ batchAcceptApprovals.length }})
+                </button>
+              </div>
+            </div>
             <QuestionSteps
               v-if="asking && approval.questions?.length"
               :key="approval.key"
@@ -1463,7 +1547,9 @@ const queueHint = computed(() => {
                   (approval.type === 'file'
                     ? '请核对每处文件改动。'
                     : approval.type === 'permission'
-                      ? '请检查权限范围，有效期至本轮结束。'
+                      ? canAcceptSession
+                        ? '请检查权限范围，可选择仅本轮或本会话生效。'
+                        : '请检查权限范围，有效期至本轮结束。'
                       : '请核对命令和执行目录。')
                 }}
               </p>
@@ -1474,7 +1560,9 @@ const queueHint = computed(() => {
                     approval.type === 'file'
                       ? 'Diff'
                       : approval.type === 'permission'
-                        ? '本轮权限'
+                        ? canAcceptSession
+                          ? '权限范围'
+                          : '本轮权限'
                         : approval.type === 'network'
                           ? '网络'
                           : 'Shell'
@@ -1493,14 +1581,28 @@ const queueHint = computed(() => {
                   <code>{{ approval.cwd }}</code>
                 </details>
               </div>
-              <div class="actions">
+              <p v-if="!canAcceptOnce && !canAcceptSession" class="session-only-hint">
+                此请求仅支持本会话批准，请由机主设备处理或拒绝。
+              </p>
+              <div class="actions" :class="{ three: canAcceptOnce && canAcceptSession }">
                 <button :disabled="busy || !online" @click="act(approval.alternative)">
-                  {{ approval.alternative === 'cancel' ? '取消本轮' : '拒绝' }}</button><button
+                  {{ approval.alternative === 'cancel' ? '取消本轮' : '拒绝' }}
+                </button>
+                <button
+                  v-if="canAcceptOnce"
                   class="primary"
                   :disabled="busy || !online || !approval.command"
                   @click="act('accept')"
                 >
                   <Check />{{ approval.type === 'permission' ? '允许本轮' : '允许一次' }}
+                </button>
+                <button
+                  v-if="canAcceptSession"
+                  :class="canAcceptOnce ? 'session' : 'primary'"
+                  :disabled="busy || !online || !approval.command"
+                  @click="act('acceptForSession')"
+                >
+                  <Check />{{ approval.type === 'permission' ? '本会话允许' : '本会话均允许' }}
                 </button>
               </div>
             </template>
@@ -1625,6 +1727,22 @@ const queueHint = computed(() => {
               >
                 {{ model || data?.model || '当前模型' }} {{ effort }}<span class="sr-only"> 选择模型</span><ChevronDown />
               </button>
+              <select
+                v-if="owner && !waiting && !(running && hasDraft)"
+                v-model="approvalPolicy"
+                :disabled="running || busy"
+                class="policy-select"
+                aria-label="审批模式"
+                title="审批模式"
+              >
+                <option value="">
+                  {{ data?.approvalPolicy ? `模式：${policyLabel(data.approvalPolicy)}` : '审批：默认' }}
+                </option>
+                <option value="untrusted">每次询问</option>
+                <option value="on-request">按需审批</option>
+                <option value="on-failure">失败时审批</option>
+                <option value="never">自动批准</option>
+              </select>
               <button
                 type="button"
                 v-if="!waiting && running && !hasDraft"
@@ -1705,6 +1823,7 @@ const queueHint = computed(() => {
           <section v-if="data && !creating && !home.lab" class="session-source" aria-label="会话模型来源">
             <div>{{ data.providerLoaded ? '当前会话提供方' : '会话记录的提供方' }}<strong>{{ provider }}</strong></div>
             <div>会话模型<strong>{{ data.model || '未报告' }}</strong></div>
+            <div v-if="data.approvalPolicy">审批模式<strong>{{ policyLabel(data.approvalPolicy) }}</strong></div>
             <small>默认登录变更后，旧会话可能沿用原配置。实际请求地址请在电脑端核对。</small>
           </section>
           <UsageCard

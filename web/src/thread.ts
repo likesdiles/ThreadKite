@@ -60,11 +60,24 @@ export interface Question {
   question: string
   options?: { label: string; description: string }[]
 }
+export type ApprovalPolicy = '' | 'untrusted' | 'on-request' | 'on-failure' | 'never'
+export interface Approval {
+  type: 'input' | 'file' | 'command' | 'stdin' | 'checkpoint' | 'network' | 'permission' | 'mcp'
+  target?: string
+  questions?: Question[]
+  alternative: 'cancel' | 'decline'
+  availableDecisions?: string[]
+  key: string
+  reason: string
+  command: string
+  cwd: string
+}
 interface Thread {
   provider?: string
   providerLoaded?: boolean
   external?: boolean
   resumable?: boolean
+  approvalPolicy?: ApprovalPolicy
   asyncInput?: { key: string; questions: Question[] }
   queueMode?: 'native' | 'local' | 'unavailable'
   queueMore?: boolean
@@ -89,16 +102,7 @@ interface Thread {
     items: Item[]
     error?: { message: string; retrying?: boolean; hint?: string }
   }[]
-  approvals: {
-    type: 'input' | 'file' | 'command' | 'stdin' | 'checkpoint' | 'network' | 'permission' | 'mcp'
-    target?: string
-    questions?: Question[]
-    alternative: 'cancel' | 'decline'
-    key: string
-    reason: string
-    command: string
-    cwd: string
-  }[]
+  approvals: Approval[]
 }
 export type QueueKind = 'remove' | 'edit' | 'first' | 'queueStart'
 type Kind =
@@ -106,6 +110,9 @@ type Kind =
   | 'asyncAnswer'
   | 'send'
   | 'accept'
+  | 'acceptForSession'
+  | 'acceptAll'
+  | 'declineAll'
   | 'cancel'
   | 'decline'
   | 'interrupt'
@@ -192,6 +199,17 @@ export function useThread() {
   const interruptedPrompt = computed(() => userPromptText(interruptedTurnPrompt.value))
   const interruptedHasMedia = computed(() => userHasMedia(interruptedTurnPrompt.value))
   const approval = computed(() => data.value?.approvals?.[0])
+  const batchDeclineApprovals = computed(
+    () =>
+      data.value?.approvals?.filter((item) => item.type !== 'input' && item.type !== 'mcp') || [],
+  )
+  const batchAcceptApprovals = computed(() =>
+    batchDeclineApprovals.value.filter(
+      (item) =>
+        !!item.command &&
+        (!item.availableDecisions?.length || item.availableDecisions.includes('accept')),
+    ),
+  )
   const answers = ref<string[]>([])
   const asyncAnswers = ref<string[]>([])
   watch(
@@ -221,7 +239,8 @@ export function useThread() {
     draft = ref(''),
     image = ref(''),
     model = ref(''),
-    effort = ref('')
+    effort = ref(''),
+    approvalPolicy = ref<ApprovalPolicy>('')
   const busy = ref(false),
     online = ref(false),
     loading = ref(nativeAndroid || linked())
@@ -627,6 +646,7 @@ export function useThread() {
     mode.value = next
     data.value = undefined
     model.value = effort.value = image.value = notice.value = error.value = ''
+    approvalPolicy.value = ''
     draft.value = localStorage.getItem(draftKey()) || ''
     restoreReceipt()
     fileStored.value = false
@@ -811,6 +831,13 @@ export function useThread() {
     )
       return
     if (fresh && kind !== 'send') return
+    if (
+      (kind === 'acceptForSession' || kind === 'acceptAll' || kind === 'declineAll') &&
+      !owner.value
+    )
+      return
+    if (kind === 'acceptAll' && batchAcceptApprovals.value.length < 2) return
+    if (kind === 'declineAll' && batchDeclineApprovals.value.length < 2) return
     if (kind === 'asyncAnswer' && (!data.value?.asyncInput || approval.value || data.value.desktop))
       return
     if (kind === 'queue' && (data.value?.queueMode === 'unavailable' || data.value?.queueFull))
@@ -833,9 +860,19 @@ export function useThread() {
       answers:
         kind === 'answer' ? answers.value : kind === 'asyncAnswer' ? asyncAnswers.value : undefined,
       patch:
-        kind === 'accept' && ['file', 'permission'].includes(approval.value?.type || '')
+        (kind === 'accept' || kind === 'acceptForSession') &&
+        ['file', 'permission'].includes(approval.value?.type || '')
           ? approval.value?.command
           : undefined,
+      batch:
+        kind === 'acceptAll'
+          ? batchAcceptApprovals.value.map((item) => ({
+              key: item.key,
+              patch: ['file', 'permission'].includes(item.type) ? item.command : undefined,
+            }))
+          : kind === 'declineAll'
+            ? batchDeclineApprovals.value.map((item) => ({ key: item.key }))
+            : undefined,
       nonce: crypto.randomUUID(),
       turn: last.value?.id,
       steerOnly: (kind === 'send' || kind === 'asyncAnswer') && running.value,
@@ -846,6 +883,10 @@ export function useThread() {
             text: sendText,
             model: model.value,
             effort: effort.value,
+            approvalPolicy:
+              owner.value && approvalPolicy.value && (fresh || !running.value)
+                ? approvalPolicy.value
+                : undefined,
             image: explicitSend ? '' : image.value,
           }
         : {}),
@@ -882,6 +923,9 @@ export function useThread() {
         answer: '已提交回答',
         asyncAnswer: '已提交回答',
         accept: '已提交单次批准',
+        acceptForSession: '已提交本会话批准',
+        acceptAll: '已批量批准待处理请求',
+        declineAll: '已批量拒绝待处理请求',
         cancel: '已请求取消本轮',
         decline: '已提交拒绝',
         send: '',
@@ -901,6 +945,15 @@ export function useThread() {
       pendingReview = true
       if (e instanceof CodexRejection) {
         if (tracked) dismissReceipt()
+        if (
+          kind === 'send' &&
+          approvalPolicy.value &&
+          /approval.?policy|approvalPolicy/i.test(e.message)
+        ) {
+          approvalPolicy.value = ''
+          notice.value = '当前 Codex 不支持所选审批模式，已恢复默认审批模式。' + e.message
+          return
+        }
         notice.value = 'Codex 未接受本次请求。' + e.message
         return
       }
@@ -997,6 +1050,7 @@ export function useThread() {
     mode,
     model,
     effort,
+    approvalPolicy,
     image,
     files,
     progress,
@@ -1019,6 +1073,8 @@ export function useThread() {
     draft,
     notice,
     approval,
+    batchAcceptApprovals,
+    batchDeclineApprovals,
     running,
     interruptedPrompt,
     interruptedHasMedia,

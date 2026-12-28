@@ -366,6 +366,9 @@ pre {
   gap: 10px;
   margin-top: 17px;
 }
+.actions.three {
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
 .actions button,
 .sync {
   background: var(--soft);
@@ -373,6 +376,10 @@ pre {
   font-weight: 600;
   min-height: 48px;
   border-radius: 15px;
+}
+.actions .session {
+  background: var(--wash);
+  color: var(--link);
 }
 .actions .primary,
 .send {
@@ -382,6 +389,103 @@ pre {
 .actions svg {
   width: 18px;
   stroke-width: 2.2;
+}
+.approval-queue {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+.approval-queue-head {
+  margin: 0 0 6px !important;
+  font-size: 13px !important;
+  font-weight: 600;
+  color: var(--ink) !important;
+}
+.approval-queue ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 92px;
+  overflow-y: auto;
+}
+.approval-queue li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sub);
+  padding: 3px 6px;
+  border-radius: 8px;
+}
+.approval-queue li.active {
+  background: var(--paper);
+  color: var(--ink);
+}
+.approval-queue code {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.approval-badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--link);
+}
+.batch-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.batch-actions button {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 34px;
+  border-radius: 11px;
+}
+.batch-actions .primary {
+  background: var(--indigo);
+  border-color: var(--indigo);
+  color: white;
+}
+.batch-actions svg {
+  width: 15px;
+}
+.session-only-hint {
+  margin: 10px 0 0 !important;
+  font-size: 13px !important;
+  color: var(--sub) !important;
+}
+.policy-select {
+  appearance: none;
+  background: var(--soft)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23667085' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 8px center;
+  color: var(--sub);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 26px 6px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  min-height: 34px;
+  max-width: 152px;
+  cursor: pointer;
+}
+.policy-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .message,
 .readonly {

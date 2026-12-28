@@ -118,6 +118,28 @@ func TestOperatorBoundaries(t *testing.T) {
 	}
 }
 
+func TestOperatorDeniedSessionBatchAndPolicy(t *testing.T) {
+	root := t.TempDir()
+	app := App{Space: &codex.Workspace{Root: root, Control: true}}
+	op := link.Device{ID: "op-1", Role: "operator"}
+	ctx := context.Background()
+	cases := []struct {
+		op   string
+		body string
+	}{
+		{"start", `{"action":{"kind":"send","text":"hi","approvalPolicy":"on-request"}}`},
+		{"action", `{"thread":"t1","action":{"kind":"acceptForSession","key":"k1"}}`},
+		{"action", `{"thread":"t1","action":{"kind":"acceptAll","batch":[{"key":"k1"}]}}`},
+		{"action", `{"thread":"t1","action":{"kind":"declineAll","batch":[{"key":"k1"}]}}`},
+		{"action", `{"thread":"t1","action":{"kind":"send","text":"hi","approvalPolicy":"never"}}`},
+	}
+	for _, tc := range cases {
+		if _, err := app.Process(ctx, op, tc.op, json.RawMessage(tc.body)); !errors.Is(err, link.Denied) {
+			t.Fatalf("%s %s: got %v, want link.Denied", tc.op, tc.body, err)
+		}
+	}
+}
+
 // The owner-only manifest is a local grant, independent of paired collaborator capabilities.
 func TestOwnerProjectCatalog(t *testing.T) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())

@@ -45,24 +45,78 @@ type Turn struct {
 	Items       []Item     `json:"items"`
 }
 type Approval struct {
-	permissions json.RawMessage
-	Target      string     `json:"target,omitempty"`
-	Type        string     `json:"type"`
-	Questions   []Question `json:"questions,omitempty"`
-	item        string
-	Alternative string `json:"alternative"`
-	Key         string `json:"key"`
-	Command     string `json:"command"`
-	Reason      string `json:"reason"`
-	Cwd         string `json:"cwd"`
-	request     json.RawMessage
-	turn        string
+	permissions        json.RawMessage
+	Target             string     `json:"target,omitempty"`
+	Type               string     `json:"type"`
+	Questions          []Question `json:"questions,omitempty"`
+	item               string
+	Alternative        string   `json:"alternative"`
+	AvailableDecisions []string `json:"availableDecisions,omitempty"`
+	Key                string   `json:"key"`
+	Command            string   `json:"command"`
+	Reason             string   `json:"reason"`
+	Cwd                string   `json:"cwd"`
+	request            json.RawMessage
+	turn               string
 }
+
+func (q Approval) supportsDecision(decision string) bool {
+	if len(q.AvailableDecisions) == 0 {
+		return decision == "accept" || decision == q.Alternative
+	}
+	return slices.Contains(q.AvailableDecisions, decision)
+}
+
+func parseAvailableDecisions(raw []any, defaults []string) ([]string, string, bool) {
+	if len(raw) == 0 {
+		alt := "decline"
+		if !slices.Contains(defaults, "decline") && slices.Contains(defaults, "cancel") {
+			alt = "cancel"
+		}
+		return slices.Clone(defaults), alt, true
+	}
+	accept, session, decline, cancel := false, false, false, false
+	for _, v := range raw {
+		switch v {
+		case "accept":
+			accept = true
+		case "acceptForSession":
+			session = true
+		case "decline":
+			decline = true
+		case "cancel":
+			cancel = true
+		}
+	}
+	if (!accept && !session) || (!decline && !cancel) {
+		return nil, "", false
+	}
+	alt := "decline"
+	if !decline && cancel {
+		alt = "cancel"
+	}
+	var decisions []string
+	if accept {
+		decisions = append(decisions, "accept")
+	}
+	if session {
+		decisions = append(decisions, "acceptForSession")
+	}
+	if decline {
+		decisions = append(decisions, "decline")
+	}
+	if cancel {
+		decisions = append(decisions, "cancel")
+	}
+	return decisions, alt, true
+}
+
 type State struct {
 	Provider       string      `json:"provider,omitempty"`
 	ProviderLoaded bool        `json:"providerLoaded,omitempty"`
 	External       bool        `json:"external,omitempty"`
 	Resumable      bool        `json:"resumable,omitempty"`
+	ApprovalPolicy string      `json:"approvalPolicy,omitempty"`
 	AsyncInput     *AsyncInput `json:"asyncInput,omitempty"`
 	QueueMode      string      `json:"queueMode,omitempty"`
 	QueueMore      bool        `json:"queueMore,omitempty"`
@@ -83,23 +137,30 @@ type State struct {
 	Lab            bool        `json:"lab"`
 	Host           string      `json:"host"`
 }
+type BatchApproval struct {
+	Key   string `json:"key"`
+	Patch string `json:"patch,omitempty"`
+}
 type Action struct {
 	// Supplied only by the local bridge after claiming device-bound uploads.
-	LocalImages []string `json:"-"`
-	SteerOnly   bool     `json:"steerOnly"`
-	Answers     []string `json:"answers"`
-	Patch       string   `json:"patch"`
-	Image       string   `json:"image"`
-	Model       string   `json:"model"`
-	Effort      string   `json:"effort"`
-	Kind        string   `json:"kind"`
-	Key         string   `json:"key"`
-	Text        string   `json:"text"`
-	Turn        string   `json:"turn"`
-	Nonce       string   `json:"nonce"`
+	LocalImages    []string        `json:"-"`
+	SteerOnly      bool            `json:"steerOnly"`
+	Answers        []string        `json:"answers"`
+	Patch          string          `json:"patch"`
+	Image          string          `json:"image"`
+	Model          string          `json:"model"`
+	Effort         string          `json:"effort"`
+	ApprovalPolicy string          `json:"approvalPolicy,omitempty"`
+	Batch          []BatchApproval `json:"batch,omitempty"`
+	Kind           string          `json:"kind"`
+	Key            string          `json:"key"`
+	Text           string          `json:"text"`
+	Turn           string          `json:"turn"`
+	Nonce          string          `json:"nonce"`
 }
 type Session struct {
-	lastOutcome   string
+	lastOutcome    string
+	approvalPolicy string
 	issueTurn     string
 	issue         *TurnError
 	async         asyncQuestions
@@ -265,7 +326,11 @@ func (s *Session) observe(ev Message) (notification string) {
 		if (!s.writable && !s.joining) || len(ev.ID) == 0 || p.TurnId == "" || p.ItemId == "" || p.GrantRoot != "" {
 			return
 		}
-		s.approvals[string(ev.ID)] = Approval{Type: "file", Alternative: "decline", Key: RandomKey(), Reason: p.Reason, request: ev.ID, turn: p.TurnId, item: p.ItemId}
+		decisions, alternative, ok := parseAvailableDecisions(p.AvailableDecisions, []string{"accept", "acceptForSession", "decline"})
+		if !ok {
+			return
+		}
+		s.approvals[string(ev.ID)] = Approval{Type: "file", Alternative: alternative, AvailableDecisions: decisions, Key: RandomKey(), Reason: p.Reason, request: ev.ID, turn: p.TurnId, item: p.ItemId}
 	case "mcpServer/elicitation/request":
 		if (!s.writable && !s.joining) || key == "" || key == "null" || p.TurnId == "" {
 			return
@@ -283,7 +348,7 @@ func (s *Session) observe(ev Message) (notification string) {
 		if detail == "" {
 			return
 		}
-		s.approvals[key] = Approval{Type: "permission", Alternative: "decline", Key: RandomKey(), Command: detail, Reason: p.Reason, Cwd: p.Cwd, request: ev.ID, turn: p.TurnId, permissions: p.Permissions}
+		s.approvals[key] = Approval{Type: "permission", Alternative: "decline", AvailableDecisions: []string{"accept", "acceptForSession", "decline"}, Key: RandomKey(), Command: detail, Reason: p.Reason, Cwd: p.Cwd, request: ev.ID, turn: p.TurnId, permissions: p.Permissions}
 	case "item/commandExecution/requestApproval":
 		kind, target := "command", ""
 		switch p.Kind {
@@ -314,28 +379,11 @@ func (s *Session) observe(ev Message) (notification string) {
 		if (!s.writable && !s.joining) || len(ev.ID) == 0 || p.Command == "" || p.TurnId == "" {
 			return
 		}
-		alternative := "decline"
-		if len(p.AvailableDecisions) > 0 {
-			accept, decline, cancel := false, false, false
-			for _, v := range p.AvailableDecisions {
-				if v == "accept" {
-					accept = true
-				}
-				if v == "cancel" {
-					cancel = true
-				}
-				if v == "decline" {
-					decline = true
-				}
-			}
-			if !decline && cancel {
-				alternative = "cancel"
-			}
-			if !accept || (!decline && !cancel) {
-				return
-			}
+		decisions, alternative, ok := parseAvailableDecisions(p.AvailableDecisions, []string{"accept", "decline"})
+		if !ok {
+			return
 		}
-		s.approvals[string(ev.ID)] = Approval{Type: kind, Target: target, Alternative: alternative, Key: RandomKey(), Command: p.Command, Reason: p.Reason, Cwd: p.Cwd, request: ev.ID, turn: p.TurnId}
+		s.approvals[string(ev.ID)] = Approval{Type: kind, Target: target, Alternative: alternative, AvailableDecisions: decisions, Key: RandomKey(), Command: p.Command, Reason: p.Reason, Cwd: p.Cwd, request: ev.ID, turn: p.TurnId}
 	case "serverRequest/resolved":
 		delete(s.approvals, string(p.RequestId))
 		delete(s.desktop, string(p.RequestId))
@@ -382,9 +430,9 @@ func (s *Session) Snapshot(ctx context.Context) (State, error) {
 	}
 	var reply struct {
 		Thread struct {
-			ID, Name, Model, Cwd, ModelProvider string
-			Status                              struct{ Type string }
-			Turns                               []Turn
+			ID, Name, Model, Cwd, ModelProvider, ApprovalPolicy string
+			Status                                              struct{ Type string }
+			Turns                                               []Turn
 		}
 	}
 	if err = json.Unmarshal(b, &reply); err != nil {
@@ -408,7 +456,7 @@ func (s *Session) Snapshot(ctx context.Context) (State, error) {
 		}
 		t.Turns[i].Items = items
 	}
-	d := State{Revision: rev, ID: t.ID, Name: t.Name, Model: t.Model, Project: filepath.Base(t.Cwd), Turns: t.Turns, Host: s.host, Lab: s.lab, Approvals: []Approval{}}
+	d := State{Revision: rev, ID: t.ID, Name: t.Name, Model: t.Model, ApprovalPolicy: t.ApprovalPolicy, Project: filepath.Base(t.Cwd), Turns: t.Turns, Host: s.host, Lab: s.lab, Approvals: []Approval{}}
 	d.source(t.ModelProvider, t.Status.Type)
 	return s.decorate(d)
 }
@@ -428,6 +476,9 @@ func (s *Session) decorate(d State) (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d.Writable = s.writable
+	if d.ApprovalPolicy == "" && s.approvalPolicy != "" {
+		d.ApprovalPolicy = s.approvalPolicy
+	}
 	if len(d.Turns) > 0 {
 		last := &d.Turns[len(d.Turns)-1]
 		if last.ID == s.issueTurn && (last.Status == "inProgress" || last.Status == "failed" && last.Error == nil) {
@@ -506,14 +557,129 @@ func (s *Session) ActFor(ctx context.Context, a Action, actor QueueAccess, activ
 	if !writable || !s.operations.take(s.id, a.Nonce) {
 		return ErrStale
 	}
+	if !actor.Owner && (a.Kind == "acceptForSession" || a.Kind == "acceptAll" || a.Kind == "declineAll" || a.ApprovalPolicy != "") {
+		return ErrStale
+	}
 	switch a.Kind {
 	case "asyncAnswer":
 		return s.answerAsync(ctx, a)
 	case "queue", "remove", "first", "edit", "queueStart":
 		return s.changeQueue(ctx, a, actor, active)
-	case "accept", "decline", "cancel", "answer":
+	case "acceptAll", "declineAll":
+		if len(a.Batch) == 0 {
+			return ErrStale
+		}
+		seen := make(map[string]struct{}, len(a.Batch))
+		for _, entry := range a.Batch {
+			if entry.Key == "" {
+				return ErrStale
+			}
+			if _, dup := seen[entry.Key]; dup {
+				return ErrStale
+			}
+			seen[entry.Key] = struct{}{}
+		}
 		var view State
-		if a.Kind == "accept" {
+		if a.Kind == "acceptAll" {
+			s.mu.Lock()
+			matched := 0
+			for _, q := range s.approvals {
+				if _, ok := seen[q.Key]; ok && q.Type != "input" && q.Type != "mcp" {
+					matched++
+				}
+			}
+			s.mu.Unlock()
+			if matched != len(a.Batch) {
+				return ErrStale
+			}
+			var e error
+			view, e = s.Mobile(ctx)
+			if e != nil {
+				return e
+			}
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if a.Kind == "acceptAll" && (!view.Writable || len(view.Turns) == 0) {
+			return ErrStale
+		}
+		lastTurn := ""
+		if len(view.Turns) > 0 {
+			lastTurn = view.Turns[len(view.Turns)-1].ID
+		}
+		byKey := make(map[string]struct {
+			id string
+			q  Approval
+		}, len(s.approvals))
+		for k, q := range s.approvals {
+			byKey[q.Key] = struct {
+				id string
+				q  Approval
+			}{id: k, q: q}
+		}
+		type planned struct {
+			id       string
+			q        Approval
+			reply    M
+			decision string
+		}
+		plan := make([]planned, 0, len(a.Batch))
+		for _, entry := range a.Batch {
+			found, ok := byKey[entry.Key]
+			if !ok {
+				return ErrStale
+			}
+			q := found.q
+			if q.Type == "input" || q.Type == "mcp" {
+				return ErrStale
+			}
+			if a.Kind == "acceptAll" {
+				if q.turn != lastTurn || !q.supportsDecision("accept") {
+					return ErrStale
+				}
+				if q.Type == "permission" {
+					reply, e := q.permissionReply(Action{Kind: "accept", Patch: entry.Patch})
+					if e != nil {
+						return e
+					}
+					plan = append(plan, planned{id: found.id, q: q, reply: reply})
+					continue
+				}
+				if q.Type == "file" && (entry.Patch == "" || entry.Patch != q.patch(view)) {
+					return ErrStale
+				}
+				plan = append(plan, planned{id: found.id, q: q, decision: "accept"})
+			} else {
+				if q.Type == "permission" {
+					reply, e := q.permissionReply(Action{Kind: "decline"})
+					if e != nil {
+						return e
+					}
+					plan = append(plan, planned{id: found.id, q: q, reply: reply})
+					continue
+				}
+				if q.Alternative != "decline" && q.Alternative != "cancel" {
+					return ErrStale
+				}
+				plan = append(plan, planned{id: found.id, q: q, decision: q.Alternative})
+			}
+		}
+		for _, item := range plan {
+			delete(s.approvals, item.id)
+			var err error
+			if item.reply != nil {
+				err = s.client.reply(item.q.request, item.reply)
+			} else {
+				err = s.client.Decide(item.q.request, item.decision)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	case "accept", "acceptForSession", "decline", "cancel", "answer":
+		var view State
+		if a.Kind == "accept" || a.Kind == "acceptForSession" {
 			s.mu.Lock()
 			pending := false
 			for _, q := range s.approvals {
@@ -556,7 +722,11 @@ func (s *Session) ActFor(ctx context.Context, a Action, actor QueueAccess, activ
 				delete(s.approvals, k)
 				return s.client.reply(q.request, result)
 			}
-			if a.Kind == "accept" && (len(view.Turns) == 0 || view.Turns[len(view.Turns)-1].ID != q.turn || !view.Writable) {
+			approving := a.Kind == "accept" || a.Kind == "acceptForSession"
+			if approving && (len(view.Turns) == 0 || view.Turns[len(view.Turns)-1].ID != q.turn || !view.Writable) {
+				return ErrStale
+			}
+			if approving && !q.supportsDecision(a.Kind) {
 				return ErrStale
 			}
 			if q.Type == "permission" {
@@ -567,10 +737,10 @@ func (s *Session) ActFor(ctx context.Context, a Action, actor QueueAccess, activ
 				delete(s.approvals, k)
 				return s.client.reply(q.request, result)
 			}
-			if a.Kind == "accept" && q.Type == "file" && (a.Patch == "" || a.Patch != q.patch(view)) {
+			if approving && q.Type == "file" && (a.Patch == "" || a.Patch != q.patch(view)) {
 				return ErrStale
 			}
-			if a.Kind == "accept" || a.Kind == q.Alternative {
+			if approving || a.Kind == q.Alternative {
 				delete(s.approvals, k)
 				return s.client.Decide(q.request, a.Kind)
 			}
@@ -626,6 +796,11 @@ func (s *Session) ActFor(ctx context.Context, a Action, actor QueueAccess, activ
 			}
 		}
 		_, err = s.client.Call(ctx, method, args)
+		if err == nil && method == "turn/start" && a.ApprovalPolicy != "" {
+			s.mu.Lock()
+			s.approvalPolicy = a.ApprovalPolicy
+			s.mu.Unlock()
+		}
 		return err
 	}
 	return errors.New("unknown operation")

@@ -554,19 +554,33 @@ func (w *Workspace) New(ctx context.Context, a Action) (string, error) {
 	if !w.operations.take("", a.Nonce) {
 		return "", ErrStale
 	}
-	b, err := w.Client.Call(ctx, "thread/start", M{"cwd": w.Root})
+	startArgs := M{"cwd": w.Root}
+	if a.ApprovalPolicy != "" {
+		startArgs["approvalPolicy"] = a.ApprovalPolicy
+	}
+	b, err := w.Client.Call(ctx, "thread/start", startArgs)
 	if err != nil {
 		return "", err
 	}
-	var r struct{ Thread struct{ ID, Cwd string } }
+	var r struct {
+		ApprovalPolicy string
+		Thread         struct{ ID, Cwd, ApprovalPolicy string }
+	}
 	if json.Unmarshal(b, &r) != nil || !w.allowed(r.Thread.ID, r.Thread.Cwd) {
 		return "", errors.New("invalid workspace")
 	}
 	id := r.Thread.ID
 	s := w.register(id)
+	policy := a.ApprovalPolicy
+	if r.Thread.ApprovalPolicy != "" {
+		policy = r.Thread.ApprovalPolicy
+	} else if r.ApprovalPolicy != "" {
+		policy = r.ApprovalPolicy
+	}
 	s.mu.Lock()
 	s.writable = true
 	s.joining = false
+	s.approvalPolicy = policy
 	s.mu.Unlock()
 	args["threadId"] = id
 	_, err = w.Client.Call(ctx, "turn/start", args)
@@ -583,6 +597,13 @@ func (a Action) options(args M) error {
 	case "":
 	case "none", "minimal", "low", "medium", "high", "xhigh":
 		args["effort"] = a.Effort
+	default:
+		return ErrStale
+	}
+	switch a.ApprovalPolicy {
+	case "":
+	case "untrusted", "on-request", "on-failure", "never":
+		args["approvalPolicy"] = a.ApprovalPolicy
 	default:
 		return ErrStale
 	}
