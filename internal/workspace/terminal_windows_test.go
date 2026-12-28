@@ -39,11 +39,21 @@ func TestDesktopConPTY(t *testing.T) {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		t.Fatalf("missing terminal output %q, last screen %.800q", s, last)
+		// Keep the VT stream on failure to distinguish cursor updates from
+		// missing bytes. This session only runs the fixed commands below.
+		tools.mu.Lock()
+		sh := tools.shells["owner"]
+		tools.mu.Unlock()
+		sh.mu.Lock()
+		raw := sh.buf
+		sh.mu.Unlock()
+		t.Fatalf("missing terminal output %q, raw screen %.2048q", s, raw)
 	}
 	// PowerShell configures the console and its input encoding at startup.
 	// Wait for its first prompt before typing, just like a terminal user.
 	await("PS ")
+	send("Write-Output ('ready-' + (1+1))\n")
+	await("ready-2")
 	send("$tk=40; Write-Output ('中文-' + ($tk+2))\n")
 	await("中文-42")
 	send("Write-Output ('running-' + $tk); Start-Sleep -Seconds 45\n")

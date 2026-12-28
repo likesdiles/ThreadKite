@@ -79,7 +79,10 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 	if e != nil {
 		return nil, e
 	}
-	const initShell = `Remove-Module PSReadLine -ErrorAction SilentlyContinue; [Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)`
+	// The web client sends complete lines. Keep Windows PowerShell from
+	// auto-loading PSReadLine and redrawing the input via cursor movements
+	// that require a local terminal emulator.
+	const initShell = `Remove-Module PSReadLine -ErrorAction SilentlyContinue; function global:PSConsoleHostReadLine { [Console]::ReadLine() }; [Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)`
 	line, e := windows.UTF16PtrFromString(`"` + launcher + `" /d /q /v:off /s /c ""` + shell + `" -NoLogo -NoProfile -NoExit -Command "` + initShell + `" <CONIN$ >CONOUT$ 2>&1"`)
 	if e != nil {
 		return nil, e
