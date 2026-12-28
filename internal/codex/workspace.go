@@ -539,8 +539,9 @@ func (w *Workspace) open(ctx context.Context, id string, mode accessMode) (*Sess
 			s.mu.Unlock()
 			raw, e = w.Client.Call(ctx, "thread/resume", M{"threadId": id, "excludeTurns": true})
 			var joined struct {
-				ServiceTier json.RawMessage
-				Thread      struct {
+				ApprovalPolicy json.RawMessage
+				ServiceTier    json.RawMessage
+				Thread         struct {
 					ID, Cwd string
 					Status  struct{ Type string }
 				}
@@ -549,6 +550,7 @@ func (w *Workspace) open(ctx context.Context, id string, mode accessMode) (*Sess
 				s.mu.Lock()
 				if s.joining {
 					s.seedSpeed(joined.ServiceTier)
+					s.approvalPolicy = reportedPolicy(joined.ApprovalPolicy)
 					s.writable = true
 					if !s.activitySeen && joined.Thread.Status.Type != "" {
 						s.running = joined.Thread.Status.Type == "active"
@@ -594,13 +596,20 @@ func (w *Workspace) New(ctx context.Context, a Action) (string, error) {
 			start["model"] = a.Model
 		}
 	}
+	if a.ApprovalPolicy != "" {
+		start["approvalPolicy"] = a.ApprovalPolicy
+	}
 	b, err := w.Client.Call(ctx, "thread/start", start)
 	if err != nil {
 		return "", err
 	}
 	var r struct {
-		Thread      struct{ ID, Cwd string }
-		ServiceTier json.RawMessage
+		ServiceTier    json.RawMessage
+		ApprovalPolicy json.RawMessage
+		Thread         struct {
+			ID, Cwd        string
+			ApprovalPolicy json.RawMessage
+		}
 	}
 	if json.Unmarshal(b, &r) != nil || !w.allowed(r.Thread.ID, r.Thread.Cwd) {
 		return "", errors.New("invalid workspace")
@@ -610,15 +619,44 @@ func (w *Workspace) New(ctx context.Context, a Action) (string, error) {
 	}
 	id := r.Thread.ID
 	s := w.register(id)
+	policy := a.ApprovalPolicy
+	if current := reportedPolicy(r.Thread.ApprovalPolicy, r.ApprovalPolicy); current != "" {
+		policy = current
+	}
 	s.mu.Lock()
 	s.seedSpeed(r.ServiceTier)
 	s.writable = true
 	s.joining = false
+	s.approvalPolicy = policy
 	s.mu.Unlock()
 	args["threadId"] = id
 	_, err = w.Client.Call(ctx, "turn/start", args)
 	return id, err
 }
+
+// Custom policies can be objects. Preserve the thread and expose only a
+// display label, never the policy contents or a writeable custom option.
+func reportedPolicy(values ...json.RawMessage) string {
+	for _, raw := range values {
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var v string
+		if json.Unmarshal(raw, &v) != nil {
+			return "custom"
+		}
+		switch v {
+		case "":
+			continue
+		case "untrusted", "on-request", "on-failure", "never":
+			return v
+		default:
+			return "custom"
+		}
+	}
+	return ""
+}
+
 func (a Action) options(args M) error {
 	if len(a.Model) > 160 {
 		return ErrStale
@@ -630,6 +668,13 @@ func (a Action) options(args M) error {
 	case "":
 	case "none", "minimal", "low", "medium", "high", "xhigh":
 		args["effort"] = a.Effort
+	default:
+		return ErrStale
+	}
+	switch a.ApprovalPolicy {
+	case "":
+	case "untrusted", "on-request", "on-failure", "never":
+		args["approvalPolicy"] = a.ApprovalPolicy
 	default:
 		return ErrStale
 	}

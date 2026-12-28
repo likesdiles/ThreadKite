@@ -40,6 +40,7 @@ type page struct {
 }
 type threadMetadata struct {
 	ID, Name, Cwd, Model, ModelProvider string
+	ApprovalPolicy                      json.RawMessage
 	Status                              struct{ Type string }
 }
 
@@ -243,7 +244,7 @@ func (s *Session) Mobile(ctx context.Context) (State, error) {
 		}
 		return State{}, err
 	}
-	d := State{ID: s.id, Revision: revision, Name: meta.Name, Model: meta.Model, Project: filepath.Base(meta.Cwd), Host: s.host, Lab: s.lab, Approvals: []Approval{}, Turns: []Turn{}}
+	d := State{ID: s.id, Revision: revision, Name: meta.Name, Model: meta.Model, ApprovalPolicy: reportedPolicy(meta.ApprovalPolicy), Project: filepath.Base(meta.Cwd), Host: s.host, Lab: s.lab, Approvals: []Approval{}, Turns: []Turn{}}
 	d.source(meta.ModelProvider, meta.Status.Type)
 	if len(latest) > 0 {
 		p, err := s.page(ctx, "", mobileItems)
@@ -357,6 +358,15 @@ func (w *Workspace) Timeline(ctx context.Context, id string, after uint64, stamp
 		d.Desktop = 0
 	} else if d.Writable {
 		s.showQueue(ctx, &d, actor)
+	}
+	if !actor.Owner {
+		for i := range d.Approvals {
+			if len(d.Approvals[i].AvailableDecisions) > 0 {
+				d.Approvals[i].AvailableDecisions = slices.DeleteFunc(slices.Clone(d.Approvals[i].AvailableDecisions), func(v string) bool {
+					return v == "acceptForSession"
+				})
+			}
+		}
 	}
 	rev := d.Revision
 	d.Revision = 0

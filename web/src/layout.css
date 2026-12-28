@@ -107,7 +107,9 @@
   outline: none;
 }
 .split .filter:focus-within {
-  border-color: var(--link);
+  border-color: var(--focus-ring-color);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .split .inbox h2 {
   margin: 18px 10px 6px;
@@ -196,6 +198,24 @@
 }
 .split > .surface {
   padding-right: env(safe-area-inset-right);
+  min-width: 0;
+}
+.split .review-drawer {
+  flex: 0 0 clamp(380px, 36vw, 540px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+  overflow: hidden;
+  padding-right: env(safe-area-inset-right);
+}
+.split .workspace-actions button.active {
+  background: var(--wash);
+  color: var(--link);
+}
+.split .workspace-actions button.active svg {
+  color: var(--link);
 }
 .split .conversation .approval {
   max-width: none;

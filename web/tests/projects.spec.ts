@@ -1703,9 +1703,13 @@ test('桌面端全局快捷键支持搜索、新建、工具面板、Esc 关闭�
     await expect(draft).toBeVisible()
 
     await page.keyboard.press(`${mod}+Shift+D`)
-    await expect(toolTitle).toContainText('Git 改动')
+    const drawer = page.getByRole('complementary', { name: 'Git 改动审阅' })
+    await expect(drawer).toBeVisible()
+    await expect(drawer.locator('.drawer-title')).toContainText('Git 改动')
+    await expect(drawer.getByRole('button', { name: '返回' })).toBeFocused()
+    await expect(draft).toBeVisible()
     await page.keyboard.press(`${mod}+Shift+D`)
-    await expect(toolTitle).toHaveCount(0)
+    await expect(drawer).toHaveCount(0)
 
     await page.keyboard.press('Control+Backquote')
     await expect(toolTitle).toContainText('终端')

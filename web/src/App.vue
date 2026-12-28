@@ -36,7 +36,14 @@ import {
   Paperclip,
   FileText,
 } from '@lucide/vue'
-import { useThread, userHasMedia, userPromptText, type Item } from './thread'
+import {
+  useThread,
+  userHasMedia,
+  userPromptText,
+  type Approval,
+  type ApprovalPolicy,
+  type Item,
+} from './thread'
 import PromptQueue from './PromptQueue.vue'
 import UsageCard from './UsageCard.vue'
 import ConnectionHealth from './ConnectionHealth.vue'
@@ -49,6 +56,7 @@ import { sizeLabel, downloadStatus, recentTransfers } from './transfers'
 import TransferCenter from './TransferCenter.vue'
 import Reply from './Reply.vue'
 import Diff from './Diff.vue'
+import DiffReview from './DiffReview.vue'
 import Preview from './Preview.vue'
 import WindowList from './WindowList.vue'
 import Tools from './Tools.vue'
@@ -57,9 +65,21 @@ import Antigravity from './Antigravity.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import InlineImage from './InlineImage.vue'
 import ImageViewer from './ImageViewer.vue'
+import ComposerMenu from './ComposerMenu.vue'
+import {
+  applyFileMention,
+  detectComposerTrigger,
+  filterCommands,
+  parseSlashSubmission,
+  type ComposerCapabilities,
+  type ComposerCommandId,
+  type ComposerMenuItem,
+  type ComposerTrigger,
+} from './composer'
 import AccessibleDialog from './AccessibleDialog.vue'
 import LiveRegion from './LiveRegion.vue'
 import { isImageFile, type Picture } from './pictures'
+import { useFocusRestoration } from './useFocusRestoration'
 const {
   changeProject,
   overview,
@@ -90,6 +110,7 @@ const {
   model,
   effort,
   newSpeed,
+  approvalPolicy,
   image,
   files,
   progress,
@@ -112,6 +133,8 @@ const {
   draft,
   notice,
   approval,
+  batchAcceptApprovals,
+  batchDeclineApprovals,
   running,
   interruptedPrompt,
   interruptedHasMedia,
@@ -125,10 +148,16 @@ if (isDesktopReference(initialDesktop)) {
   watch(desktop, instance => instance?.openNotice(initialDesktop), { once: true, flush: 'post' })
 }
 const hostInputId = useId()
+const workspaceEl = ref<HTMLElement>()
+let sheetTrigger: HTMLElement | null = null
+const panelFocus = useFocusRestoration({
+  fallback: () => document.getElementById('main-content'),
+})
 const picture = ref<Picture>()
 watch([current, () => home.value?.device.id, () => home.value?.projectId], () => {
   picture.value = undefined
   panel.value = ''
+  panelFocus.clear()
 })
 function viewFile(path: string) {
   picture.value = localPicture(path)
@@ -251,16 +280,23 @@ watch([current, waiting], () => {
   away.value = false
 })
 const panel = ref<'' | 'devices' | 'files' | 'git' | 'shell' | 'preview'>('')
+const dockMedia = window.matchMedia('(min-width: 1200px)')
+const canDock = ref(dockMedia.matches)
+const updateDock = () => {
+  canDock.value = dockMedia.matches
+}
+const dockedGit = computed(() => panel.value === 'git' && canDock.value && wide.value)
+const chatHidden = computed(() => !!panel.value && !dockedGit.value)
 function fitEditor() {
   const el = editor.value
-  if (!el || panel.value) return
+  if (!el || chatHidden.value) return
   el.style.height = 'auto'
   // v-show can still be hidden while the return from a tool is committing.
   const height = el.scrollHeight
   if (height) el.style.height = height + 'px'
 }
 function resizeContent() {
-  if (panel.value) return
+  if (chatHidden.value) return
   fitEditor()
   // A resize may arrive before the scroll event for a reader moving up.
   // Measure the new position without forcing the timeline to the bottom.
@@ -270,7 +306,7 @@ watch(
   [draft, editor],
   () => {
     fitEditor()
-    if (editor.value && !panel.value && !away.value && !waiting.value && !archived.value) bottom()
+    if (editor.value && !chatHidden.value && !away.value && !waiting.value && !archived.value) bottom()
   },
   { flush: 'post' },
 )
@@ -340,14 +376,16 @@ function onKeydown(e: KeyboardEvent) {
     }
   }
 }
-watch([wide, panel], () => nextTick(resizeContent))
+watch([wide, panel, dockedGit], () => nextTick(resizeContent))
 onMounted(() => {
   window.addEventListener('resize', resizeContent)
   window.addEventListener('keydown', onKeydown)
+  dockMedia.addEventListener('change', updateDock)
 })
 onUnmounted(() => {
   window.removeEventListener('resize', resizeContent)
   window.removeEventListener('keydown', onKeydown)
+  dockMedia.removeEventListener('change', updateDock)
 })
 const filePicker = ref<HTMLInputElement>()
 const dragging = ref(false)
@@ -359,7 +397,7 @@ const canAttach = computed(
     !busy.value &&
     !waiting.value &&
     !answering.value &&
-    !panel.value &&
+    !chatHidden.value &&
     (mode.value === 'new' || (mode.value === 'chat' && data.value?.writable)),
 )
 const hasDraft = computed(() => !!draft.value.trim() || !!image.value || !!files.value.length)
@@ -399,9 +437,259 @@ watch(canAttach, () => {
   dragging.value = false
 })
 async function submit() {
+  const slash = parseSlashSubmission(draft.value, composerCap.value)
+  if (slash) {
+    await runComposerCommand(slash.id, slash.arg)
+    return
+  }
+  closeComposerMenu(false)
   if (waiting.value) {
     if (await act('queue')) queueOpen.value = false
   } else if (await act('send')) bottom()
+}
+const canSearchFiles = computed(
+  () => !!(owner.value && home.value?.project && !home.value.lab && !overview.value),
+)
+const composerCap = computed<ComposerCapabilities>(() => ({
+  owner: owner.value,
+  project: !!home.value?.project,
+  lab: !!home.value?.lab,
+  overview: overview.value,
+  terminal: !!home.value?.terminal,
+  control: !!home.value?.control,
+  writableChat: mode.value === 'chat' && !!data.value?.writable,
+  running: running.value,
+}))
+const composerTrigger = ref<ComposerTrigger | null>(null)
+const composerDismissed = ref('')
+const fileMatches = ref<string[]>([])
+const fileSearching = ref(false)
+const menuIndex = ref(0)
+let fileSearchTimer: number | undefined
+let fileSearchRequest: AbortController | undefined
+function triggerKey(t: ComposerTrigger) {
+  return `${t.type}:${t.start}:${t.query}`
+}
+function cancelFileSearch() {
+  if (fileSearchTimer !== undefined) {
+    window.clearTimeout(fileSearchTimer)
+    fileSearchTimer = undefined
+  }
+  fileSearchRequest?.abort()
+  fileSearchRequest = undefined
+  fileSearching.value = false
+}
+function closeComposerMenu(dismiss = false) {
+  if (dismiss && composerTrigger.value) {
+    composerDismissed.value = triggerKey(composerTrigger.value)
+  }
+  composerTrigger.value = null
+  fileMatches.value = []
+  cancelFileSearch()
+}
+const menuItems = computed<ComposerMenuItem[]>(() => {
+  const t = composerTrigger.value
+  if (!t) return []
+  if (t.type === 'command') return filterCommands(t.query, t.arg, composerCap.value)
+  return fileMatches.value.map((p) => ({ id: 'file:' + p, label: p, path: p }))
+})
+const menuOpen = computed(() => !!(composerTrigger.value && !busy.value && !panel.value))
+watch(menuItems, (items) => {
+  if (menuIndex.value >= items.length) menuIndex.value = 0
+})
+function scheduleFileSearch(q: string) {
+  cancelFileSearch()
+  if (!canSearchFiles.value) {
+    fileMatches.value = []
+    return
+  }
+  fileSearching.value = true
+  fileSearchTimer = window.setTimeout(async () => {
+    fileSearchTimer = undefined
+    const req = (fileSearchRequest = new AbortController())
+    try {
+      const results = await call<string[]>('files.search', { input: q }, req.signal)
+      if (req.signal.aborted) return
+      fileMatches.value = Array.isArray(results) ? results : []
+    } catch {
+      if (!req.signal.aborted) fileMatches.value = []
+    } finally {
+      if (fileSearchRequest === req) {
+        fileSearchRequest = undefined
+        fileSearching.value = false
+      }
+    }
+  }, 120)
+}
+function updateComposerMenu() {
+  const el = editor.value
+  if (!el || el.selectionStart !== el.selectionEnd) {
+    closeComposerMenu(false)
+    return
+  }
+  const next = detectComposerTrigger(draft.value, el.selectionStart, canSearchFiles.value)
+  if (!next) {
+    composerDismissed.value = ''
+    closeComposerMenu(false)
+    return
+  }
+  const key = triggerKey(next)
+  if (key === composerDismissed.value) {
+    composerTrigger.value = null
+    cancelFileSearch()
+    return
+  }
+  composerDismissed.value = ''
+  const prev = composerTrigger.value
+  const changed = !prev || prev.type !== next.type || prev.query !== next.query
+  composerTrigger.value = next
+  if (changed) menuIndex.value = 0
+  if (next.type === 'file') {
+    if (changed) scheduleFileSearch(next.query)
+  } else {
+    cancelFileSearch()
+  }
+}
+async function runComposerCommand(id: ComposerCommandId, arg = '') {
+  draft.value = ''
+  closeComposerMenu(false)
+  switch (id) {
+    case 'new':
+      startNew()
+      break
+    case 'model':
+      void details(true)
+      break
+    case 'git':
+      full('git')
+      break
+    case 'files':
+      full('files')
+      break
+    case 'shell':
+      full('shell')
+      break
+    case 'preview':
+      full('preview')
+      break
+    case 'rename':
+      if (arg) {
+        editingName.value = arg
+        await rename()
+      } else {
+        await details(false)
+        startRename()
+      }
+      break
+    case 'stop':
+      void act('interrupt')
+      break
+    case 'clear':
+      draft.value = ''
+      await nextTick()
+      editor.value?.focus()
+      break
+  }
+}
+function selectComposerItem(item: ComposerMenuItem) {
+  const active = composerTrigger.value
+  if (item.commandId) {
+    const arg = active?.type === 'command' ? active.arg : ''
+    void runComposerCommand(item.commandId, arg)
+    return
+  }
+  if (item.path && active?.type === 'file') {
+    const applied = applyFileMention(draft.value, active.start, active.end, item.path)
+    draft.value = applied.text
+    closeComposerMenu(false)
+    void nextTick(() => {
+      const el = editor.value
+      if (el) {
+        el.focus()
+        el.setSelectionRange(applied.caret, applied.caret)
+      }
+    })
+  }
+}
+function insertTrigger(char: '@' | '/') {
+  if (char === '@' && !canSearchFiles.value) return
+  if (menuOpen.value && composerTrigger.value?.type === (char === '@' ? 'file' : 'command')) {
+    closeComposerMenu(true)
+    editor.value?.focus()
+    return
+  }
+  composerDismissed.value = ''
+  const el = editor.value
+  if (char === '/') {
+    if (!draft.value.startsWith('/')) draft.value = '/' + draft.value
+    void nextTick(() => {
+      if (el) {
+        el.focus()
+        el.setSelectionRange(1, 1)
+        updateComposerMenu()
+      }
+    })
+    return
+  }
+  const start = el ? el.selectionStart : draft.value.length
+  const end = el ? el.selectionEnd : draft.value.length
+  const before = draft.value.slice(0, start)
+  const prefix = before.length > 0 && !/\s$/.test(before) ? ' @' : '@'
+  const nextPos = start + prefix.length
+  draft.value = before + prefix + draft.value.slice(end)
+  void nextTick(() => {
+    if (el) {
+      el.focus()
+      el.setSelectionRange(nextPos, nextPos)
+      updateComposerMenu()
+    }
+  })
+}
+function onEditorKeydown(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  if (menuOpen.value) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (menuItems.value.length) menuIndex.value = (menuIndex.value + 1) % menuItems.value.length
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (menuItems.value.length)
+        menuIndex.value = (menuIndex.value - 1 + menuItems.value.length) % menuItems.value.length
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closeComposerMenu(true)
+      return
+    }
+    if (e.key === 'Tab' && menuItems.value.length) {
+      e.preventDefault()
+      selectComposerItem(menuItems.value[menuIndex.value] || menuItems.value[0])
+      return
+    }
+    if (e.key === 'Enter') {
+      if (menuItems.value.length) {
+        e.preventDefault()
+        selectComposerItem(menuItems.value[menuIndex.value] || menuItems.value[0])
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && composerTrigger.value?.type === 'command') {
+        e.preventDefault()
+        return
+      }
+    }
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault()
+    void submit()
+  }
+}
+function onEditorKeyup(e: KeyboardEvent) {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+    updateComposerMenu()
+  }
 }
 // Keep the active heading when the sidebar is filtered to another project.
 const activeName = ref('')
@@ -563,8 +851,14 @@ function cancelChecks() {
   showAccount.value = false
   modelsRequest?.abort()
 }
-onUnmounted(cancelChecks)
-watch([current, () => home.value?.device.id, () => home.value?.projectId], cancelChecks)
+// Dialog close events can arrive after focus returns and typing resumes.
+// Only a context change should also discard the new composer suggestions.
+function resetContext() {
+  cancelChecks()
+  closeComposerMenu(false)
+}
+onUnmounted(resetContext)
+watch([current, () => home.value?.device.id, () => home.value?.projectId], resetContext)
 const nativeV5 = /ThreadlineAndroid\/(?:[5-9]|\d{2,})\b/.test(navigator.userAgent)
 const shared = ref(0)
 function onShare(event: Event) {
@@ -717,10 +1011,37 @@ function setHosts(value?: string) {
   }
 }
 function full(p: typeof panel.value) {
+  if (p) {
+    if (!panel.value) {
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      const trigger =
+        sheet.value?.open && active && sheet.value.contains(active) ? sheetTrigger : active
+      panelFocus.capture(trigger)
+    }
+    sheet.value?.close()
+    panel.value = p
+    void panelFocus.focusInto(() =>
+      workspaceEl.value?.querySelector<HTMLElement>(
+        dockedGit.value ? ':scope > .review-drawer' : ':scope > .surface:not(.conversation)',
+      ),
+    )
+    return
+  }
   sheet.value?.close()
-  panel.value = p
+  const wasOpen = !!panel.value
+  panel.value = ''
+  if (wasOpen) void panelFocus.restore()
+}
+function skipToMain() {
+  const main = !chatHidden.value
+    ? document.getElementById('main-content')
+    : workspaceEl.value?.querySelector<HTMLElement>(':scope > .surface:not(.conversation) main')
+  main?.focus()
 }
 async function details(modelSheet = false) {
+  if (!sheet.value?.open && document.activeElement instanceof HTMLElement) {
+    sheetTrigger = document.activeElement
+  }
   cancelChecks()
   creating.value = false
   showModels.value = modelSheet
@@ -779,10 +1100,14 @@ async function retry() {
     refresh()
   }
 }
-function insert(text: string) {
+function insert(text: string, keepDrawer = false) {
   draft.value = [draft.value, text].filter(Boolean).join('\n')
-  panel.value = ''
+  if (!keepDrawer) {
+    panel.value = ''
+    panelFocus.clear()
+  }
   notice.value = '已放入草稿，核对后再发送。'
+  void nextTick(() => editor.value?.focus())
 }
 const canRetry = computed(
   () =>
@@ -874,8 +1199,67 @@ const approvalTitle = {
   checkpoint: '请亲自确认这条命令',
   stdin: '向运行中的终端写入？',
   network: '允许这次网络访问吗？',
-  permission: '授予本轮临时权限？',
+  permission: '授予权限？',
   input: '回答问题',
+}
+const approvalKindLabel: Record<Approval['type'], string> = {
+  mcp: 'MCP',
+  command: '命令',
+  file: '文件',
+  checkpoint: '确认',
+  stdin: '终端',
+  network: '网络',
+  permission: '权限',
+  input: '问题',
+}
+const policyLabels: Record<Exclude<ApprovalPolicy, ''>, string> = {
+  untrusted: '仅信任安全命令',
+  'on-request': '按需审批',
+  'on-failure': '失败时审批',
+  never: '从不询问',
+}
+function policyLabel(policy?: string) {
+  if (policy === 'custom') return '自定义审批'
+  return policy && policy in policyLabels
+    ? policyLabels[policy as Exclude<ApprovalPolicy, ''>]
+    : policy || '默认审批'
+}
+const canAcceptOnce = computed(
+  () =>
+    !!approval.value &&
+    (!approval.value.availableDecisions?.length ||
+      approval.value.availableDecisions.includes('accept')),
+)
+const canAcceptSession = computed(
+  () =>
+    owner.value &&
+    !!approval.value?.availableDecisions?.includes('acceptForSession'),
+)
+const batchDialog = ref<InstanceType<typeof AccessibleDialog>>()
+const reviewedBatch = ref('')
+const batchContents = computed(() =>
+  owner.value && online.value && batchAcceptApprovals.value.length >= 2
+    ? JSON.stringify([current.value, batchAcceptApprovals.value])
+    : '',
+)
+watch(batchContents, (value) => {
+  if (reviewedBatch.value && value !== reviewedBatch.value) batchDialog.value?.close()
+})
+function reviewBatch() {
+  if (!batchContents.value) return
+  reviewedBatch.value = batchContents.value
+  batchDialog.value?.showModal()
+}
+function confirmBatch() {
+  if (!reviewedBatch.value || reviewedBatch.value !== batchContents.value) return
+  batchDialog.value?.close()
+  reviewedBatch.value = ''
+  void act('acceptAll')
+}
+function approvalPreview(item: Approval) {
+  const raw = item.target || item.command || item.reason || approvalTitle[item.type]
+  const line = raw.split(/\r?\n/)[0]?.trim() || approvalTitle[item.type]
+  return line.length > 64 ? line.slice(0, 64) + '…' : line
 }
 const listStatus = computed(() => {
   if (!listReady.value && !listError.value && (mode.value !== 'list' || !error.value))
@@ -906,7 +1290,10 @@ const queueHint = computed(() => {
       <path fill="currentColor" fill-rule="evenodd" d="M22 0 32 11 17.65 23.5 C16.1 28.61 12.35 28.38 8.85 28.12 C5.65 27.88 3 29.2 0 32 V27.1 C3.6 23.57 6.1 23.45 9.55 24.05 C12 24.4 13.95 24.05 14.9 22.1 L9 10.7 Z M17.3 4.95 V8.85 L21.23 11.35 17.3 13.95 V17.85 L26.15 12.45 V10.25 Z" />
     </symbol>
   </svg>
-  <div class="workspace" :class="{ split: wide && home }">
+  <div ref="workspaceEl" class="workspace" :class="{ split: wide && home }">
+    <a v-if="wide && home" href="#main-content" class="skip-link" @click.prevent="skipToMain">
+      跳到主内容
+    </a>
     <main v-if="!home">
       <section class="empty pair">
         <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
@@ -1091,12 +1478,13 @@ const queueHint = computed(() => {
         @insert="insert"
       />
       <Tools
-        v-else-if="panel"
+        v-else-if="panel && !dockedGit"
         :key="panel"
         :panel="panel"
         :home="home"
         @back="full('')"
         @picture="viewFile"
+        @insert="insert"
       />
       <ImageViewer
         v-if="picture"
@@ -1108,7 +1496,7 @@ const queueHint = computed(() => {
         v-if="wide || mode !== 'list'"
         class="surface conversation"
         :class="{ compose: mode === 'new' }"
-        v-show="!panel"
+        v-show="!chatHidden"
         @dragover="drag"
         @dragenter="drag"
         @drop="drop"
@@ -1151,7 +1539,9 @@ const queueHint = computed(() => {
               v-if="home.project && !home.lab"
               aria-label="查看 Git 改动"
               :title="`Git 改动 (${shortcut.git})`"
-              @click="full('git')"
+              :class="{ active: dockedGit }"
+              :aria-pressed="dockedGit"
+              @click="full(panel === 'git' ? '' : 'git')"
             >
               <GitBranch />
             </button>
@@ -1169,7 +1559,7 @@ const queueHint = computed(() => {
           </div>
           <button aria-label="连接详情" title="连接详情" @click="details()"><Ellipsis /></button>
         </header>
-        <main v-if="mode === 'list'" class="welcome">
+        <main v-if="mode === 'list'" id="main-content" tabindex="-1" class="welcome">
           <section>
             <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
             <h1>{{ home.control && home.project ? '今天要做什么？' : '选择会话' }}</h1>
@@ -1193,7 +1583,7 @@ const queueHint = computed(() => {
             <p v-else>从左侧打开要查看的对话</p>
           </section>
         </main>
-        <main v-else ref="history" class="history" @scroll.passive="trackScroll">
+        <main v-else id="main-content" tabindex="-1" ref="history" class="history" @scroll.passive="trackScroll">
           <section v-if="!data" class="empty">
             <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
             <h1>{{ mode === 'new' ? '今天要做什么？' : '正在读取会话' }}</h1>
@@ -1208,7 +1598,10 @@ const queueHint = computed(() => {
             </button>
             <div class="caption">
               <span v-if="data.lab">本地演练 · 模型回复由测试服务提供</span>
-              <span v-else>{{ data.external ? '电脑独立窗口 · 只读同步' : data.writable ? '已连接原会话' : '只读会话' }}</span>
+              <span v-else
+                >{{ data.external ? '电脑独立窗口 · 只读同步' : data.writable ? '已连接原会话' : '只读会话'
+                }}<template v-if="data.approvalPolicy"> · 审批模式：{{ policyLabel(data.approvalPolicy) }}</template></span
+              >
             </div>
             <WindowList :key="current" :items="rows" :row-key="(row, i) => row.items[0].id || String(i)"
               :estimate="112" timeline v-slot="{ item: row, index }">
@@ -1512,7 +1905,41 @@ const queueHint = computed(() => {
             </section>
           </template>
           <section v-if="approval && data" class="approval" :key="approval.key">
-            <p v-if="data.approvals.length > 1">共 {{ data.approvals.length }} 项，请逐项处理。</p>
+            <div v-if="data.approvals.length > 1" class="approval-queue">
+              <p class="approval-queue-head">
+                共 {{ data.approvals.length }} 项待处理{{
+                  owner && batchAcceptApprovals.length >= 2
+                    ? `（其中 ${batchAcceptApprovals.length} 项可批量批准）`
+                    : '，请逐项处理。'
+                }}
+              </p>
+              <ul>
+                <li v-for="item in data.approvals" :key="item.key" :class="{ active: item.key === approval.key }">
+                  <span class="approval-badge">{{ approvalKindLabel[item.type] }}</span>
+                  <code>{{ approvalPreview(item) }}</code>
+                </li>
+              </ul>
+              <div
+                v-if="owner && (batchAcceptApprovals.length >= 2 || batchDeclineApprovals.length >= 2)"
+                class="batch-actions"
+              >
+                <button
+                  v-if="batchDeclineApprovals.length >= 2"
+                  :disabled="busy || !online"
+                  @click="act('declineAll')"
+                >
+                  全部拒绝 ({{ batchDeclineApprovals.length }})
+                </button>
+                <button
+                  v-if="batchAcceptApprovals.length >= 2"
+                  class="primary"
+                  :disabled="busy || !online"
+                  @click="reviewBatch"
+                >
+                  <Check />核对并批准 ({{ batchAcceptApprovals.length }})
+                </button>
+              </div>
+            </div>
             <QuestionSteps
               v-if="asking && approval.questions?.length"
               :key="approval.key"
@@ -1537,7 +1964,9 @@ const queueHint = computed(() => {
                   (approval.type === 'file'
                     ? '请核对每处文件改动。'
                     : approval.type === 'permission'
-                      ? '请检查权限范围，有效期至本轮结束。'
+                      ? canAcceptSession
+                        ? '请检查权限范围，可选择仅本轮或本会话生效。'
+                        : '请检查权限范围，有效期至本轮结束。'
                       : '请核对命令和执行目录。')
                 }}
               </p>
@@ -1548,7 +1977,9 @@ const queueHint = computed(() => {
                     approval.type === 'file'
                       ? 'Diff'
                       : approval.type === 'permission'
-                        ? '本轮权限'
+                        ? canAcceptSession
+                          ? '权限范围'
+                          : '本轮权限'
                         : approval.type === 'network'
                           ? '网络'
                           : 'Shell'
@@ -1567,14 +1998,28 @@ const queueHint = computed(() => {
                   <code>{{ approval.cwd }}</code>
                 </details>
               </div>
-              <div class="actions">
+              <p v-if="!canAcceptOnce && !canAcceptSession" class="session-only-hint">
+                此请求仅支持本会话批准，请由机主设备处理或拒绝。
+              </p>
+              <div class="actions" :class="{ three: canAcceptOnce && canAcceptSession }">
                 <button :disabled="busy || !online" @click="act(approval.alternative)">
-                  {{ approval.alternative === 'cancel' ? '取消本轮' : '拒绝' }}</button><button
+                  {{ approval.alternative === 'cancel' ? '取消本轮' : '拒绝' }}
+                </button>
+                <button
+                  v-if="canAcceptOnce"
                   class="primary"
                   :disabled="busy || !online || !approval.command"
                   @click="act('accept')"
                 >
                   <Check />{{ approval.type === 'permission' ? '允许本轮' : '允许一次' }}
+                </button>
+                <button
+                  v-if="canAcceptSession"
+                  :class="canAcceptOnce ? 'session' : 'primary'"
+                  :disabled="busy || !online || !approval.command"
+                  @click="act('acceptForSession')"
+                >
+                  <Check />{{ approval.type === 'permission' ? '本会话允许' : '本会话均允许' }}
                 </button>
               </div>
             </template>
@@ -1591,6 +2036,16 @@ const queueHint = computed(() => {
               queueOpen ? '收起输入框' : '排队下一条提示词'
             }}
           </button>
+          <ComposerMenu
+            v-if="(data?.writable && !answering && (!waiting || queueOpen)) || mode === 'new'"
+            :open="menuOpen"
+            :mode="composerTrigger?.type === 'file' ? 'file' : 'command'"
+            :items="menuItems"
+            :active-index="menuIndex"
+            :loading="fileSearching"
+            @hover="(i) => (menuIndex = i)"
+            @select="selectComposerItem"
+          />
           <form
             v-if="(data?.writable && !answering && (!waiting || queueOpen)) || mode === 'new'"
             @submit.prevent="submit"
@@ -1658,10 +2113,37 @@ const queueHint = computed(() => {
               "
               aria-label="继续对话"
               @paste="paste"
-              @keydown.meta.enter.prevent="submit"
-              @keydown.ctrl.enter.prevent="submit"
+              @input="updateComposerMenu"
+              @click="updateComposerMenu"
+              @keyup="onEditorKeyup"
+              @keydown="onEditorKeydown"
+              @blur="closeComposerMenu(false)"
             />
             <div class="bar">
+              <button
+                v-if="canSearchFiles && !waiting"
+                type="button"
+                class="composer-trigger"
+                aria-label="引用项目文件"
+                title="引用项目文件 (@)"
+                :disabled="busy"
+                @mousedown.prevent
+                @click="insertTrigger('@')"
+              >
+                @
+              </button>
+              <button
+                v-if="!waiting"
+                type="button"
+                class="composer-trigger"
+                aria-label="快捷命令"
+                title="快捷命令 (/)"
+                :disabled="busy"
+                @mousedown.prevent
+                @click="insertTrigger('/')"
+              >
+                /
+              </button>
               <template v-if="transfer && !waiting">
                 <button
                   type="button"
@@ -1702,6 +2184,22 @@ const queueHint = computed(() => {
                 <span v-if="speed === 'fast'" class="fast-tag">快速</span>
                 <span class="sr-only"> 选择模型</span><ChevronDown />
               </button>
+              <select
+                v-if="owner && !waiting && !(running && hasDraft)"
+                v-model="approvalPolicy"
+                :disabled="running || busy"
+                class="policy-select"
+                aria-label="审批模式"
+                title="审批模式"
+              >
+                <option value="">
+                  {{ data?.approvalPolicy ? `模式：${policyLabel(data.approvalPolicy)}` : '审批：默认' }}
+                </option>
+                <option value="untrusted">仅信任安全命令</option>
+                <option value="on-request">按需审批</option>
+                <option value="on-failure">失败时审批</option>
+                <option value="never">从不询问</option>
+              </select>
               <button
                 type="button"
                 v-if="!waiting && running && !hasDraft"
@@ -1773,6 +2271,38 @@ const queueHint = computed(() => {
           </p>
         </footer>
       </div>
+      <aside v-if="dockedGit" class="review-drawer" aria-label="Git 改动审阅">
+        <DiffReview
+          docked
+          :folder="folder"
+          @back="full('')"
+          @comment="(t) => insert(t, true)"
+        />
+      </aside>
+      <AccessibleDialog
+        ref="batchDialog"
+        title="核对批量审批"
+        section-class="panel batch-review"
+        @close="reviewedBatch = ''"
+      >
+        <template v-if="reviewedBatch">
+          <p class="note">只批准下列请求。临时权限仅本轮有效，不授予会话权限。</p>
+          <div v-for="(item, index) in batchAcceptApprovals" :key="item.key">
+            <strong>{{ index + 1 }} · {{ approvalKindLabel[item.type] }}</strong>
+            <p v-if="item.reason">{{ item.reason }}</p>
+            <code v-if="item.cwd">{{ item.cwd }}</code>
+            <p v-if="item.target">目标地址 · {{ item.target }}</p>
+            <pre>{{ item.command }}</pre>
+          </div>
+          <button
+            class="primary"
+            :disabled="busy || !reviewedBatch || reviewedBatch !== batchContents"
+            @click="confirmBatch"
+          >
+            确认批准这 {{ batchAcceptApprovals.length }} 项
+          </button>
+        </template>
+      </AccessibleDialog>
       <AccessibleDialog
         ref="sheet"
         :title="creating ? '选择新会话的项目' : showModels ? '模型与思考强度' : '连接详情'"
@@ -1783,6 +2313,7 @@ const queueHint = computed(() => {
             <div>{{ data.providerLoaded ? '当前会话提供方' : '会话记录的提供方' }}<strong>{{ provider }}</strong></div>
             <div>会话模型<strong>{{ data.model || '未报告' }}</strong></div>
             <div>快速模式<strong aria-live="polite">{{ speedLabel(data.speed) }}</strong></div>
+            <div v-if="data.approvalPolicy">审批模式<strong>{{ policyLabel(data.approvalPolicy) }}</strong></div>
             <small>默认登录变更后，旧会话可能沿用原配置。实际请求地址请在电脑端核对。</small>
           </section>
           <UsageCard

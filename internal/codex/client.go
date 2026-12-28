@@ -141,8 +141,8 @@ func (c *Client) Call(ctx context.Context, method string, params M) (json.RawMes
 	}
 }
 func (c *Client) Decide(id json.RawMessage, decision string) error {
-	if decision != "accept" && decision != "decline" && decision != "cancel" {
-		return errors.New("invalid one-time decision")
+	if decision != "accept" && decision != "acceptForSession" && decision != "decline" && decision != "cancel" {
+		return errors.New("invalid decision")
 	}
 	return c.send(M{"id": id, "result": M{"decision": decision}})
 }

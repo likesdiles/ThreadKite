@@ -566,8 +566,14 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 	case "thread.restore":
 		return true, space.Restore(ctx, p.Thread)
 	case "start":
+		if !owner && p.Action.ApprovalPolicy != "" {
+			return nil, link.Denied
+		}
 		return space.New(ctx, p.Action)
 	case "action":
+		if !owner && (p.Action.Kind == "acceptForSession" || p.Action.Kind == "acceptAll" || p.Action.Kind == "declineAll" || p.Action.ApprovalPolicy != "") {
+			return nil, link.Denied
+		}
 		s, e := space.Open(ctx, p.Thread)
 		if e != nil {
 			return nil, e
@@ -598,8 +604,14 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 	switch op {
 	case "files":
 		return tools.Files(p.Path)
+	case "files.search":
+		return tools.SearchFiles(ctx, p.Input, 20)
 	case "git":
 		return tools.Git(ctx)
+	case "git.summary":
+		return tools.GitSummary(ctx)
+	case "git.file":
+		return tools.GitFile(ctx, p.Path)
 	case "shell":
 		if p.Mode == "stop" {
 			tools.Close(d.ID)

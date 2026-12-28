@@ -21,6 +21,8 @@ deploy/**
 !web/package.json
 !web/package-lock.json
 !web/tsconfig.json
+!web/tsconfig.core.json
+!web/check-vue.cjs
 !web/vite.config.ts
 !web/public/
 !web/public/**
