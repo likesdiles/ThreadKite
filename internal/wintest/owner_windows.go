@@ -28,16 +28,21 @@ func Run(m *testing.M) int {
 	if err != nil {
 		panic(err)
 	}
-	var old [256]byte
+	// TOKEN_OWNER starts with a pointer and requires native alignment.
+	// Keep the SID and the pointer to it together across stack growth.
+	var old struct {
+		Owner *windows.SID
+		Data  [256]byte
+	}
 	var size uint32
-	if err = windows.GetTokenInformation(token, windows.TokenOwner, &old[0], uint32(len(old)), &size); err != nil {
+	buf := (*byte)(unsafe.Pointer(&old))
+	if err = windows.GetTokenInformation(token, windows.TokenOwner, buf, uint32(unsafe.Sizeof(old)), &size); err != nil {
 		panic(err)
 	}
-	original := *(**windows.SID)(unsafe.Pointer(&old[0]))
-	if original.Equals(user.User.Sid) {
+	if old.Owner.Equals(user.User.Sid) {
 		return m.Run()
 	}
-	if !original.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+	if !old.Owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
 		panic("unexpected runner owner")
 	}
 	owner := user.User.Sid
@@ -46,7 +51,7 @@ func Run(m *testing.M) int {
 	}
 	runtime.KeepAlive(user)
 	defer func() {
-		if err := windows.SetTokenInformation(token, windows.TokenOwner, &old[0], size); err != nil {
+		if err := windows.SetTokenInformation(token, windows.TokenOwner, buf, size); err != nil {
 			panic(err)
 		}
 	}()

@@ -112,7 +112,19 @@ Windows 10 / 11 可以独立运行 Codex。先在日常使用的 Windows 账号�
 
 ### 图形客户端（源码预览）
 
-当前源码包含统一桌面客户端。上方 0.9.0 下载仍是脚本版。要自行构建，请在仓库根目录运行 `npm --prefix web ci --ignore-scripts` 和 `make portable`，从 `.local/packages/` 选择对应架构的 Windows ZIP。开发中的 Android 0.6.1 增加了 Antigravity 审批和任务结果的原生通知。
+当前源码包含统一桌面客户端。上方 0.9.0 下载仍是脚本版。开发中的 Android 0.6.1 增加了 Antigravity 审批和任务结果的原生通知。
+
+**直接在 Windows 上构建**。安装 Go 1.26、Node.js 24 和 Microsoft Edge WebView2 运行时，在仓库根目录用普通用户的 PowerShell 逐行运行。每一步成功后再继续。
+
+```powershell
+npm.cmd --prefix web ci --ignore-scripts
+npm.cmd --prefix web run build
+npm.cmd --prefix web run desktop
+go build -tags 'webui,desktop,production' -trimpath -ldflags '-s -w -H windowsgui' -o .local/ThreadKite.exe ./cmd/threadline
+Start-Process .\.local\ThreadKite.exe
+```
+
+以上命令只生成当前架构的桌面程序。也可以在 Mac 或 Linux 上运行 `npm --prefix web ci --ignore-scripts` 和 `make portable`，从 `.local/packages/` 选择对应架构的 Windows ZIP。
 
 1. 使用含 `ThreadKite.exe` 的新版 x64 或 ARM64 包。解压到固定目录，双击 `ThreadKite.exe`。界面需要 Microsoft Edge WebView2 运行时。
 2. 在「共享项目」点「从 Codex 选择」或手动添加本地文件夹。第一个是主项目，其他目录只对机主开放。选择局域网或导入私有站点文件，按需填写开发端口。
@@ -130,7 +142,9 @@ Windows 10 / 11 可以独立运行 Codex。先在日常使用的 Windows 账号�
 
 ![Windows 的 Codex 共享状态、共享 CLI、桌面版与机主 PowerShell 权限](docs/screens/windows-codex.png)
 
-以上截图使用嵌入页面和模拟的 Windows 接口。x64、ARM64 均可交叉构建，Windows 原生运行和 Google 实际任务仍待验证。关闭窗口会保留系统托盘，退出客户端会停止手机入口。详见[迁移与使用说明](docs/resident.md)。
+关闭窗口后，客户端保留在系统托盘。选择退出会停止手机入口。详见[迁移与使用说明](docs/resident.md)。
+
+以上截图使用内嵌面板和模拟数据。[Windows x64 自动测试](.github/workflows/release.yml)检查 WebView2 启动、设置迁移、官方 CLI 代理、命名管道、写锁和 PowerShell 交互。ARM64 目前只做交叉构建。Microsoft Store 桌面接续、托盘操作、登录启动、电源策略和真实 Gemini 审批仍需实机验证。
 
 ### 0.9.0 已发布版（命令行）
 

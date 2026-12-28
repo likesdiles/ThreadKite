@@ -97,7 +97,19 @@ These desktop builds are previews. The Mac app is ad hoc signed and has no Apple
 
 Install and sign in to Codex CLI under your regular Windows account.
 
-**Desktop client (source preview).** The unified client is available in the source tree. The 0.9.0 downloads above contain the script-based host. To build the new archives, run `npm --prefix web ci --ignore-scripts` and `make portable` from the repository root, then select the Windows ZIP for your CPU in `.local/packages/`. The Android 0.6.1 development build adds native Antigravity approval and result notifications.
+**Desktop client (source preview).** The unified client is available in the source tree. The 0.9.0 downloads above contain the script-based host. The Android 0.6.1 development build adds native Antigravity approval and result notifications.
+
+**Build directly on Windows.** Install Go 1.26, Node.js 24 and Microsoft Edge WebView2 Runtime. Open a regular PowerShell window at the repository root. Run each command after the previous one succeeds.
+
+```powershell
+npm.cmd --prefix web ci --ignore-scripts
+npm.cmd --prefix web run build
+npm.cmd --prefix web run desktop
+go build -tags 'webui,desktop,production' -trimpath -ldflags '-s -w -H windowsgui' -o .local/ThreadKite.exe ./cmd/threadline
+Start-Process .\.local\ThreadKite.exe
+```
+
+These commands build the desktop executable for your CPU. To build ZIP archives on macOS or Linux, run `npm --prefix web ci --ignore-scripts` and `make portable` at the repository root, then choose the Windows ZIP for your CPU in `.local/packages/`.
 
 Extract the new x64 or ARM64 archive to a stable location and open `ThreadKite.exe`. The panel uses Microsoft Edge WebView2. Choose **从 Codex 选择** (Select from Codex) to review local projects from the Codex desktop index or **添加文件夹** (Add folder) for manual selection. Only owner devices see the folders beyond the primary project. Choose LAN or import a private station file and specify any allowed preview ports.
 
@@ -116,7 +128,7 @@ The **Codex 与终端** (Codex and terminal) tab has two independent options. Bo
 
 ![Windows shared Codex service, desktop status and PowerShell permission with sample data](docs/screens/windows-codex.png)
 
-These screenshots use the bundled view with simulated Windows bindings. Both architectures cross-compile. Native Windows operation and live Gemini reviews still need verification.
+These screenshots use the embedded panel with sample data. The [Windows x64 tests](.github/workflows/release.yml) check WebView2 startup, settings migration, the official CLI proxy, named pipes, writer locks and interactive PowerShell. ARM64 is cross-compiled only. Microsoft Store desktop handoff, tray interactions, login startup, power management and live Gemini reviews still need manual verification.
 
 **Published 0.9.0 CLI.** The release linked above uses a per-user scheduled task. Use only one host manager at a time. To use the CLI, extract the ZIP and open PowerShell in the directory containing `threadline.exe`.
 

@@ -27,18 +27,23 @@ func TestDesktopConPTY(t *testing.T) {
 	}
 	await := func(s string) {
 		t.Helper()
+		var last string
 		for range 220 {
 			out, e := tools.Shell("owner", "read", "")
 			if e != nil {
-				t.Fatal("read failed while waiting for", s, e)
+				t.Fatalf("read while waiting for %q: %v, last screen %.800q", s, e, last)
 			}
+			last = out
 			if strings.Contains(out, s) {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		t.Fatal("missing terminal output", s)
+		t.Fatalf("missing terminal output %q, last screen %.800q", s, last)
 	}
+	// PowerShell configures the console and its input encoding at startup.
+	// Wait for its first prompt before typing, just like a terminal user.
+	await("PS ")
 	send("$tk=40; Write-Output ('中文-' + ($tk+2))\n")
 	await("中文-42")
 	send("Write-Output ('running-' + $tk); Start-Sleep -Seconds 45\n")

@@ -33,7 +33,7 @@ Windows 与 Linux 版使用当前登录用户的 Codex CLI、项目和配置。�
 
 完整终端能以当前用户身份执行命令并访问项目外的目录，不经过 Codex 的逐次审批。协作者和只读设备没有此权限。不要以管理员身份启动客户端。只需审批 Codex 任务时无需开启终端。
 
-当前开发包未经 Authenticode 签名。Windows 原生窗口、托盘、桌面连接、登录启动、电源、命名管道和 ConPTY 仍需 Windows 环境实测。
+当前开发包未经 Authenticode 签名。Windows x64 自动测试会启动 WebView2 面板并检查接口通信，另有共享代理、命名管道、配置迁移、写锁和 ConPTY 测试。ARM64 目前只做交叉构建。Microsoft Store 桌面接续、托盘操作、登录启动、电源策略和真实 Gemini 审批仍需实机验证。
 
 ### 命令行版
 
