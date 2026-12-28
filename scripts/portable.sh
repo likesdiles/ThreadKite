@@ -37,17 +37,7 @@ for target in linux-amd64 linux-arm64 windows-amd64 windows-arm64; do
   if [ "$os" = windows ];then
     cp scripts/install-windows.ps1 "$dir/"
     cp "$tmp/WINDOWS_NOTICES.txt" "$dir/THIRD_PARTY_NOTICES.txt"
-    mkdir -p "$dir/docs/screens"
-    cp docs/antigravity.md "$dir/docs/"
-    cp docs/screens/antigravity*.png docs/screens/windows-*.png "$dir/docs/screens/"
-    node --input-type=module - "$dir/docs" <<'NODE'
-import { readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-const docs = process.argv[2]
-for (const [,target] of readFileSync(join(docs, 'antigravity.md'),'utf8').matchAll(/!?\[[^\]]*\]\((screens\/[^)]+)\)/g)) {
-  if (!statSync(join(docs, target)).size) throw Error('Missing screenshot: ' + target)
-}
-NODE
+    node scripts/release-tree.mjs desktop "$dir"
     bin="$dir/threadline.exe"
   else
     cp scripts/install-linux.sh "$dir/"

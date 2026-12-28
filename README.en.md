@@ -44,6 +44,12 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 | A local website needs review | Preview an allowed HTTP port, select an element or mark a screenshot, then review the draft before sending it |
 | Several projects are active | On hosts with multiple projects, filter recent and pinned conversations by project or task status |
 
+### Troubleshoot website previews
+
+If a port is missing, first open `http://127.0.0.1:PORT` on the host. On Windows, enter the allowed port in the host settings and save. On macOS and Linux, automatic discovery checks the process owner and its working directory. Start the development server under your account from the shared project or a subdirectory, then choose **刷新端口** (Refresh ports). A service started elsewhere can be missing even if its source is in the project. Mac multi-project mode does not accept manual `-ports`.
+
+If the port appears but the site blocks embedding with `frame-ancestors 'none'`, try **新窗口打开** (Open in new window) in the private preview. Keep admin pages protected and avoid creating public links to them.
+
 ## Accounts and API gateways
 
 First check that Codex can complete a conversation on the host under the same operating system account that will run ThreadKite.
@@ -98,6 +104,8 @@ These desktop builds are previews. The Mac app is ad hoc signed and has no Apple
 Install and sign in to Codex CLI under your regular Windows account.
 
 **Desktop client (source preview).** The unified client is available in the source tree. The 0.9.0 downloads above contain the script-based host. The Android 0.6.1 development build adds native Antigravity approval and result notifications.
+
+**Download a preview build.** Sign in to GitHub and open [Actions](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml). Choose a successful run for a commit you trust in this repository. Download `release` under Artifacts and extract it. Find the ZIP ending in `windows-amd64.zip` (x64) or `windows-arm64.zip`, verify its matching `.sha256` file, then extract that ZIP. These temporary builds expire and do not carry an Authenticode signature.
 
 **Build directly on Windows.** Install Go 1.26, Node.js 24 and Microsoft Edge WebView2 Runtime. Open a regular PowerShell window at the repository root. Run each command after the previous one succeeds.
 

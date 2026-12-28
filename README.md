@@ -1,6 +1,6 @@
 # ThreadKite
 
-[English](https://github.com/likesdiles/ThreadKite/blob/main/README.en.md) · [参与贡献](https://github.com/likesdiles/ThreadKite/blob/main/CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
+[English](README.en.md) · [参与贡献](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
 
 [![最新正式版](https://img.shields.io/github/v/release/likesdiles/ThreadKite)](https://github.com/likesdiles/ThreadKite/releases/latest)
 [![构建验证](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml)
@@ -88,7 +88,7 @@ Web 和安卓工作台可以发现授权项目中打开或继续的 Gemini 主�
 
 从 [GitHub Releases](https://github.com/likesdiles/ThreadKite/releases/latest) 下载对应平台安装包和同名 `.sha256`。Android 选 `ThreadKite-android.apk`，Mac 选文件名含 `darwin-arm64` 的压缩包。Windows 和 Linux 按系统架构选择 amd64 或 arm64。下载后在同一目录运行 `shasum -a 256 -c 文件名.sha256`，Windows 使用 PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256` 比对。
 
-[版本记录与回滚](CHANGELOG.md) · [贡献指南](https://github.com/likesdiles/ThreadKite/blob/main/CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
+[版本记录与回滚](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
 
 下表提供 [ThreadKite 0.9.0 和 Android 0.6.0](https://github.com/likesdiles/ThreadKite/releases/tag/v0.9.0) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
 
@@ -113,6 +113,8 @@ Windows 10 / 11 可以独立运行 Codex。先在日常使用的 Windows 账号�
 ### 图形客户端（源码预览）
 
 当前源码包含统一桌面客户端。上方 0.9.0 下载仍是脚本版。开发中的 Android 0.6.1 增加了 Antigravity 审批和任务结果的原生通知。
+
+**下载预览包**。登录 GitHub，在 [Actions](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml) 选择本仓库中已核对提交且检查通过的构建，下载 Artifacts 下的 `release`。解压后选择 `windows-amd64.zip`（x64）或 `windows-arm64.zip` 结尾的文件，核对同名 `.sha256`，再解压该 ZIP。测试包有保留期限，未经 Windows 发行签名。
 
 **直接在 Windows 上构建**。安装 Go 1.26、Node.js 24 和 Microsoft Edge WebView2 运行时，在仓库根目录用普通用户的 PowerShell 逐行运行。每一步成功后再继续。
 
@@ -390,6 +392,10 @@ Android 0.4.3 新安装默认使用加强提醒。覆盖升级后，在「连接
 **图片**在滚动接近时读取预览，远离时释放。点图读取原件，可放大或保存。图片最大 12 MiB，预览像素存在上限。外站图片不会自动抓取。Mermaid 在本地绘制，可直接在对话中查看。
 
 **网页预览**支持选择本机 HTTP 开发端口，按需转发 `/api` 与 `/ws`。默认五小时到期，可提前撤销。私有预览与访客分享分开授权，公开链接需机主主动创建。持有公开链接的人可访问对应开发服务的接口，请只分享可安全公开的测试环境。
+
+**端口没出现时**，先确认服务可通过电脑上的 `http://127.0.0.1:端口` 访问。Windows 需在电脑端明确填写允许的端口并保存。Mac 和 Linux 自动发现时会核对进程所属用户和工作目录。请用当前账号从共享项目目录或其子目录启动开发服务，再点「刷新端口」。Mac 多项目模式不接受手动 `-ports`。仅把源码放在项目里，服务仍从其他目录启动，端口就不会自动出现。
+
+**端口已列出但页面无法内嵌时**，可在私有预览右上角点「新窗口打开」。网站设置的 `frame-ancestors 'none'` 会阻止网页内嵌。请保留管理后台的保护，避免创建公开链接。
 
 具体格式、权限、文件大小、断点恢复和端口发现条件见[文件传输](docs/deploy.md#文件传输)与[网页预览](docs/deploy.md#网页预览)。
 
