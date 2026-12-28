@@ -5,6 +5,7 @@
 .github/pull_request_template.md
 .github/workflows/release.yml
 .gitignore
+AGENTS.md
 CHANGELOG.md
 CONTRIBUTING.en.md
 CONTRIBUTING.md
@@ -383,6 +384,7 @@ scripts/verify-release.sh
 scripts/verify-workers.sh
 scripts/windows-icons.sh
 web/assets.go
+web/check-vue.cjs
 web/desktop/App.vue
 web/desktop/font.css
 web/desktop/index.html
@@ -410,6 +412,7 @@ web/src/AccessibleDialog.vue
 web/src/Antigravity.vue
 web/src/App.vue
 web/src/Attachment.vue
+web/src/ComposerMenu.vue
 web/src/ConnectionHealth.vue
 web/src/Diagram.vue
 web/src/Diff.vue
@@ -436,6 +439,7 @@ web/src/UsageCard.vue
 web/src/WindowList.vue
 web/src/androidSave.ts
 web/src/api.ts
+web/src/composer.ts
 web/src/diagram.worker.ts
 web/src/diagrams.ts
 web/src/direct.ts
@@ -448,9 +452,12 @@ web/src/screenshot.ts
 web/src/style.css
 web/src/thread.ts
 web/src/transfers.ts
+web/src/useFocusRestoration.ts
 web/static.go
 web/tests/a11y.spec.ts
 web/tests/antigravity.spec.ts
+web/tests/composer.spec.ts
+web/tests/composer_fixture.go
 web/tests/desktop.spec.ts
 web/tests/git-review.spec.ts
 web/tests/handoff.spec.ts
@@ -467,6 +474,7 @@ web/tests/projects.spec.ts
 web/tests/seed_image.go
 web/tests/usage.spec.ts
 web/tests/usage_fixture.go
+web/tsconfig.core.json
 web/tsconfig.json
 web/vite.config.ts
 web/vite.desktop.ts

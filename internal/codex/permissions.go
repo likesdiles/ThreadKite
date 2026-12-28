@@ -97,9 +97,12 @@ func (q Approval) permissionReply(a Action) (M, error) {
 	switch a.Kind {
 	case "decline":
 		return result, nil
-	case "accept":
+	case "accept", "acceptForSession":
 		if q.Command == "" || a.Patch != q.Command || permissionDetails(q.permissions, q.Cwd) != q.Command {
 			return nil, ErrStale
+		}
+		if a.Kind == "acceptForSession" {
+			result["scope"] = "session"
 		}
 		result["permissions"] = q.permissions
 		return result, nil

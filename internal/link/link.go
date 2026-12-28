@@ -62,6 +62,14 @@ func Open(path, scope string) (*Store, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
+	if path != ":memory:" {
+		// The same database stores revocations and consumed requests. Keep
+		// committed writes durable even across power loss.
+		if _, e = db.Exec(`PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	_, e = db.Exec(`PRAGMA busy_timeout=4000;
  CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,scope TEXT,user TEXT,role TEXT,name TEXT,secret TEXT,issued INTEGER,invite INTEGER,push TEXT DEFAULT '');
  CREATE TABLE IF NOT EXISTS membership(device TEXT PRIMARY KEY,member TEXT NOT NULL);
@@ -111,7 +119,13 @@ func Open(path, scope string) (*Store, error) {
 	}
 	return &Store{db, scope}, nil
 }
-func (s *Store) Close() { s.db.Close() }
+func (s *Store) Close() {
+	if s == nil || s.db == nil {
+		return
+	}
+	_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	s.db.Close()
+}
 
 // A browser origin must not be handed to a different preview after restart,
 // even when the operator changes the authorized project or resets pairings.
@@ -237,7 +251,7 @@ func (s *Store) serve(ctx context.Context, id string, wire []byte, fn Process) (
 		}
 		value, e = s.claim(d, p.Name)
 	} else {
-		if q.Op == "claim" || !s.alive(d.ID) {
+		if q.Op == "claim" || invite != 0 || !s.alive(d.ID) {
 			return nil, Denied
 		}
 		value, e = fn(ctx, d, q.Op, q.Body)

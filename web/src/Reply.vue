@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, h, type VNodeChild } from 'vue'
-import MarkdownIt from 'markdown-it'
-import type Token from 'markdown-it/lib/token.mjs'
+import MarkdownIt, { type Token } from 'markdown-it'
 import { Check, Copy } from '@lucide/vue'
 import InlineImage from './InlineImage.vue'
 import { imagePath, localPath, type Picture } from './pictures'
@@ -50,6 +49,11 @@ const tokens = computed(() => {
   }
 })
 
+function linkAttribute(token: Token, name: 'src' | 'href') {
+  const value = token.attrGet(name)
+  return typeof value === 'string' ? value : null
+}
+
 function snippet(token: Token) {
   const language = token.info.trim().split(/\s+/)[0]?.slice(0, 32) || '代码'
   const text = token.content.replace(/\n$/, '')
@@ -86,7 +90,7 @@ function renderTokens(list: Token[], task = false): VNodeChild[] {
         const children = group(t.tag === 'li' || (inList && t.tag === 'p'))
         if (t.hidden) result.push(...children)
         else if (t.tag === 'a') {
-          const raw = t.attrGet('href')
+          const raw = linkAttribute(t, 'href')
           const path = props.allowImages && imagePath(raw)
           if (path) {
             result.push(imageLink(path, children.filter((c) => typeof c === 'string').join('')))
@@ -149,7 +153,7 @@ function renderTokens(list: Token[], task = false): VNodeChild[] {
           result.push(h('hr'))
           break
         case 'image': {
-          const path = props.allowImages && imagePath(t.attrGet('src'))
+          const path = props.allowImages && imagePath(linkAttribute(t, 'src'))
           result.push(
             path
               ? imageLink(path, t.content)
@@ -185,7 +189,7 @@ function promptImages() {
   for (const block of tokens.value) {
     for (const token of block.children || []) {
       if (token.type !== 'image' && token.type !== 'link_open') continue
-      const path = imagePath(token.attrGet(token.type === 'image' ? 'src' : 'href'))
+      const path = imagePath(linkAttribute(token, token.type === 'image' ? 'src' : 'href'))
       if (path) paths.add(path)
     }
   }

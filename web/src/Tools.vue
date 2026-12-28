@@ -249,7 +249,7 @@ onUnmounted(() => {
         }}<small v-if="panel !== 'devices'">{{ home.folder }}</small></h1
       ><span class="spacer" />
     </header>
-    <main class="panel">
+    <main tabindex="-1" class="panel">
       <p role="status" v-if="msg">{{ msg }}</p>
       <UpgradeSite v-if="msg === upgradeHelp" />
       <template v-if="panel === 'devices'">

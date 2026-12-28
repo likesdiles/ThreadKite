@@ -217,7 +217,7 @@ function onFrameLoad() {
         </button>
       </footer>
     </template>
-    <main v-else class="panel">
+    <main v-else tabindex="-1" class="panel">
       <h2>开发服务</h2>
       <template v-if="ports.length">
         <label

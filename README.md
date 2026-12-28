@@ -84,6 +84,12 @@ Web 和安卓工作台可以发现授权项目中打开或继续的 Gemini 主�
 | 查看官方额度 | ChatGPT 登录时查看五小时与每周窗口，以及可用的额度提醒 |
 | 保持后台连接 | Windows 系统托盘或旧版登录计划任务、Linux 用户服务、Mac 菜单栏常驻。Mac 和 Windows 图形版可在 Codex 任务期间防止自动睡眠 |
 
+### Web 与安卓工作台的源码预览
+
+- 在输入框键入 `@` 搜索项目文件，选中后将路径写入草稿。输入 `/` 查看当前设备能用的命令。机主可用 `/git` 审阅差异，点击行号把评论插入草稿，核对后再发送。
+- 机主可在发送新一轮消息时选择 Codex 审批模式。保留默认选项会沿用会话设置。「从不询问」不会扩展沙箱权限，无法执行的操作可能直接失败。
+- 支持会话授权的请求可由机主选择「本会话允许」。批量批准前可逐项核对完整内容，确认后仅批准列出的请求，临时权限仅本轮生效。问题和 MCP 表单仍需单独回答。
+
 ## 下载与平台支持
 
 从 [GitHub Releases](https://github.com/likesdiles/ThreadKite/releases/latest) 下载对应平台安装包和同名 `.sha256`。Android 选 `ThreadKite-android.apk`，Mac 选文件名含 `darwin-arm64` 的压缩包。Windows 和 Linux 按系统架构选择 amd64 或 arm64。下载后在同一目录运行 `shasum -a 256 -c 文件名.sha256`，Windows 使用 PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256` 比对。

@@ -44,6 +44,12 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 | A local website needs review | Preview an allowed HTTP port, select an element or mark a screenshot, then review the draft before sending it |
 | Several projects are active | On hosts with multiple projects, filter recent and pinned conversations by project or task status |
 
+### Web and Android workspace features in the source preview
+
+- Type `@` to search project files and insert a path into the draft. Type `/` to list commands available to your device. Owners can open `/git`, select a line in a diff and add a comment to the draft for review before sending.
+- Owners can select a Codex approval policy when starting a turn. Leave the selector unchanged to inherit the session policy. **Never ask** leaves sandbox restrictions in place, so blocked operations may fail.
+- Owners can grant session access for supported requests. Batch review shows the full commands and changes before confirmation. It approves only the listed requests and grants temporary permissions for the current turn. Questions and MCP forms still require individual answers.
+
 ### Troubleshoot website previews
 
 If a port is missing, first open `http://127.0.0.1:PORT` on the host. On Windows, enter the allowed port in the host settings and save. On macOS and Linux, automatic discovery checks the process owner and its working directory. Start the development server under your account from the shared project or a subdirectory, then choose **刷新端口** (Refresh ports). A service started elsewhere can be missing even if its source is in the project. Mac multi-project mode does not accept manual `-ports`.

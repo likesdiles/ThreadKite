@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,11 +22,23 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	maxIndexedFiles = 5000
+	maxSearchLimit  = 20
+	fileCacheTTL    = 10 * time.Second
+	fileWalkTimeout = 2 * time.Second
+)
+
+var errWalkStop = errors.New("walk stop")
+
 type Tools struct {
-	Root     string
-	Terminal bool
-	mu       sync.Mutex
-	shells   map[string]*shell
+	Root          string
+	Terminal      bool
+	mu            sync.Mutex
+	shells        map[string]*shell
+	fileCache     []string
+	fileCacheAt   time.Time
+	fileCacheRoot string
 }
 
 var invalid = errors.New("unavailable")
@@ -109,6 +123,168 @@ func (t *Tools) Files(path string) (any, error) {
 	}
 	return string(data), nil
 }
+
+func (t *Tools) indexFiles(ctx context.Context) ([]string, error) {
+	if t.Root == "" {
+		return nil, invalid
+	}
+	t.mu.Lock()
+	if t.fileCacheRoot == t.Root && !t.fileCacheAt.IsZero() && time.Since(t.fileCacheAt) < fileCacheTTL {
+		cached := t.fileCache
+		t.mu.Unlock()
+		return cached, nil
+	}
+	t.mu.Unlock()
+
+	rootDir := t.Root
+	if eval, err := filepath.EvalSymlinks(t.Root); err == nil {
+		rootDir = eval
+	}
+	walkCtx, cancel := context.WithTimeout(ctx, fileWalkTimeout)
+	defer cancel()
+
+	files := make([]string, 0, 256)
+	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if p == rootDir {
+				return walkErr
+			}
+			return nil
+		}
+		if p == rootDir {
+			return nil
+		}
+		if walkCtx.Err() != nil {
+			return errWalkStop
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		name := d.Name()
+		if !safe(name) || (d.IsDir() && strings.EqualFold(name, "__pycache__")) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(rootDir, p)
+		if relErr != nil {
+			return nil
+		}
+		files = append(files, filepath.ToSlash(rel))
+		if len(files) >= maxIndexedFiles {
+			return errWalkStop
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errWalkStop) {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	t.mu.Lock()
+	t.fileCache = files
+	t.fileCacheAt = time.Now()
+	t.fileCacheRoot = t.Root
+	t.mu.Unlock()
+	return files, nil
+}
+
+func isSubsequence(needle, haystack string) bool {
+	if needle == "" {
+		return true
+	}
+	ni := 0
+	for i := 0; i < len(haystack) && ni < len(needle); i++ {
+		if haystack[i] == needle[ni] {
+			ni++
+		}
+	}
+	return ni == len(needle)
+}
+
+func fileMatchRank(p, query string) (int, bool) {
+	lower := strings.ToLower(p)
+	base := path.Base(lower)
+	switch {
+	case lower == query:
+		return 0, true
+	case base == query:
+		return 1, true
+	case strings.HasPrefix(base, query):
+		return 2, true
+	case strings.HasPrefix(lower, query):
+		return 3, true
+	case strings.Contains(base, query):
+		return 4, true
+	case strings.Contains(lower, query):
+		return 5, true
+	case isSubsequence(query, lower):
+		return 6, true
+	default:
+		return 0, false
+	}
+}
+
+func (t *Tools) SearchFiles(ctx context.Context, query string, limit int) ([]string, error) {
+	if limit <= 0 || limit > maxSearchLimit {
+		limit = maxSearchLimit
+	}
+	files, err := t.indexFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := strings.TrimSpace(strings.ToLower(query))
+	if len(q) > 256 {
+		q = q[:256]
+	}
+	if q == "" {
+		if len(files) > limit {
+			out := make([]string, limit)
+			copy(out, files[:limit])
+			return out, nil
+		}
+		out := make([]string, len(files))
+		copy(out, files)
+		return out, nil
+	}
+	type scored struct {
+		path string
+		rank int
+	}
+	matches := make([]scored, 0, min(len(files), limit*2))
+	for _, f := range files {
+		if rank, ok := fileMatchRank(f, q); ok {
+			matches = append(matches, scored{path: f, rank: rank})
+		}
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].rank != matches[j].rank {
+			return matches[i].rank < matches[j].rank
+		}
+		if len(matches[i].path) != len(matches[j].path) {
+			return len(matches[i].path) < len(matches[j].path)
+		}
+		return matches[i].path < matches[j].path
+	})
+	if len(matches) > limit {
+		matches = matches[:limit]
+	}
+	out := make([]string, len(matches))
+	for i, m := range matches {
+		out[i] = m.path
+	}
+	return out, nil
+}
+
 const maxGitDiffBytes = 256 << 10
 
 type GitFileSummary struct {
@@ -170,8 +346,8 @@ func (t *Tools) gitDir() (string, string, error) {
 }
 
 func safeGitPath(path string) (string, error) {
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	if path == "" || path == "." || strings.HasSuffix(path, "/") {
+	path = filepath.ToSlash(path)
+	if path == "" || path == "." || strings.HasSuffix(path, "/") || strings.ContainsAny(path, "\r\n\x00") {
 		return "", ErrRestricted
 	}
 	if !filepath.IsLocal(path) || strings.Contains(path, "\\") || (strings.Contains(path, ":") && filepath.Separator != '/') {
@@ -208,14 +384,20 @@ func trimUTF8Prefix(b []byte, limit int) []byte {
 		return b
 	}
 	b = b[:limit]
-	for len(b) > 0 && !utf8.Valid(b) {
-		b = b[:len(b)-1]
+	// Only the last rune can straddle the limit. Do not repeatedly
+	// rescan a large binary blob containing invalid UTF-8.
+	start := len(b) - 1
+	for start > 0 && len(b)-start < utf8.UTFMax && !utf8.RuneStart(b[start]) {
+		start--
+	}
+	if start >= 0 && !utf8.FullRune(b[start:]) {
+		b = b[:start]
 	}
 	return b
 }
 
 func runGitLimited(ctx context.Context, dir string, limit int64, args ...string) ([]byte, bool, error) {
-	c := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "core.fsmonitor=false"}, args...)...)
+	c := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false"}, args...)...)
 	c.Dir = dir
 	p, e := c.StdoutPipe()
 	if e != nil {
@@ -258,11 +440,11 @@ func normalizeGitStatus(xy string) string {
 	}
 }
 
-func isBinaryBytes(b []byte, truncated bool) bool {
+func isBinaryBytes(b []byte) bool {
 	if bytes.IndexByte(b, 0) >= 0 {
 		return true
 	}
-	if !truncated && !utf8.Valid(b) {
+	if !utf8.Valid(b) {
 		return true
 	}
 	return false
@@ -333,6 +515,9 @@ func (t *Tools) GitSummary(ctx context.Context) (GitSummary, error) {
 			}
 		}
 		if status == "U" {
+			if info, e := root.Lstat(cleanPath); e != nil || !info.Mode().IsRegular() {
+				continue
+			}
 			if f, err := root.Open(cleanPath); err == nil {
 				info, stErr := f.Stat()
 				if stErr == nil && info.Mode().IsRegular() {
@@ -341,7 +526,7 @@ func (t *Tools) GitSummary(ctx context.Context) (GitSummary, error) {
 					if trunc {
 						data = trimUTF8Prefix(data, maxGitDiffBytes)
 					}
-					if isBinaryBytes(data, trunc) {
+					if isBinaryBytes(data) {
 						entry.Binary = true
 					} else {
 						entry.Additions = countLines(data)
@@ -353,9 +538,9 @@ func (t *Tools) GitSummary(ctx context.Context) (GitSummary, error) {
 		byPath[cleanPath] = entry
 	}
 
-	numstatOut, _, numErr := runGitLimited(ctx, dir, 4<<20, "diff", "--numstat", "-z", "-M", "HEAD", "--", ".")
+	numstatOut, _, numErr := runGitLimited(ctx, dir, 4<<20, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", "HEAD", "--", ".")
 	if numErr != nil && len(numstatOut) == 0 {
-		numstatOut, _, _ = runGitLimited(ctx, dir, 4<<20, "diff", "--numstat", "-z", "-M", "--cached", "--", ".")
+		numstatOut, _, _ = runGitLimited(ctx, dir, 4<<20, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", "--cached", "--", ".")
 	}
 	numTokens := bytes.Split(numstatOut, []byte{0})
 	for i := 0; i < len(numTokens); i++ {
@@ -432,9 +617,21 @@ func (t *Tools) GitFile(ctx context.Context, path string) (GitFileDiff, error) {
 		return GitFileDiff{}, err
 	}
 
-	out, truncated, diffErr := runGitLimited(ctx, dir, maxGitDiffBytes, "diff", "--no-ext-diff", "--no-textconv", "-M", "HEAD", "--", cleanPath)
+	// A literal directory pathspec can still recursively select a whole
+	// tree. Require a single file, including for deleted directories.
+	if info, statErr := root.Lstat(cleanPath); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return GitFileDiff{}, ErrRestricted
+		}
+	} else if !os.IsNotExist(statErr) {
+		return GitFileDiff{}, invalid
+	} else if kind, _, _ := runGitLimited(ctx, dir, 32, "cat-file", "-t", "HEAD:"+cleanPath); string(kind) == "tree\n" {
+		return GitFileDiff{}, ErrRestricted
+	}
+
+	out, truncated, diffErr := runGitLimited(ctx, dir, maxGitDiffBytes, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", cleanPath)
 	if diffErr != nil && len(out) == 0 {
-		out, truncated, _ = runGitLimited(ctx, dir, maxGitDiffBytes, "diff", "--no-ext-diff", "--no-textconv", "-M", "--cached", "--", cleanPath)
+		out, truncated, _ = runGitLimited(ctx, dir, maxGitDiffBytes, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--cached", "--", cleanPath)
 	}
 	if len(out) > 0 {
 		diffText := string(out)
@@ -474,7 +671,7 @@ func (t *Tools) GitFile(ctx context.Context, path string) (GitFileDiff, error) {
 	if fileTruncated {
 		data = trimUTF8Prefix(data, maxGitDiffBytes)
 	}
-	if isBinaryBytes(data, fileTruncated) {
+	if isBinaryBytes(data) {
 		return GitFileDiff{RepoPrefix: prefix, Path: cleanPath, Binary: true}, nil
 	}
 
@@ -519,7 +716,7 @@ func (t *Tools) Git(ctx context.Context) (string, error) {
 	}
 	var result string
 	for _, args := range [][]string{{"status", "--short"}, {"diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", "."}} {
-		c := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "core.fsmonitor=false"}, args...)...)
+		c := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false"}, args...)...)
 		c.Dir = dir
 		p, e := c.StdoutPipe()
 		if e != nil {
