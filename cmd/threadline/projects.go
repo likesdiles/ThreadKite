@@ -22,6 +22,11 @@ type projectEntry struct {
 	ID   string `json:"-"`
 }
 
+func projectID(root string) string {
+	sum := sha256.Sum256([]byte(root))
+	return fmt.Sprintf("%x", sum[:16])
+}
+
 // Projects are selected on the Mac. Requests from phones carry only an ID.
 func readProjects(path string) ([]projectEntry, error) {
 	return readProjectList(path, false)
@@ -53,8 +58,7 @@ func readProjectList(path string, allowEmpty bool) ([]projectEntry, error) {
 		}
 		seen[root] = true
 		p.Path = root
-		sum := sha256.Sum256([]byte(root))
-		p.ID = fmt.Sprintf("%x", sum[:16])
+		p.ID = projectID(root)
 	}
 	return entries, nil
 }
