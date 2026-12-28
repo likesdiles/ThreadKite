@@ -24,9 +24,12 @@ data class Alert(
     val channel
         get() =
             when (kind) {
+                "agApproval",
                 "question",
                 "approval" -> "requests"
+                "agFailed",
                 "failed" -> "errors"
+                "agDone",
                 "done",
                 "finished" -> "results"
                 else -> ""
@@ -37,6 +40,9 @@ data class Alert(
             when (kind) {
                 "question" -> "Codex 正在等你回答"
                 "approval" -> "Codex 正在等待审批"
+                "agApproval" -> "Antigravity 有工具调用等待审批"
+                "agDone" -> "Antigravity 任务已完成"
+                "agFailed" -> "Antigravity 任务失败"
                 "failed" -> "Codex 任务失败"
                 "finished" -> "Codex 本轮结束，仍有问题待回答"
                 "done" -> "Codex 本轮已结束"
@@ -138,7 +144,7 @@ internal object ReminderSchedule {
 
     fun next(e: Alert, now: Long, minutes: Int, limit: Int): Alert {
         val due =
-            if (e.channel == "requests" && e.repeats < limit.coerceIn(0, 5) && minutes in 1..60)
+            if (e.kind != "agApproval" && e.channel == "requests" && e.repeats < limit.coerceIn(0, 5) && minutes in 1..60)
                 now + minutes * 60000L
             else 0L
         return e.copy(due = due)

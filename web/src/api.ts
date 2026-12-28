@@ -9,7 +9,18 @@ export interface Device {
   issued: number
 }
 export let imageChunks = false
+export function isDesktopReference(id: string) {
+  return /^ag-[0-9a-f]{32}$/.test(id)
+}
+export interface DesktopThread {
+  kind?: 'create' | 'waiting' | 'independent'
+  reference: string
+  thread: string
+  projectId: string
+  name: string
+}
 export interface Home {
+  antigravity?: DesktopThread[]
   imageChunks?: boolean
   peer?: { stun: string }
   android?: string
@@ -40,7 +51,11 @@ export interface Summary {
   joined?: boolean
   status: { type: string }
 }
+export type Speed = 'fast' | 'standard' | 'other'
 export interface Model {
+  supportsFast?: boolean
+  isDefault?: boolean
+  defaultSpeed?: Speed
   model: string
   displayName: string
   supportedReasoningEfforts: { reasoningEffort: string }[]
@@ -82,6 +97,8 @@ let invitation = location.hash.slice(1)
 if (location.hash) history.replaceState(null, '', location.pathname + location.search)
 export const linked = () => valid.test(token) || !!invitation
 export const paired = () => valid.test(token) && !invitation
+export const canResumePairing = () =>
+  !nativeAndroid && !!invitation && valid.test(token) && localStorage.getItem(storage) === token
 export function forget() {
   imageChunks = false
   setPeer()
@@ -95,10 +112,11 @@ export async function connect(input = '') {
   if (input) {
     const u = new URL(input.trim(), location.origin)
     if (u.origin !== location.origin) throw Error('请在邀请链接对应的站点配对。')
+    if (!u.hash) throw Error('请输入完整配对链接。')
     invitation = u.hash.slice(1)
   }
-  if (invitation && (!token || token.split('.')[0] !== invitation.split('.')[0])) {
-    if (!valid.test(invitation)) throw Error('请输入完整配对链接。')
+  if (invitation && !valid.test(invitation)) throw Error('请输入完整配对链接。')
+  if (invitation && (!valid.test(token) || token.split('.')[0] !== invitation.split('.')[0])) {
     const name = /iPhone|iPad/.test(navigator.userAgent)
       ? 'iOS 浏览器'
       : /Android/.test(navigator.userAgent)
@@ -112,7 +130,8 @@ export async function connect(input = '') {
   const query = new URLSearchParams(location.search)
   projectId = invitation || input ? '' : query.get('project') || ''
   invitation = ''
-  const home = await call<Home>('home', { thread: query.get('thread') || '' })
+  const thread = query.get('thread') || ''
+  const home = await call<Home>('home', { thread: isDesktopReference(thread) ? '' : thread })
   imageChunks = home.imageChunks === true
   projectId = home.projectId || ''
   const enrolled = token
@@ -130,10 +149,12 @@ export async function call<T = unknown>(
 ): Promise<T> {
   if (!valid.test(credential)) throw Error('403')
   // Capture the tab's selection before any async work, including key import.
-  // Only the sidebar's read-only list carries its own project selection.
-  const selected =
-    fixed ??
-    (projectId && !['claim', 'overview', 'list'].includes(op) ? { ...body, projectId } : body)
+  // The sidebar and the desktop conversation picker carry their own project selection.
+  const explicitProject =
+    ['claim', 'overview', 'list'].includes(op) || op.startsWith('antigravity.') ||
+    (op.startsWith('upload.') && 'projectId' in body) ||
+    (op === 'operation.receipt' && 'projectId' in body)
+  const selected = fixed ?? (projectId && !explicitProject ? { ...body, projectId } : body)
   const [id, secret] = credential.split('.')
   const key = await crypto.subtle.importKey(
     'raw',
@@ -188,8 +209,11 @@ export async function call<T = unknown>(
         redirect: 'error',
         credentials: 'omit',
       })
-      if (res.status === 403 && op !== 'claim' && res.headers.get('X-ThreadKite-Pairing') !== 'revoked') {
-        throw Error('temporary-denial')
+      if (res.status === 403) {
+        // A claim concerns the invitation ID. Even a confirmed revocation
+        // of that ID says nothing about a previously paired device.
+        if (op === 'claim') throw Error('邀请无法使用，请检查系统时间或向电脑申请新邀请。')
+        if (res.headers.get('X-ThreadKite-Pairing') !== 'revoked') throw Error('temporary-denial')
       }
       if (!res.ok) throw Error(String(res.status))
       response = await res.arrayBuffer()

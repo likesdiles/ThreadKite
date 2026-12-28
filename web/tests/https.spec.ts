@@ -162,8 +162,16 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
     // document loads. Retry only that navigation, never a pairing response.
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await page.goto(url, { waitUntil: 'domcontentloaded' })
-        if (response?.status() !== 200) throw Error('Unexpected status')
+        // The entry module strips the invitation fragment immediately. Check
+        // the document response before that history change, then wait for JS.
+        const response = await page.goto(url, { waitUntil: 'commit' })
+        const status = response?.status()
+        if (qa && attempt === 0 && !posted && (status === 502 || status === 503 || status === 504)) {
+          await page.goto('about:blank')
+          continue
+        }
+        if (status !== 200) throw Error('Unexpected status')
+        await page.waitForLoadState('domcontentloaded')
         if (qa && attempt === 0 && lostAsset && !posted && page.url() === url) {
           // The entry module never ran: the original fragment is still
           // present and no encrypted request was sent.
@@ -176,6 +184,7 @@ test('隔离 HTTPS 子域、访客链接和即时撤销', async ({ browserName, 
         if (qa && attempt === 0 && !posted &&
             String(error).includes('net::ERR_NETWORK_CHANGED')) continue
         const reason = String(error).match(/net::ERR_[A-Z_]+/)?.[0] || 'navigation failed'
+        console.error('Initial HTTPS responses', boot, 'request submitted', posted)
         throw new Error('Initial HTTPS document unavailable: ' + reason)
       }
     }

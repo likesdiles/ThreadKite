@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { ChevronRight } from '@lucide/vue'
 import FileStatus from './FileStatus.vue'
+import LiveRegion from './LiveRegion.vue'
 import { downloadStatus, recentTransfers, sizeLabel } from './transfers'
 
 defineProps<{ files: File[]; progress: string; ready: boolean }>()
@@ -16,12 +17,14 @@ const expanded = ref(false)
       <div v-for="(file, index) of files" :key="index" class="item">
         <span>{{ file.name }}</span><small>{{ sizeLabel(file.size) }}</small>
       </div>
-      <div v-if="progress" class="item">
-        <small>{{ progress }}</small>
-        <button @click="$emit('pause')">暂停上传</button>
-        <button @click="$emit('cancel')">取消上传</button>
+      <div :class="progress ? 'item' : 'sr-only'">
+        <LiveRegion tag="small">{{ progress }}</LiveRegion>
+        <template v-if="progress">
+          <button @click="$emit('pause')">暂停上传</button>
+          <button @click="$emit('cancel')">取消上传</button>
+        </template>
       </div>
-      <template v-else-if="files.length">
+      <template v-if="!progress && files.length">
         <small>文件仍在草稿中。暂停后 15 分钟内可以续传。</small>
         <button :disabled="!ready" @click="$emit('send')">上传附件并发送当前草稿</button>
       </template>
@@ -45,5 +48,6 @@ details[open] summary svg { transform: rotate(90deg); }
 .item { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 0; }
 span { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 small, p { color: var(--sub); font-size: 13px; }
+.item [role='status'] { font-size: 13px; margin: 0; color: var(--sub); }
 button { color: var(--link); min-height: 42px; flex: none; }
 </style>

@@ -1,5 +1,6 @@
 import {
   CodexRejection,
+  isDesktopReference,
   call,
   connect,
   forget,
@@ -10,6 +11,7 @@ import {
   unlockAndroid,
   type Home,
   type Summary,
+  type Speed,
 } from './api'
 import { computed, watch, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useDirect } from './direct'
@@ -18,6 +20,8 @@ import { saveDraft, hasDraftFiles, deleteDraft, readDraft } from './fileDraft'
 import { useAttachments, stopDownload } from './transfers'
 export interface Item {
   issueHint?: string
+  retryText?: string
+  retryMedia?: boolean
   attachments?: string[]
   questions?: Question[]
   replies?: { question: string; answer: string }[]
@@ -37,6 +41,12 @@ export interface Item {
   status?: string
   changes?: { path: string; diff: string }[]
 }
+export function userPromptText(item?: Item) {
+  return item?.content?.map((c) => c.text).filter(Boolean).join('\n').trim() || ''
+}
+export function userHasMedia(item?: Item) {
+  return !!item && ((item.inputImages || 0) > 0 || (item.attachments?.length || 0) > 0)
+}
 export interface Prompt {
   origin?: 'phone' | 'desktop'
   locked?: boolean
@@ -53,6 +63,7 @@ export interface Question {
   options?: { label: string; description: string }[]
 }
 interface Thread {
+  speed?: Speed
   provider?: string
   providerLoaded?: boolean
   external?: boolean
@@ -94,6 +105,7 @@ interface Thread {
 }
 export type QueueKind = 'remove' | 'edit' | 'first' | 'queueStart'
 type Kind =
+  | 'speed'
   | 'answer'
   | 'asyncAnswer'
   | 'send'
@@ -173,6 +185,16 @@ export function useThread() {
   }
   const last = computed(() => data.value?.turns?.at(-1))
   const running = computed(() => last.value?.status === 'inProgress')
+  const interruptedTurnPrompt = computed(() => {
+    if (last.value?.status !== 'interrupted') return undefined
+    const items = last.value.items || []
+    return (
+      items.find((i) => i.type === 'userMessage' && userPromptText(i)) ||
+      items.find((i) => i.type === 'userMessage')
+    )
+  })
+  const interruptedPrompt = computed(() => userPromptText(interruptedTurnPrompt.value))
+  const interruptedHasMedia = computed(() => userHasMedia(interruptedTurnPrompt.value))
   const approval = computed(() => data.value?.approvals?.[0])
   const answers = ref<string[]>([])
   const asyncAnswers = ref<string[]>([])
@@ -203,7 +225,8 @@ export function useThread() {
     draft = ref(''),
     image = ref(''),
     model = ref(''),
-    effort = ref('')
+    effort = ref(''),
+    newSpeed = ref<'' | 'standard' | 'fast'>('')
   const busy = ref(false),
     online = ref(false),
     loading = ref(nativeAndroid || linked())
@@ -227,6 +250,12 @@ export function useThread() {
       data.value?.turns?.flatMap((t) => {
         const items = t.items || []
         if (t.status !== 'failed' && !(t.status === 'inProgress' && t.error)) return items
+        const prompt =
+          t.status === 'failed'
+            ? items.find((i) => i.type === 'userMessage' && userPromptText(i)) ||
+              items.find((i) => i.type === 'userMessage')
+            : undefined
+        const retryText = userPromptText(prompt) || undefined
         return [
           ...items,
           {
@@ -235,6 +264,8 @@ export function useThread() {
             text: t.error?.message || t.error?.hint || 'Codex 未提供具体原因，请在电脑端核对。',
             issueHint: t.error?.message ? t.error.hint : undefined,
             status: t.status === 'failed' ? 'failed' : t.error?.retrying ? 'retrying' : 'error',
+            retryText,
+            retryMedia: retryText && userHasMedia(prompt) ? true : undefined,
           } as Item,
         ]
       }) || [],
@@ -456,11 +487,15 @@ export function useThread() {
         dismissReceipt()
         if (result.thread && mode.value === 'new') open('chat', result.thread, true)
         else refresh()
+        // open() clears the previous view's notices. Protect the recovered
+        // receipt in the destination view until dismissal or the next action.
+        pendingReview = true
         notice.value = r.queue ? '已确认加入队列' : '已确认 Codex 收到消息'
         return
       }
       if (result.status === 'rejected') {
         dismissReceipt()
+        pendingReview = true
         notice.value = 'Codex 未接受这条消息，草稿已保留。'
         return
       }
@@ -530,7 +565,8 @@ export function useThread() {
       const query = new URLSearchParams(location.search)
       const multi = (cfg.projects?.length || 0) > 1
       listProject.value = multi && query.get('project') !== cfg.projectId ? '' : cfg.projectId || ''
-      const id = query.get('thread') || (multi ? '' : cfg.thread)
+      const requested = query.get('thread') || ''
+      const id = isDesktopReference(requested) ? '' : requested || (multi ? '' : cfg.thread)
       selectProject(cfg.projectId || '', allProjects.value)
       open(id ? 'chat' : 'list', id)
     } catch (e) {
@@ -596,6 +632,7 @@ export function useThread() {
     pendingReview = false
     mode.value = next
     data.value = undefined
+    newSpeed.value = ''
     model.value = effort.value = image.value = notice.value = error.value = ''
     draft.value = localStorage.getItem(draftKey()) || ''
     restoreReceipt()
@@ -770,11 +807,18 @@ export function useThread() {
   async function act(kind: Kind, key?: string, text?: string) {
     const fresh = mode.value === 'new'
     const tracked = kind === 'send' || kind === 'queue'
+    const explicitSend = kind === 'send' && text !== undefined
+    const sendText = explicitSend ? text.trim() : draft.value.trim()
     if (tracked && receipt.value) { void checkReceipt(); return }
     if (busy.value || !online.value || !(fresh ? home.value?.control : data.value?.writable)) return
-    if (fileSaving.value && kind === 'send') return
-    if (kind === 'send' && ((!draft.value.trim() && !image.value && !files.value.length) || approval.value)) return
+    if (fileSaving.value && kind === 'send' && !explicitSend) return
+    if (
+      kind === 'send' &&
+      (approval.value || (explicitSend ? !sendText : !sendText && !image.value && !files.value.length))
+    )
+      return
     if (fresh && kind !== 'send') return
+    if (kind === 'speed' && (running.value || approval.value || data.value?.desktop || receipt.value)) return
     if (kind === 'asyncAnswer' && (!data.value?.asyncInput || approval.value || data.value.desktop))
       return
     if (kind === 'queue' && (data.value?.queueMode === 'unavailable' || data.value?.queueFull))
@@ -803,29 +847,41 @@ export function useThread() {
       nonce: crypto.randomUUID(),
       turn: last.value?.id,
       steerOnly: (kind === 'send' || kind === 'asyncAnswer') && running.value,
-      key: kind === 'asyncAnswer' ? data.value?.asyncInput?.key : (key ?? approval.value?.key),
+      key: kind === 'speed' ? undefined : kind === 'asyncAnswer' ? data.value?.asyncInput?.key : (key ?? approval.value?.key),
+      speed: kind === 'speed' ? key : fresh ? newSpeed.value || undefined : undefined,
       text: kind === 'queue' ? draft.value.trim() : text,
       ...(kind === 'send'
-        ? { text: draft.value.trim(), model: model.value, effort: effort.value, image: image.value }
+        ? {
+            text: sendText,
+            model: model.value,
+            effort: effort.value,
+            image: explicitSend ? '' : image.value,
+          }
         : {}),
     }
     let id = ''
-    let uploading = kind === 'send' && files.value.length > 0
+    let uploading = kind === 'send' && !explicitSend && files.value.length > 0
     const submittedText = draft.value, submittedImage = image.value
     try {
       const attachments = uploading ? await upload(fresh ? '' : current.value) : undefined
       uploading = false
       if (tracked) {
-        const r = { nonce: action.nonce, at: Date.now(), hash: await draftHash(submittedText, submittedImage), queue: kind === 'queue' }
-        originalFiles = files.value.slice()
+        const r = {
+          nonce: action.nonce,
+          at: Date.now(),
+          hash: explicitSend ? '' : await draftHash(submittedText, submittedImage),
+          queue: kind === 'queue',
+        }
+        originalFiles = explicitSend ? undefined : files.value.slice()
         receipt.value = r
         try { sessionStorage.setItem(receiptKey(), JSON.stringify(r)) } catch { /* memory still works */ }
       }
       if (fresh) id = await call<string>('start', { action, files: attachments })
       else await call('action', { thread: current.value, action, files: attachments })
       if (tracked) dismissReceipt()
-      if (kind === 'send') consumeFiles()
+      if (kind === 'send' && !explicitSend) consumeFiles()
       if (
+        !explicitSend &&
         (kind === 'send' || kind === 'queue') &&
         draft.value.trim() === action.text &&
         image.value === (action.image || '')
@@ -838,6 +894,7 @@ export function useThread() {
         cancel: '已请求取消本轮',
         decline: '已提交拒绝',
         send: '',
+        speed: '',
         interrupt: '已请求中断',
         queue: '',
         queueStart: '',
@@ -852,6 +909,10 @@ export function useThread() {
         return
       }
       pendingReview = true
+      if (kind === 'speed') {
+        notice.value = '未确认快速模式变更，请核对电脑端设置。'
+        return
+      }
       if (e instanceof CodexRejection) {
         if (tracked) dismissReceipt()
         notice.value = 'Codex 未接受本次请求。' + e.message
@@ -870,6 +931,7 @@ export function useThread() {
       busy.value = false
       if (tracked && receipt.value) void checkReceipt()
       if (id) open('chat', id, true)
+      else if (kind === 'speed') await refresh()
       else refresh()
     }
   }
@@ -950,6 +1012,7 @@ export function useThread() {
     mode,
     model,
     effort,
+    newSpeed,
     image,
     files,
     progress,
@@ -973,6 +1036,8 @@ export function useThread() {
     notice,
     approval,
     running,
+    interruptedPrompt,
+    interruptedHasMedia,
     refresh,
     act,
   }

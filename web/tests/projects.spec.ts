@@ -68,6 +68,7 @@ async function withProjects(
   run: (url: string, finish: () => void, temp: string) => Promise<void>,
   sync = false,
   push = false,
+  speed = false,
 ) {
   const base = resolve('..')
   const temp = realpathSync(mkdtempSync('/tmp/threadline-projects-'))
@@ -112,6 +113,7 @@ async function withProjects(
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     event('response.created', { response: { id, status: 'in_progress', output: [] } })
     const prompt = Buffer.concat(parts).toString()
+    if (speed) writeFileSync(join(temp, 'tier-' + seq), JSON.parse(prompt).service_tier || 'default')
     if (prompt.includes('演示模型失败') && !prompt.includes('恢复任务')) {
       event('response.failed', {
         response: {
@@ -162,9 +164,26 @@ async function withProjects(
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
   const port = (fixture.address() as { port: number }).port
+  let speedConfig = ''
+  if (speed) {
+    const catalog = join(temp, 'models.json')
+    const model = {
+      slug: 'gpt-5', display_name: 'Test', shell_type: 'unified_exec', visibility: 'list',
+      supported_in_api: true, priority: 1, base_instructions: 'Local fixture',
+      supported_reasoning_levels: [], experimental_supported_tools: [], support_verbosity: false,
+      truncation_policy: { mode: 'tokens', limit: 10000 },
+    }
+    writeFileSync(catalog, JSON.stringify({ models: [
+      { ...model, additional_speed_tiers: ['fast'],
+        service_tiers: [{ id: 'priority', name: 'Fast', description: 'Fast' }] },
+      { ...model, slug: 'standard-only', display_name: 'Standard', priority: 2,
+        additional_speed_tiers: [], service_tiers: [] },
+    ] }))
+    speedConfig = 'service_tier = "fast"\nmodel_catalog_json = "' + catalog + '"\n'
+  }
   writeFileSync(
     join(temp, 'config.toml'),
-    'model = "gpt-5"\nmodel_provider = "demo"\n[model_providers.demo]\nname = "isolated"\nbase_url = "http://127.0.0.1:' +
+    speedConfig + 'model = "gpt-5"\nmodel_provider = "demo"\n[model_providers.demo]\nname = "isolated"\nbase_url = "http://127.0.0.1:' +
       port +
       '/v1"\nwire_api = "responses"\n',
   )
@@ -453,11 +472,11 @@ test('桌面 Chrome 推送注册超时可恢复，迟到的订阅必须确认后
       const enable = btn('开启审批与任务通知')
       const disable = btn('停用审批与任务通知')
       async function open() {
-        await btn('电脑连接状态').click()
+        await page.getByRole('button', { name: /电脑连接状态/ }).click()
         await btn('设备与通知').click()
       }
       await page.goto(url)
-      await expect(btn('电脑连接状态')).toBeVisible()
+      await expect(page.getByRole('button', { name: /电脑连接状态/ })).toBeVisible()
       await page.evaluate(() => {
         Object.defineProperty(navigator, 'userAgent', {
           value: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36',
@@ -687,7 +706,7 @@ test('直连通知无需推送服务，跨标签去重、冻结后接替并补�
 
 test('弱网丢失发送响应后从电脑取回原会话，仅提交一次', async ({ page }, testInfo) => {
   test.setTimeout(40000)
-  await withProjects(async (url) => {
+  await withProjects(async (url, finish) => {
     const btn = (name: string) => page.getByRole('button', { name, exact: true })
     await page.setViewportSize({ width: 360, height: 780 })
     await page.goto(url)
@@ -719,11 +738,17 @@ test('弱网丢失发送响应后从电脑取回原会话，仅提交一次', as
     await btn('新建会话').click()
     await btn('项目甲').click()
     const draft = page.getByLabel('继续对话')
-    await draft.fill('回执测试' + '这是同一条消息'.repeat(48))
+    await draft.fill('检查回执测试' + '这是同一条消息'.repeat(48))
     const dispatches = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('test-dispatches') || '[]'))
     await btn('发送').click()
     await expect(page.getByText('已确认 Codex 收到消息')).toBeVisible({ timeout: 12000 })
+    // Complete the turn only after the recovered thread has rendered as
+    // running. Its completion must not overwrite the delivery confirmation.
+    await expect(btn('中断任务')).toBeVisible()
+    finish()
     await expect(page.getByText('已处理完成', { exact: true })).toBeVisible()
+    await expect(btn('中断任务')).toHaveCount(0)
+    await expect(page.getByText('已确认 Codex 收到消息')).toBeVisible()
     await expect(draft).toHaveValue('')
     expect(await dispatches()).toEqual([200])
     await btn('连接详情').click()
@@ -826,7 +851,7 @@ test('会话首页跨项目展示、置顶去重和返回来源', async ({ page,
       else await expect(page.getByText('已处理完成')).toBeVisible()
       await btn('会话列表').click()
       await expect(row(title)).toBeVisible()
-      if (pin) await row(title).getByRole('button', { name: '置顶', exact: true }).click()
+      if (pin) await row(title).getByRole('button', { name: /^置顶 / }).click()
     }
     await picker.selectOption({ label: '项目甲' })
     await create(first, true)
@@ -865,7 +890,7 @@ test('会话首页跨项目展示、置顶去重和返回来源', async ({ page,
     await expect(selected).toHaveText('全部项目')
     await expect(search).toHaveValue('项目乙')
     await search.clear()
-    await row(second).getByRole('button', { name: '取消置顶' }).click()
+    await row(second).getByRole('button', { name: /^取消置顶 / }).click()
     await expect(rows.nth(1)).toContainText('进行中')
     await expect(row(second)).toHaveCount(1)
     await page.setViewportSize({ width: 320, height: 640 })
@@ -1109,14 +1134,14 @@ test('机主检查默认认证并按会话刷新模型，保留草稿和配对',
     await button('项目甲').click()
     const draft = page.getByLabel('继续对话')
     await draft.fill('保留这条草稿')
-    await button('选择模型').click()
+    await page.getByRole('button', { name: /选择模型/ }).click()
     await expect(dialog).toContainText('电脑端供应商配置')
     await expect(dialog).toContainText('跟随 Codex 会沿用电脑端设置')
     await button('完成').click()
     await expect(draft).toHaveValue('保留这条草稿')
     await button('发送').click()
     await expect(page.locator('.reply').last()).toContainText('已处理完成')
-    await button('选择模型').click()
+    await page.getByRole('button', { name: /选择模型/ }).click()
     await expect(dialog).toContainText('跟随 Codex 会沿用电脑端设置')
     await button('刷新认证状态').click()
     await expect(dialog).toContainText('电脑端供应商配置')
@@ -1283,7 +1308,7 @@ test.describe('宽屏工作区', () => {
           } else await route.continue()
         })
       await btn('发送').click()
-      await expect(btn('下载 交付 结果.zip')).toBeVisible({ timeout: 20000 })
+      await expect(page.getByRole('button', { name: /下载.*交付 结果\.zip/ })).toBeVisible({ timeout: 20000 })
       await expect(page.locator('.draft-file')).toHaveCount(0)
       if (!qa) expect(largeChunks).toBe(2)
       const received = JSON.parse(readFileSync(join(temp, 'received.json'), 'utf8'))
@@ -1308,7 +1333,11 @@ test.describe('宽屏工作区', () => {
       await page.screenshot({ path: resolve('../.local/files', browserName + '-artifacts.png') })
       async function download(name: string, expected: Buffer) {
         const wait = page.waitForEvent('download', { timeout: qa ? 25000 : 10000 })
-        await btn('下载 ' + name).click()
+        await page
+          .getByRole('button', {
+            name: new RegExp('下载.*' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+          })
+          .click()
         const file = await wait
         expect(file.suggestedFilename()).toBe(downloadName(browserName, name))
         expect(readFileSync(await file.path()).equals(expected)).toBe(true)
@@ -1368,7 +1397,7 @@ test.describe('宽屏工作区', () => {
       await expect(draft).toBeVisible()
       await shot('compose')
       await create(first)
-      await row(first).getByRole('button', { name: '置顶', exact: true }).click()
+      await row(first).getByRole('button', { name: /^置顶 / }).click()
       await btn('新建会话').click()
       await create('更新接口文档')
       await picker.selectOption({ label: '全部项目' })
@@ -1622,4 +1651,227 @@ test('原图分块丢包仅补传缺块，校验原件，切换版本时停止',
     await expect(image).toHaveCount(0)
     expect(packets).toBe(1)
   })
+})
+
+test('桌面端全局快捷键支持搜索、新建、工具面板、Esc 关闭与中断，且组合输入期间跳过', async ({
+  page,
+}) => {
+  test.setTimeout(55000)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await withProjects(async (url) => {
+    const btn = (name: string) => page.getByRole('button', { name, exact: true })
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const search = page.getByLabel('搜索会话')
+    const draft = page.getByLabel('继续对话')
+    const toolTitle = page.locator('.tool-title')
+    await page.goto(url)
+    await expect(btn('新建会话')).toBeVisible()
+    await expect(btn('新建会话')).toHaveAttribute('title', /新建会话 \((?:⌥N|Alt\+N)\)/)
+
+    // Alt+N in overview opens the project selection dialog; native Escape closes it.
+    await page.keyboard.press('Alt+n')
+    await expect(page.locator('dialog[open]')).toContainText('选择新会话的项目')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+
+    // Select a project and check desktop tool shortcut hints.
+    await btn('项目甲').click()
+    await expect(draft).toBeVisible()
+    await expect(btn('打开项目文件')).toHaveAttribute('title', /项目文件 \((?:⌘⇧F|Ctrl\+Shift\+F)\)/)
+    await expect(btn('查看 Git 改动')).toHaveAttribute('title', /Git 改动 \((?:⌘⇧D|Ctrl\+Shift\+D)\)/)
+    await expect(btn('打开终端')).toHaveAttribute('title', /终端 \((?:⌃`|Ctrl\+`)\)/)
+
+    // Cmd/Ctrl+K focuses and selects existing search query.
+    await search.fill('已有关键词')
+    await draft.focus()
+    await page.keyboard.press(`${mod}+k`)
+    await expect(search).toBeFocused()
+    expect(
+      await search.evaluate((el: HTMLInputElement) =>
+        el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0),
+      ),
+    ).toBe('已有关键词')
+    await search.fill('')
+    await search.evaluate((el) => el.blur())
+
+    // Tool panel toggles: Files, Git, Shell.
+    await page.keyboard.press(`${mod}+Shift+F`)
+    await expect(toolTitle).toContainText('项目文件')
+    await expect(btn('readme.txt')).toBeVisible()
+    await page.keyboard.press(`${mod}+Shift+F`)
+    await expect(toolTitle).toHaveCount(0)
+    await expect(draft).toBeVisible()
+
+    await page.keyboard.press(`${mod}+Shift+D`)
+    await expect(toolTitle).toContainText('Git 改动')
+    await page.keyboard.press(`${mod}+Shift+D`)
+    await expect(toolTitle).toHaveCount(0)
+
+    await page.keyboard.press('Control+Backquote')
+    await expect(toolTitle).toContainText('终端')
+    await expect(btn('启动本机终端')).toBeVisible()
+    await page.keyboard.press('Control+Backquote')
+    await expect(toolTitle).toHaveCount(0)
+
+    // Escape closes image viewer first, then the underlying tool panel.
+    await page.keyboard.press(`${mod}+Shift+F`)
+    await expect(btn('样图 1.png')).toBeVisible()
+    await btn('样图 1.png').click()
+    const viewer = page.getByRole('dialog', { name: '查看图片' })
+    await expect(viewer).toBeVisible()
+    await page.keyboard.press(`${mod}+Shift+D`)
+    await expect(toolTitle).toContainText('项目文件')
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    await expect(toolTitle).toContainText('项目文件')
+    await page.keyboard.press('Escape')
+    await expect(toolTitle).toHaveCount(0)
+    await expect(draft).toBeVisible()
+
+    // Start a running turn and verify Escape blur, dialog guard, IME guard, and interruption.
+    await draft.fill('检查快捷键中断')
+    await btn('发送').click()
+    await expect(btn('中断任务')).toBeVisible()
+    await expect(btn('中断任务')).toHaveAttribute('title', '中断任务 (Esc)')
+
+    // Escape while composer is focused blurs it without interrupting.
+    await draft.fill('尚未发送的补充')
+    await page.keyboard.press('Alt+n')
+    await expect(draft).toHaveValue('尚未发送的补充')
+    await draft.evaluate((el) => el.blur())
+    await page.keyboard.press('Escape')
+    await draft.fill('')
+    await draft.focus()
+    await expect(draft).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(draft).not.toBeFocused()
+    await expect(btn('中断任务')).toBeVisible()
+
+    // Escape while native modal dialog is open closes the dialog without interrupting.
+    await btn('连接详情').click()
+    await expect(page.locator('dialog[open]')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+    await expect(btn('中断任务')).toBeVisible()
+
+    // IME composing keydown events must be ignored.
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }),
+      )
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'F',
+          code: 'KeyF',
+          ctrlKey: true,
+          shiftKey: true,
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    await expect(btn('中断任务')).toBeVisible()
+    await expect(toolTitle).toHaveCount(0)
+
+    // Escape with no overlay or focused input interrupts the running turn.
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('这轮已中断，可以继续发送消息')).toBeVisible({ timeout: 12000 })
+    await expect(btn('中断任务')).toHaveCount(0)
+
+    // Alt+N in a selected project opens a new thread composer directly.
+    await page.keyboard.press('Alt+n')
+    await expect(page.locator('h1')).toHaveText('今天要做什么？')
+    await expect(draft).toHaveValue('')
+  })
+})
+
+test('快速模式在网页和安卓工作台同步，关闭后不继承默认快速档', async ({ page, context }) => {
+  test.setTimeout(50000)
+  await withProjects(async (url, _, temp) => {
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const picker = page.getByRole('combobox', { name: '快速模式' })
+    const open = (tab: typeof page) => tab.getByRole('button', { name: /选择模型/ }).click()
+    const tier = (i: number) => readFileSync(join(temp, 'tier-' + i), 'utf8')
+    await page.goto(url)
+    await button('新建会话').click()
+    await button('项目甲').click()
+    await open(page)
+    await expect(picker).toContainText('跟随 Codex（已开启）')
+    await picker.selectOption('standard')
+    await button('完成').click()
+    await page.getByLabel('继续对话').fill('同步速度测试')
+    await button('发送').click()
+    await expect(page.locator('.reply')).toHaveCount(1)
+    expect(tier(1)).toBe('default')
+    await page.getByLabel('继续对话').fill('保留输入')
+    await open(page)
+    await expect(picker).toHaveValue('standard')
+    const phone = await context.newPage()
+    try {
+      await phone.addInitScript(() => {
+        Object.defineProperty(navigator, 'userAgent', {
+          value: 'Android ThreadlineAndroid/5 ThreadKite/0.6.0',
+        })
+      })
+      await phone.goto(new URL('/', url).href)
+      await phone.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
+        data: 'tl.device:' + localStorage.getItem('tl.device'),
+      })))
+      await phone.locator('.thread-link').filter({ hasText: '同步速度测试' }).first().click()
+      await open(phone)
+      const mobile = phone.getByRole('combobox', { name: '快速模式' })
+      await expect(mobile).toHaveValue('standard')
+      await picker.selectOption('fast')
+      await expect(picker).toHaveValue('fast')
+      await expect(mobile).toHaveValue('fast')
+      await expect(phone.locator('.session-source')).toContainText('已开启')
+      await button('完成').click()
+      await expect(page.getByLabel('继续对话')).toHaveValue('保留输入')
+      await expect(page.locator('.bar .fast-tag')).toBeVisible()
+      await button('发送').click()
+      await expect(page.locator('.reply')).toHaveCount(2)
+      expect(tier(2)).toBe('priority')
+      await expect(mobile).toBeEnabled()
+      await mobile.selectOption('standard')
+      await expect(mobile).toHaveValue('standard')
+      await expect(page.locator('.bar .fast-tag')).toHaveCount(0)
+      await open(page)
+      await expect(picker).toHaveValue('standard')
+      await button('完成').click()
+      await page.getByLabel('继续对话').fill('标准速度')
+      await button('发送').click()
+      await expect(page.locator('.reply')).toHaveCount(3)
+      expect(tier(3)).toBe('default')
+      await page.reload()
+      await page.locator('.thread-link').filter({ hasText: '同步速度测试' }).first().click()
+      await open(page)
+      await expect(picker).toHaveValue('standard')
+      await button('完成').click()
+      await button('会话列表').click()
+      await page.getByLabel('切换项目').filter({ visible: true }).selectOption({ label: '项目甲' })
+      await button('新建会话').click()
+      await open(page)
+      await expect(picker).toContainText('跟随 Codex（已开启）')
+      await picker.selectOption('fast')
+      const model = page.getByRole('combobox', { name: '模型', exact: true })
+      await model.selectOption('standard-only')
+      await expect(picker.locator('option[value="fast"]')).toBeDisabled()
+      await expect(picker).toHaveValue('')
+      await expect(page.getByRole('dialog')).toContainText('已恢复跟随 Codex')
+      await model.selectOption('gpt-5')
+      await expect(page.getByRole('dialog')).not.toContainText('已恢复跟随 Codex')
+      await picker.selectOption('fast')
+      await button('完成').click()
+      await page.getByLabel('继续对话').fill('独立快速会话')
+      await button('发送').click()
+      await expect(page.locator('.reply')).toHaveCount(1)
+      expect(tier(4)).toBe('priority')
+      await expect(page.locator('.bar .fast-tag')).toBeVisible()
+      await expect(mobile).toHaveValue('standard')
+      expect(readFileSync(join(temp, 'config.toml'), 'utf8')).toContain('service_tier = "fast"')
+    } finally {
+      await phone.close()
+    }
+  }, false, false, true)
 })

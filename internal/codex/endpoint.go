@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"threadline/internal/platform"
 	"time"
@@ -51,6 +52,18 @@ func SharedSocket() (string, error) {
 	}
 	if !privateDir(dir) {
 		return "", errors.New("untrusted shared Codex directory")
+	}
+	if runtime.GOOS == "windows" {
+		// UDS rendezvous points can appear as regular files on Windows.
+		// Never open them for data. The official proxy performs the connection.
+		st, e := os.Lstat(socket)
+		if e != nil {
+			return "", e
+		}
+		if (!st.Mode().IsRegular() && st.Mode()&os.ModeSocket == 0) || !platform.Owned(socket, st) {
+			return "", errors.New("untrusted shared Codex endpoint")
+		}
+		return socket, nil
 	}
 	target, e := filepath.EvalSymlinks(socket)
 	if e != nil {

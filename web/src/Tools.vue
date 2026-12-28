@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, useId } from 'vue'
 import {
   ArrowLeft,
   ArrowUp,
@@ -56,6 +56,12 @@ const labels: Record<string, string> = {
   'action.cancel': '取消',
   'action.interrupt': '中断任务',
   'action.send': '发送消息',
+  'action.speed': '调整快速模式',
+  'antigravity.approve': '同意 Antigravity 本次工具调用',
+  'antigravity.deny': '拒绝 Antigravity 本次工具调用',
+  'antigravity.stop': '请求 Antigravity 下一步停止',
+  'antigravity.start': '新建 Antigravity 独立对话',
+  'antigravity.send': '向 Antigravity 发送消息',
   'action.queue': '加入提示词队列',
   'action.queueStart': '启动原生队列消息',
   'action.remove': '移除排队消息',
@@ -85,6 +91,7 @@ const path = ref(''),
   list = ref<{ dir: boolean; name: string }[]>(),
   input = ref(''),
   log = ref<HTMLElement>()
+const shellInputId = useId()
 let timer: number,
   unmounted = false
 async function run(fn: () => Promise<void>) {
@@ -239,9 +246,9 @@ onUnmounted(() => {
   <div class="surface">
     <header>
       <button aria-label="返回" @click="emit('back')"><ArrowLeft /></button>
-      <strong class="tool-title"
+      <h1 class="tool-title"
         >{{ { devices: '设备与通知', files: '项目文件', git: 'Git 改动', shell: '终端' }[panel]
-        }}<small v-if="panel !== 'devices'">{{ home.folder }}</small></strong
+        }}<small v-if="panel !== 'devices'">{{ home.folder }}</small></h1
       ><span class="spacer" />
     </header>
     <main class="panel">
@@ -264,6 +271,10 @@ onUnmounted(() => {
         <template v-if="home.device.role === 'owner'">
           <NotificationChannels v-if="!home.lab" />
           <h2>已配对设备</h2>
+          <details v-if="!home.lab && home.project">
+            <summary>本机设备 ID · 用于电脑端授权</summary>
+            <code style="overflow-wrap:anywhere;user-select:all">{{ home.device.id }}</code>
+          </details>
           <button class="row" :disabled="busy" @click="run(refresh)">刷新成员列表</button>
           <section v-for="group in members" :key="group[0].member" class="member">
             <div class="row" v-for="d in group" :key="d.id">
@@ -273,7 +284,7 @@ onUnmounted(() => {
                 }}<small>{{ d.name }} · {{ d.id.slice(-6) }}</small></span
               >
               <small v-if="d.id === home.device.id">本机</small>
-              <button v-else :disabled="busy" aria-label="撤销设备" @click="revoke(d)">
+              <button v-else :disabled="busy" :aria-label="'撤销设备 ' + d.user + ' · ' + d.name" @click="revoke(d)">
                 <Trash2 />
               </button>
             </div>
@@ -363,14 +374,16 @@ onUnmounted(() => {
     </main>
     <footer v-if="started">
       <form class="bar" @submit.prevent="shell('write', input + '\n')">
+        <label :for="shellInputId" class="sr-only">终端命令</label>
         <input
+          :id="shellInputId"
           v-model="input"
           placeholder="输入命令"
           autocapitalize="off"
           autocomplete="off"
           :spellcheck="false"
         />
-        <button type="button" @click="shell('write', '\x03')">^C</button>
+        <button type="button" aria-label="发送中断信号 (Ctrl+C)" @click="shell('write', '\x03')">^C</button>
         <button class="send" aria-label="运行命令" :disabled="busy"><ArrowUp /></button>
       </form>
     </footer>

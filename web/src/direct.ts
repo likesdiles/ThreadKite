@@ -62,6 +62,9 @@ const body = {
   approval: 'Codex 正在等待你审批',
   question: 'Codex 有问题需要你回答',
   done: 'Codex 本轮任务已结束',
+  agApproval: 'Antigravity 有工具调用等待审批',
+  agDone: 'Antigravity 任务已完成',
+  agFailed: 'Antigravity 任务失败',
   failed: 'Codex 本轮任务失败',
   test: '直连测试已到达此浏览器',
   quota5h20: 'Codex 5 小时额度剩余不超过 20%',
@@ -148,7 +151,7 @@ async function display(worker: ServiceWorkerRegistration, id: string, event: Eve
     return
   }
   if (!Object.prototype.hasOwnProperty.call(body, event.kind)) return
-  const pending = event.kind === 'approval' || event.kind === 'question'
+  const pending = event.kind === 'agApproval' || event.kind === 'approval' || event.kind === 'question'
   const options = {
     body: body[event.kind],
     tag,
@@ -209,6 +212,7 @@ async function receive(id: string, generation: string, signal: AbortSignal) {
           epoch: cursor.epoch,
           after: cursor.after,
           latest: true,
+          antigravity: true,
           immediate: cursor.phase !== 'online' && cursor.phase !== 'display',
         },
         signal,

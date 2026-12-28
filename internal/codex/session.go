@@ -59,6 +59,7 @@ type Approval struct {
 	turn        string
 }
 type State struct {
+	Speed          string      `json:"speed,omitempty"`
 	Provider       string      `json:"provider,omitempty"`
 	ProviderLoaded bool        `json:"providerLoaded,omitempty"`
 	External       bool        `json:"external,omitempty"`
@@ -84,6 +85,7 @@ type State struct {
 	Host           string      `json:"host"`
 }
 type Action struct {
+	Speed string `json:"speed,omitempty"`
 	// Supplied only by the local bridge after claiming device-bound uploads.
 	LocalImages []string `json:"-"`
 	SteerOnly   bool     `json:"steerOnly"`
@@ -99,6 +101,8 @@ type Action struct {
 	Nonce       string   `json:"nonce"`
 }
 type Session struct {
+	speed         string
+	speedObserved bool
 	lastOutcome   string
 	issueTurn     string
 	issue         *TurnError
@@ -142,6 +146,7 @@ func (s *Session) loaded(ctx context.Context) (bool, error) {
 
 // Caller holds s.mu. Drop per-login actions and transient output together.
 func (s *Session) detach() {
+	s.speed, s.speedObserved = "", false
 	s.running = false
 	s.activitySeen = true
 	s.async = asyncQuestions{}
@@ -159,6 +164,7 @@ func (s *Session) detach() {
 func (s *Session) observe(ev Message) (notification string) {
 	var p struct {
 		ThreadId, TurnId, Command, Reason, Cwd, Kind, ItemId, Delta string
+		ThreadSettings                                              struct{ ServiceTier json.RawMessage }
 		Item                                                        struct{ ID, Type, Delivery string }
 		RequestId                                                   json.RawMessage
 		Turn                                                        struct {
@@ -218,6 +224,10 @@ func (s *Session) observe(ev Message) (notification string) {
 		if p.TurnId != "" && p.Error != nil && p.TurnId != s.finished {
 			p.Error.Retrying = p.WillRetry
 			s.issueTurn, s.issue = p.TurnId, p.Error
+		}
+	case "thread/settings/updated":
+		if (s.writable || s.joining) && len(p.ThreadSettings.ServiceTier) > 0 {
+			s.speed, s.speedObserved = speedOf(p.ThreadSettings.ServiceTier), true
 		}
 	case "thread/status/changed":
 		var state struct{ Status struct{ Type string } }
@@ -428,6 +438,7 @@ func (s *Session) decorate(d State) (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d.Writable = s.writable
+	d.Speed = s.speed
 	if len(d.Turns) > 0 {
 		last := &d.Turns[len(d.Turns)-1]
 		if last.ID == s.issueTurn && (last.Status == "inProgress" || last.Status == "failed" && last.Error == nil) {
@@ -506,7 +517,12 @@ func (s *Session) ActFor(ctx context.Context, a Action, actor QueueAccess, activ
 	if !writable || !s.operations.take(s.id, a.Nonce) {
 		return ErrStale
 	}
+	if a.Speed != "" && a.Kind != "speed" {
+		return ErrStale
+	}
 	switch a.Kind {
+	case "speed":
+		return s.setSpeed(ctx, a.Speed)
 	case "asyncAnswer":
 		return s.answerAsync(ctx, a)
 	case "queue", "remove", "first", "edit", "queueStart":

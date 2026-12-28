@@ -22,29 +22,71 @@ def sh(*args):
     return adb("shell", *args)
 
 
-def locate(text, click=False, scroll=False, timeout=45):
+def ui_nodes():
+    try:
+        result = sh("uiautomator", "dump", "/sdcard/window.xml")
+        if "dumped" in result:
+            return list(ET.fromstring(sh("cat", "/sdcard/window.xml")).iter("node"))
+    except (sp.CalledProcessError, ET.ParseError):
+        pass
+    return []
+
+
+def invite_field(nodes, legacy):
+    # Only the previous QA APK can report a plain field. Restrict entry to the
+    # single editor on our native pairing page, never another app or dialog.
+    ours = [n for n in nodes if n.get("package") == package]
+    if not any(n.get("text") == "使用一次性链接" for n in ours):
+        return None
+    fields = [n for n in ours if n.get("class") == "android.widget.EditText" and n.get("enabled") == "true"]
+    if len(fields) != 1:
+        return None
+    if not legacy and fields[0].get("password") != "true":
+        raise RuntimeError("Invitation input must mask the pairing link")
+    return fields[0]
+
+
+def tap_node(node):
+    l, t, r, b = map(int, re.findall(r"\d+", node.get("bounds")))
+    sh("input", "tap", str((l+r)//2), str((t+b)//2))
+
+
+def wait_for_system_ui(nodes):
+    # Cold AOSP boot can put a system ANR above the activity. Only wait for
+    # those system processes. Never dismiss a crash or a ThreadKite ANR.
+    if not any(n.get("package") == "android" and
+               re.match(r"^(System UI|Process system) isn['’]t responding", n.get("text", ""))
+               for n in nodes):
+        return False
+    for node in nodes:
+        if node.get("package") == "android" and node.get("resource-id") == "android:id/aerr_wait":
+            tap_node(node)
+            print("Waiting for the emulator system UI", flush=True)
+            return True
+    return False
+
+
+def locate(text, click=False, scroll=False, timeout=45, legacy=False):
     deadline = time.monotonic() + timeout
     packages = set()
     while time.monotonic() < deadline:
         time.sleep(.5)
-        try:
-            result = sh("uiautomator", "dump", "/sdcard/window.xml")
-        except sp.CalledProcessError:
+        nodes = ui_nodes()
+        if not nodes or (text == "INPUT" and wait_for_system_ui(nodes)):
             continue
-        if "dumped" not in result:
-            continue
-        for n in ET.fromstring(sh("cat", "/sdcard/window.xml")).iter("node"):
+        field = invite_field(nodes, legacy) if text == "INPUT" else None
+        for n in nodes:
             packages.add(n.get("package", ""))
-            label = n.get("text") or n.get("content-desc") or ""
-            if n.get("class").endswith("EditText"):
-                label = "INPUT"
-            if label.casefold() != text.casefold():
+            if text == "INPUT":
+                if n is not field:
+                    continue
+            elif (n.get("text") or n.get("content-desc") or "").casefold() != text.casefold():
                 continue
             l, t, r, b = map(int, re.findall(r"\d+", n.get("bounds")))
             if b-t < 12 or r-l < 12:
                 continue
             if click:
-                sh("input", "tap", str((l+r)//2), str((t+b)//2))
+                tap_node(n)
             print("Verified", text, flush=True)
             return
         if scroll:
@@ -80,16 +122,21 @@ def check_reminders():
     print("Verified reminder channels, vibration patterns and quiet connection", flush=True)
 
 
-def pair(invite):
+def pair(invite, legacy=False):
     value = invite.read_text()
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{32}\.[0-9a-f]{64}", value):
         raise RuntimeError("Expected a local fixture")
     # A newly booted emulator can finish binding its input method late.
     # Only enter the fixture invite into the focused native password field.
     for attempt in range(3):
-        locate("INPUT", True)
-        time.sleep(1)
-        if package not in next((line for line in sh("dumpsys","window").splitlines() if "mCurrentFocus=" in line), ""):
+        locate("INPUT", True, timeout=60, legacy=legacy)
+        field = invite_field(ui_nodes(), legacy)
+        if field is None or field.get("focused") != "true":
+            if attempt < 2:
+                continue
+            raise RuntimeError("Pairing input never received focus")
+        focus = next((line for line in sh("dumpsys", "window").splitlines() if "mCurrentFocus=" in line), "")
+        if package + "/" not in focus:
             raise RuntimeError("Pairing screen lost focus")
         if attempt:
             sh("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
@@ -113,8 +160,19 @@ def pair(invite):
 
 def station():
     # Only QA builds on a clean emulator are debuggable. Never log credentials.
-    raw = sh("run-as", package, "sh -c 'cat shared_prefs/station-*.xml'")
-    return {n.get("name"): n.get("value", n.text) for n in ET.fromstring(raw)}
+    # SharedPreferences renames the old XML to .bak and writes its
+    # replacement. A read during that window can see ENOENT or partial XML.
+    # Never use the backup as evidence of a successful upgrade.
+    for attempt in range(8):
+        try:
+            raw = sh("run-as", package, "sh -c 'cat shared_prefs/station-*.xml'")
+            document = ET.fromstring(raw)
+        except (sp.CalledProcessError, ET.ParseError):
+            if attempt == 7:
+                raise
+            time.sleep(.2)
+            continue
+        return {n.get("name"): n.get("value", n.text) for n in document}
 
 
 def expect_station(test, reason, timeout=45):
@@ -196,8 +254,21 @@ while sh("getprop", "sys.boot_completed") != "1":
 if sh("getprop", "ro.kernel.qemu") != "1" or sh("pm", "list", "packages", package):
     raise RuntimeError("Use a clean emulator without ThreadKite")
 width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm", "size"))[-1])
+# sys.boot_completed can precede the launcher and input service by many seconds.
+sh("svc", "power", "stayon", "true")
 sh("input", "keyevent", "KEYCODE_WAKEUP")
 sh("wm", "dismiss-keyguard")
+sh("input", "keyevent", "HOME")
+for _ in range(30):
+    nodes = ui_nodes()
+    if not wait_for_system_ui(nodes) and any(
+        n.get("package", "").startswith(("com.android.launcher", "com.google.android.apps.nexuslauncher"))
+        for n in nodes
+    ):
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError("Emulator launcher did not become ready")
 sh("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
 previous = os.environ.get("THREADKITE_PREVIOUS_QA")
 adb("install", "-g", previous or ".local/droid/qa.apk")
@@ -219,13 +290,17 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         adb("push", str(scenario), "/sdcard/Download/attachment.txt")
         sh("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Download/attachment.txt")
         sh("am", "start", "-W", "-n", package+"/.MainActivity")
-        pair(invite)
+        pair(invite, legacy=bool(previous))
         tap("开启后台通知")
         if previous:
             expect_station(lambda p: "after" in p and p.get("enabled")=="true","Missing previous cursor")
             # Seed non-default settings in this synthetic debuggable profile only.
             sh("am","force-stop",package)
-            values = {"quietStart": 2, "quietEnd": 3, "repeats": 2, "interval": 10}
+            # Keep the non-default schedule migration check, but place the
+            # quiet hour well outside the notification and soak assertions.
+            local_hour = int(sh("date", "+%H"))
+            values = {"quietStart": (local_hour + 12) % 24, "quietEnd": (local_hour + 13) % 24,
+                      "repeats": 2, "interval": 10}
             name = sh("run-as",package,"sh -c 'ls shared_prefs/station-*.xml'")
             if not re.fullmatch(r"shared_prefs/station-[0-9a-f-]+[.]xml",name):
                 raise RuntimeError("Expected a single QA station")
@@ -313,7 +388,9 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
             raise RuntimeError("No authenticated reply after pairing")
         print("Android smoke passed")
     finally:
-        if port:
-            adb("reverse", "--remove", port)
-        scenario.write_text("stop")
-        server.wait(timeout=10)
+        try:
+            if port:
+                adb("reverse", "--remove", port)
+        finally:
+            scenario.write_text("stop")
+            server.wait(timeout=10)
