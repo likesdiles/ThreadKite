@@ -487,7 +487,14 @@ function unpair(id: string, name: string) {
         </div>
         <div v-if="notice" class="notice" role="status">{{ notice }}</div>
         <div v-if="state && !state.Codex" class="alert">
-          未找到可用的 Codex CLI。请安装并登录官方 CLI，然后重新打开 ThreadKite。
+          未找到可用的 Codex CLI。请在当前 Windows 账号下安装并登录
+          Codex。若安装后仍未识别，请从托盘退出并重新打开 ThreadKite。
+          <div class="launch setup-actions">
+            <button :disabled="busy" @click="api().OpenCodexGuide()">查看官方安装指南</button>
+            <button :disabled="busy" @click="task(() => api().RetryCodex())">
+              <RefreshCw />重新检测
+            </button>
+          </div>
         </div>
         <section v-if="state && tab === 'projects'" class="projects">
           <header class="project-heading">

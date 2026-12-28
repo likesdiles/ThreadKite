@@ -114,13 +114,20 @@ Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的�
 
 ## Windows 快速开始
 
-Windows 10 / 11 图形预览版只需运行一个 `ThreadKite.exe`。它内置控制面板、后台主机和手机网页，无需运行安装脚本或另启 `threadline.exe`。电脑需要 Microsoft Edge WebView2 和已登录的 Codex。程序优先使用 PATH 中的 Codex CLI，找不到时会尝试 Microsoft Store 版 Codex 自带的 CLI。如果仍未识别，请安装官方 CLI，确认能对话后重开客户端。
+**Windows 10 / 11 推荐使用 `ThreadKite-Setup.exe`。** 同一个文件支持 x64 和 ARM64。安装器会自动选版本、创建开始菜单快捷方式，整个过程使用当前 Windows 账号。
 
-### 图形客户端（源码预览）
+1. **安装并打开**。核对来源和 SHA-256，双击 `ThreadKite-Setup.exe`，点「安装并打开」。若提示缺少 WebView2，按提示联网安装。请先登录 Codex，未检测到时可在面板打开官方指南，安装后点「重新检测」。
+2. **选择项目**。点「从 Codex 选择」或「添加文件夹」。只有第一个项目可供已授权的协作者访问，其他项目仅机主可见。
+3. **配对手机**。电脑和手机连到同一局域网，点「一键启用并配对」并核对共享范围。首次使用先导出公开证书，在手机核对指纹并信任，再扫码。配对成功后会显示设备名。
 
-当前源码包含统一桌面客户端。上方 0.9.0 下载仍是脚本版。开发中的 Android 0.6.1 增加了 Antigravity 审批和任务结果的原生通知。
+**从哪里下载**。上方 0.9.0 仍是脚本版。新版发布前，可登录 GitHub，从 [Actions](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml) 中选择含此改动且检查通过的可信构建，下载并解压 `ThreadKite-Windows-Setup`，取出 `ThreadKite-Setup.exe` 和同名 `.sha256`。预览包未经 Windows 发行签名。
 
-**下载预览包**。登录 GitHub，在 [Actions](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml) 选择本仓库中已核对提交且检查通过的构建，下载 Artifacts 下的 `release`。解压后选择 `windows-amd64.zip`（x64）或 `windows-arm64.zip` 结尾的文件，核对同名 `.sha256`，再解压该 ZIP。测试包有保留期限，未经 Windows 发行签名。
+关闭窗口后从托盘或开始菜单重新打开。后续配对可右键托盘图标，关闭未使用的二维码会取消此次邀请。跨网访问需在「连接与网络」导入已有中继的私有站点文件。升级、卸载和迁移见[常驻客户端](docs/resident.md)。授权 Gemini 时请看 [Antigravity](docs/antigravity.md)。
+
+<details>
+<summary>便携版与源码构建</summary>
+
+无需安装时，选择对应架构的 Windows ZIP，解压到固定目录，双击 `ThreadKite.exe`。图形版内置后台主机和手机网页，无需运行脚本或另启 `threadline.exe`。
 
 **直接在 Windows 上构建**。安装 Go 1.26、Node.js 24 和 Microsoft Edge WebView2 运行时，在仓库根目录用普通用户的 PowerShell 逐行运行。每一步成功后再继续。
 
@@ -132,12 +139,9 @@ go build -tags 'webui,desktop,production' -trimpath -ldflags '-s -w -H windowsgu
 Start-Process .\.local\ThreadKite.exe
 ```
 
-以上命令只生成当前架构的桌面程序。在 Mac 或 Linux 上运行 `npm --prefix web ci --ignore-scripts` 和 `make windows`，即可在 `.local/windows/amd64/` 或 `.local/windows/arm64/` 找到对应的单程序预览版和校验文件。可直接复制 `.local/windows/` 下对应架构的 ZIP 和同名 `.sha256` 文件。需要兼容命令行工具的完整 ZIP 时可使用 `make portable`。
+在 Mac 或 Linux 上先执行 `npm --prefix web ci --ignore-scripts`。安装 NSIS 3.09 或更新版本后运行 `make windows-setup`，生成 `.local/windows/ThreadKite-Setup.exe` 和 SHA-256 校验文件。只构建便携预览版可运行 `make windows`。完整命令行兼容包使用 `make portable`。
 
-1. 使用含 `ThreadKite.exe` 的新版 x64 或 ARM64 包。解压到固定目录，双击 `ThreadKite.exe`。界面需要 Microsoft Edge WebView2 运行时。
-2. 在「共享项目」点「从 Codex 选择」或手动添加本地文件夹。第一个是主项目，其他目录只对机主开放。默认使用局域网。如需跨网访问，在「连接与网络」导入已有中继的私有站点文件，按需填写开发端口。
-3. 首次点「一键启用并配对」，核对共享范围后确认，入口就绪时自动显示二维码。旧版脚本用户选择「接管并启动」并确认停用旧计划任务。保持主项目、站点、端口、共享模式和终端权限不变时，可沿用相同配对范围。局域网地址变化可能需要重新配对。
-4. 局域网首次使用先导出公开证书，在手机上核对指纹并信任证书，再扫码。配对成功后二维码自动关闭并显示设备名。关闭未使用的二维码会取消此次邀请。后续可从左侧或托盘右键菜单选择「配对手机」。授权 Gemini 时打开 [Antigravity](docs/antigravity.md)，选择机主设备和授权范围。
+</details>
 
 需要跟进新项目时，可勾选「自动同步 Codex 此后新增的本地项目」。开启前已有但未选择的目录仍不共享。Antigravity 的跟随模式会同步这些目录，无需逐个固定。长任务可选择「任务防休眠 → 仅接通电源时」，该设置只在已接入的 Codex 任务运行或等待审批时生效。
 

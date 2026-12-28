@@ -109,6 +109,13 @@ func runPanel() bool {
 			ui.EventsEmit(ctx, "desktop:changed")
 		}
 	}
+	messages := wwin.DefaultMessages()
+	messages.MissingRequirements = "ThreadKite · 运行环境"
+	messages.InstallationRequired = "控制面板需要 Microsoft Edge WebView2。点击「确定」联网下载并安装，完成前请稍候。"
+	messages.UpdateRequired = "需要更新 Microsoft Edge WebView2 才能打开控制面板。点击「确定」联网下载并更新。"
+	messages.Webview2NotInstalled = "尚未安装 Microsoft Edge WebView2"
+	messages.FailedToInstall = "WebView2 安装失败。请检查网络或联系系统管理员。"
+	messages.Error = "ThreadKite · WebView2 安装出错"
 	var verified atomic.Bool
 	app := &options.App{
 		Title: "ThreadKite", Width: 960, Height: 696, MinWidth: 640, MinHeight: 540,
@@ -123,7 +130,7 @@ func runPanel() bool {
 			ui.WindowHide(ctx)
 			return true
 		},
-		Windows:          &wwin.Options{Theme: wwin.SystemDefault, WindowClassName: "ThreadKiteDesktop", DLLSearchPaths: wwin.DLLSearchSystem32},
+		Windows:          &wwin.Options{Messages: messages, Theme: wwin.SystemDefault, WindowClassName: "ThreadKiteDesktop", DLLSearchPaths: wwin.DLLSearchSystem32},
 		BackgroundColour: options.NewRGB(247, 248, 251),
 		AssetServer:      &assetserver.Options{Assets: files}, Bind: []interface{}{d},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "ThreadKite-Desktop-v1", OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { show() }},
@@ -362,6 +369,18 @@ func (d *Desktop) State() (PanelState, error) {
 		}
 	}
 	return state, nil
+}
+
+func (d *Desktop) OpenCodexGuide() {
+	ui.BrowserOpenURL(d.ctx, "https://developers.openai.com/codex/windows/")
+}
+
+// An explicit retry should see a newly installed Store package immediately.
+// Keep the worker's environment and the user's unsaved settings intact.
+func (d *Desktop) RetryCodex() {
+	bundled.Lock()
+	bundled.retry = time.Time{}
+	bundled.Unlock()
 }
 
 func (d *Desktop) Discover() ([]string, error) {

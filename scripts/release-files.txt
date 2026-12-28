@@ -389,6 +389,8 @@ scripts/verify-relay.sh
 scripts/verify-release.sh
 scripts/verify-workers.sh
 scripts/windows-icons.sh
+scripts/windows-setup.nsi
+scripts/windows-setup.sh
 web/assets.go
 web/check-vue.cjs
 web/desktop/App.vue

@@ -43,6 +43,8 @@ export interface Pairing {
 }
 interface Desktop {
   State(): Promise<State>
+  OpenCodexGuide(): Promise<void>
+  RetryCodex(): Promise<void>
   Discover(): Promise<string[]>
   ChooseFolder(): Promise<string>
   ChooseSite(): Promise<string>

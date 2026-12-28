@@ -20,7 +20,7 @@ verify: build
 lab: build
 	.local/threadline -lab
 
-.PHONY: portable windows package relay-check android test-android
+.PHONY: portable windows windows-setup package relay-check android test-android
 portable: build
 	./scripts/portable.sh
 
@@ -39,6 +39,10 @@ windows:
 			zip -Xq - ThreadKite.exe ThreadKite.exe.sha256 LICENSE THIRD_PARTY_NOTICES.txt > "../ThreadKite-windows-$$arch.zip"); \
 		(cd .local/windows && unzip -tq "ThreadKite-windows-$$arch.zip" && shasum -a 256 "ThreadKite-windows-$$arch.zip" > "ThreadKite-windows-$$arch.zip.sha256"); \
 	done
+
+windows-setup: windows
+	./scripts/windows-setup.sh preview
+
 test-android:
 	./scripts/test-android.sh
 android:
@@ -85,4 +89,5 @@ release:
 	$(MAKE) package
 	./scripts/verify-package.sh
 	./scripts/portable.sh
+	./scripts/windows-setup.sh packaged
 	./scripts/verify-release.sh

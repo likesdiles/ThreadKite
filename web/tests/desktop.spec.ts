@@ -63,6 +63,12 @@ test.beforeEach(async ({ page }) => {
       },
     }
     const Desktop = {
+      OpenCodexGuide: async () => {
+        document.title = 'guide'
+      },
+      RetryCodex: async () => {
+        state.Codex = true
+      },
       State: async () => JSON.parse(JSON.stringify(state)),
       Discover: async () => [...settings.Folders, 'D:\\Projects\\临时项目', 'D:\\Projects\\不共享'],
       ChooseFolder: async () => 'D:\\Projects\\数据看板',
@@ -278,7 +284,11 @@ test('Windows 首次启用 · 入口就绪才弹码，托盘操作不覆盖确�
   await expect(page.getByText(/未找到可用的 Codex CLI/)).toBeVisible()
   await button('添加文件夹').click()
   await expect(launch).toBeDisabled()
-  await tray('changed', { Codex: true })
+  await button('查看官方安装指南').click()
+  await expect(page).toHaveTitle('guide')
+  await button('重新检测').click()
+  await expect(page.getByText(/未找到可用的 Codex CLI/)).toHaveCount(0)
+  await expect(page.getByText('数据看板', { exact: true })).toBeVisible()
   await expect(launch).toBeEnabled()
   await expect(button('启动手机入口')).toHaveCount(0)
   await expect(button('配对手机')).toHaveCount(0)

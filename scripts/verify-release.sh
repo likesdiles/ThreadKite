@@ -8,6 +8,8 @@ apk=$(THREADKITE_REQUIRE_APK=1 sh scripts/android-package.sh)
 test -n "$apk"
 apk="$PWD/$apk"
 cd .local/packages
+test -s ThreadKite-Setup.exe
+shasum -a 256 ThreadKite-Setup.exe | cmp - ThreadKite-Setup.exe.sha256
 shasum -a 256 -c ./*.sha256
 for file in threadkite-"$version"-linux-{amd64,arm64}.tar.gz; do
   tar -xzOf "$file" "${file%.tar.gz}/ThreadKite-android.apk" | cmp - "$apk"

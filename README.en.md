@@ -107,11 +107,20 @@ These desktop builds are previews. The Mac app is ad hoc signed and has no Apple
 
 ### Windows 10 and 11
 
-The Windows GUI needs just one ThreadKite program. `ThreadKite.exe` includes the panel, background host and mobile web app. It requires Microsoft Edge WebView2 and a working, signed-in Codex installation. It looks for the CLI on PATH first, then tries the CLI bundled with the Microsoft Store app. If neither is found, install and sign in to the official CLI and reopen ThreadKite.
+**Use `ThreadKite-Setup.exe` for Windows 10 or 11.** One installer selects x64 or ARM64, installs for the current user and adds a Start menu shortcut.
 
-**Desktop client (source preview).** The unified client is available in the source tree. The 0.9.0 downloads above contain the script-based host. The Android 0.6.1 development build adds native Antigravity approval and result notifications.
+1. Verify the source and SHA-256, open the installer and select **安装并打开** (Install and open). If prompted, allow WebView2 to download. Sign in to Codex. If the CLI is missing, open the official guide from the panel and choose **重新检测** (Check again) after installation.
+2. Choose **从 Codex 选择** (Select from Codex) or **添加文件夹** (Add folder). Only the primary project is available to authorized collaborators. Additional projects are owner-only.
+3. On the same LAN, select **一键启用并配对** (Enable and pair) and confirm the folders. Export the public certificate, verify its fingerprint and trust it on the phone before scanning. The panel shows the paired device name.
 
-**Download a preview build.** Sign in to GitHub and open [Actions](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml). Choose a successful run for a commit you trust in this repository. Download `release` under Artifacts and extract it. Find the ZIP ending in `windows-amd64.zip` (x64) or `windows-arm64.zip`, verify its matching `.sha256` file, then extract that ZIP. These temporary builds expire and do not carry an Authenticode signature.
+**Preview downloads.** The 0.9.0 release above still uses the CLI installer. Sign in to GitHub, choose a successful [Actions build](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml) containing the new setup from a commit you trust and extract `ThreadKite-Windows-Setup`. Use `ThreadKite-Setup.exe` and its `.sha256` file. Preview builds have no Authenticode signature.
+
+Reopen the panel via the tray or Start menu. Right-click the tray icon to pair another phone. Closing an unused code cancels the invitation. For remote access import a private station file for an existing relay under **连接与网络** (Network). See [operations](docs/operations.en.md) for host setup and [Antigravity](docs/antigravity.md) for Gemini sessions.
+
+<details>
+<summary>Portable app and source builds</summary>
+
+For portable use, extract the ZIP for your CPU to a stable directory and open `ThreadKite.exe`. The GUI includes the background host and mobile web app.
 
 **Build directly on Windows.** Install Go 1.26, Node.js 24 and Microsoft Edge WebView2 Runtime. Open a regular PowerShell window at the repository root. Run each command after the previous one succeeds.
 
@@ -123,11 +132,9 @@ go build -tags 'webui,desktop,production' -trimpath -ldflags '-s -w -H windowsgu
 Start-Process .\.local\ThreadKite.exe
 ```
 
-These commands build the desktop executable for your CPU. On macOS or Linux, run `npm --prefix web ci --ignore-scripts` and `make windows` to generate standalone previews under `.local/windows/amd64/` and `.local/windows/arm64/`. The ZIP files and their SHA-256 checksums are in `.local/windows/`. Use `make portable` for full archives with legacy CLI tools.
+On macOS or Linux, run `npm --prefix web ci --ignore-scripts`. Install NSIS 3.09 or later and run `make windows-setup` for `.local/windows/ThreadKite-Setup.exe` and its SHA-256 file. Use `make windows` for portable previews or `make portable` for full archives with legacy CLI tools.
 
-Extract the new x64 or ARM64 archive to a stable location and open `ThreadKite.exe`. The panel uses Microsoft Edge WebView2. Choose **从 Codex 选择** (Select from Codex) to review local projects from the Codex desktop index or **添加文件夹** (Add folder) for manual selection. Only owner devices see the folders beyond the primary project. LAN is the default. For remote access, import a private station file for an existing relay under **连接与网络** (Network).
-
-Select **一键启用并配对** (Enable and pair), then confirm the shared folders. The QR code appears when the host is ready. If a previous installation exists, **接管并启动** (Take over and start) asks before disabling the old task. Keep the primary project, endpoint, port list, sharing mode and terminal permissions unchanged to retain pairing scope. On a LAN, export the public certificate, verify its fingerprint and trust it on your phone before scanning. The code closes automatically when paired and the panel shows the device name. Closing an unused code cancels the invitation. For another code, choose **配对手机** (Pair phone) in the sidebar or right-click the tray icon. Close the window to keep running in the tray. Exit to stop access. The **Antigravity** tab manages per-device permissions.
+</details>
 
 Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
 

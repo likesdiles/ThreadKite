@@ -235,13 +235,24 @@ jobs:
       - run: make package
       - run: ./scripts/verify-package.sh
       - run: ./scripts/portable.sh
+      - run: brew install makensis
+      - run: ./scripts/windows-setup.sh packaged
       - run: ./scripts/verify-release.sh
+      - name: Offer just the Windows installer and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ThreadKite-Windows-Setup
+          path: |
+            .local/packages/ThreadKite-Setup.exe
+            .local/packages/ThreadKite-Setup.exe.sha256
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: |
             .local/packages/*.tar.gz
             .local/packages/*.zip
+            .local/packages/ThreadKite-Setup.exe
             .local/packages/*.apk
             .local/packages/*.sha256
           if-no-files-found: error
@@ -373,6 +384,46 @@ jobs:
           $process = Start-Process -FilePath $gui.FullName -ArgumentList '-panel-check' -PassThru
           if (!$process.WaitForExit(45000)) { $process.Kill(); throw 'Desktop check timed out' }
           if ($process.ExitCode -ne 0) { throw 'WebView2 or desktop bridge check failed' }
+      - name: Verify per-user setup, upgrade, WebView2 launch and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-Item packages/ThreadKite-Setup.exe
+          $expected = (Get-Content "$($setup.FullName).sha256").Split(' ')[0]
+          if ((Get-FileHash $setup.FullName).Hash -ne $expected) { throw 'Bad installer' }
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\ThreadKite'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'ThreadKite.lnk'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ThreadKite'
+          $profileDir = Join-Path $env:APPDATA 'Threadline\Resident'
+          foreach ($path in @($target, $shortcut, $key, $profileDir)) {
+            if (Test-Path $path) { throw 'Expected a clean Windows runner' }
+          }
+          function Invoke-SetupCheck($file, $options) {
+            $process = Start-Process -FilePath $file -ArgumentList $options -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Failed to run $file" }
+          }
+          $null = New-Item -ItemType Directory -Path $profileDir -Force
+          $sentinel = Join-Path $profileDir 'preserve.txt'
+          Set-Content $sentinel 'profile'
+          foreach ($operation in @('install','upgrade')) {
+            Invoke-SetupCheck $setup.FullName '/S'
+            if ((Get-ItemPropertyValue $key InstallLocation) -ne $target) { throw 'Bad install path' }
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+            if ($link.TargetPath -ne "$target\ThreadKite.exe") { throw 'Bad Start Menu shortcut' }
+            foreach ($name in @('ThreadKite.exe','ThreadKite-android.apk','LICENSE','THIRD_PARTY_NOTICES.txt')) {
+              $original = Get-Item "test/*windows-amd64/$name"
+              if ((Get-FileHash $original.FullName).Hash -ne (Get-FileHash "$target\$name").Hash) {
+                throw "Wrong $operation payload for $name"
+              }
+            }
+            Invoke-SetupCheck "$target\ThreadKite.exe" '-panel-check'
+          }
+          Invoke-SetupCheck "$target\Uninstall.exe" '/S'
+          foreach ($path in @($target, $shortcut, $key)) {
+            if (Test-Path $path) { throw "Uninstall left $path" }
+          }
+          if ((Get-Content $sentinel) -ne 'profile') { throw 'User data lost' }
   publish:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && needs.android.outputs.official == '1'
     environment: github-release
@@ -395,7 +446,7 @@ jobs:
           node scripts/sbom.mjs packages
           node scripts/release-notes.mjs packages > "$RUNNER_TEMP/notes.md"
           cmp packages/ThreadKite-android.apk packages/ThreadKite-android-[0-9]*.apk
-          test "$(find packages -type f | wc -l)" -eq 18
+          test "$(find packages -type f | wc -l)" -eq 20
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: 'packages/*'

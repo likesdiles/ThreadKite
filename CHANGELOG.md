@@ -3,6 +3,7 @@
 ## 0.10.0 · Android 0.6.1（待发布）
 
 - Mac 和 Windows 控制面板按项目、设备、网络、Codex、Antigravity 和通用设置分类。左键打开面板，右键可直接配对、启停手机入口或运行诊断。
+- Windows 新增通用安装包 `ThreadKite-Setup.exe`，自动选择 x64 或 ARM64，安装后从开始菜单打开。支持覆盖更新和系统卸载，保留项目和配对记录。
 - Windows 图形版使用单个 `ThreadKite.exe` 管理后台主机。首次启用后自动显示二维码，配对成功后显示设备名。关闭二维码会取消未使用的邀请，已有配对不受影响。
 - Windows 可选共享 Codex 服务与机主 PowerShell 终端，默认关闭。切换权限后需重新配对。Microsoft Store 桌面接续仍为实验功能。
 - Mac 和 Windows 支持按设备、项目授权 Antigravity。Web 和安卓可接续 Gemini 会话、逐次审批工具、请求在下一步停止。已有的原生审批弹窗和立即中断仍需在电脑上处理。
