@@ -383,6 +383,7 @@ scripts/verify-release.sh
 scripts/verify-workers.sh
 scripts/windows-icons.sh
 web/assets.go
+web/check-vue.cjs
 web/desktop/App.vue
 web/desktop/font.css
 web/desktop/index.html
@@ -465,6 +466,7 @@ web/tests/projects.spec.ts
 web/tests/seed_image.go
 web/tests/usage.spec.ts
 web/tests/usage_fixture.go
+web/tsconfig.core.json
 web/tsconfig.json
 web/vite.config.ts
 web/vite.desktop.ts
