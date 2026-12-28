@@ -3,13 +3,17 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -105,20 +109,45 @@ func (t *Tools) Files(path string) (any, error) {
 	}
 	return string(data), nil
 }
-func (t *Tools) Git(ctx context.Context) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
+
+const maxGitDiffBytes = 256 << 10
+
+type GitFileSummary struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"oldPath,omitempty"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary"`
+}
+
+type GitSummary struct {
+	RepoPrefix string           `json:"repoPrefix"`
+	Files      []GitFileSummary `json:"files"`
+}
+
+type GitFileDiff struct {
+	RepoPrefix string `json:"repoPrefix"`
+	Path       string `json:"path"`
+	Diff       string `json:"diff"`
+	Truncated  bool   `json:"truncated"`
+	Binary     bool   `json:"binary"`
+}
+
+func (t *Tools) gitDir() (string, string, error) {
+	if t.Root == "" {
+		return "", "", invalid
+	}
 	dir := t.Root
-	var result string
 	if _, e := os.Lstat(filepath.Join(dir, ".git")); e != nil {
 		// A desktop workspace can be a container with one visible repository.
 		// Don't guess between repositories or traverse links to another tree.
 		if !os.IsNotExist(e) {
-			return "", invalid
+			return "", "", invalid
 		}
 		children, err := os.ReadDir(t.Root)
 		if err != nil {
-			return "", invalid
+			return "", "", invalid
 		}
 		dir = ""
 		for _, c := range children {
@@ -128,17 +157,391 @@ func (t *Tools) Git(ctx context.Context) (string, error) {
 			sub := filepath.Join(t.Root, c.Name())
 			if info, err := os.Lstat(filepath.Join(sub, ".git")); err == nil && info.IsDir() {
 				if dir != "" {
-					return "", invalid
+					return "", "", invalid
 				}
 				dir = sub
 			}
 		}
 		if dir == "" {
-			return "", invalid
+			return "", "", invalid
+		}
+		return dir, filepath.Base(dir), nil
+	}
+	return dir, "", nil
+}
+
+func safeGitPath(path string) (string, error) {
+	path = filepath.ToSlash(path)
+	if path == "" || path == "." || strings.HasSuffix(path, "/") || strings.ContainsAny(path, "\r\n\x00") {
+		return "", ErrRestricted
+	}
+	if !filepath.IsLocal(path) || strings.Contains(path, "\\") || (strings.Contains(path, ":") && filepath.Separator != '/') {
+		return "", ErrRestricted
+	}
+	for _, s := range strings.Split(path, "/") {
+		if s == "" || !safe(s) {
+			return "", ErrRestricted
 		}
 	}
+	return path, nil
+}
+
+func checkNoSymlink(root *os.Root, path string) error {
+	part := ""
+	for _, segment := range strings.Split(path, "/") {
+		part = filepath.Join(part, segment)
+		info, err := root.Lstat(part)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return invalid
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return ErrRestricted
+		}
+	}
+	return nil
+}
+
+func trimUTF8Prefix(b []byte, limit int) []byte {
+	if len(b) <= limit {
+		return b
+	}
+	b = b[:limit]
+	// Only the last rune can straddle the limit. Do not repeatedly
+	// rescan a large binary blob containing invalid UTF-8.
+	start := len(b) - 1
+	for start > 0 && len(b)-start < utf8.UTFMax && !utf8.RuneStart(b[start]) {
+		start--
+	}
+	if start >= 0 && !utf8.FullRune(b[start:]) {
+		b = b[:start]
+	}
+	return b
+}
+
+func runGitLimited(ctx context.Context, dir string, limit int64, args ...string) ([]byte, bool, error) {
+	c := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false"}, args...)...)
+	c.Dir = dir
+	p, e := c.StdoutPipe()
+	if e != nil {
+		return nil, false, e
+	}
+	if e = c.Start(); e != nil {
+		return nil, false, e
+	}
+	b, _ := io.ReadAll(io.LimitReader(p, limit+1))
+	p.Close()
+	err := c.Wait()
+	truncated := int64(len(b)) > limit
+	if truncated {
+		b = trimUTF8Prefix(b, int(limit))
+	}
+	return b, truncated, err
+}
+
+func normalizeGitStatus(xy string) string {
+	if xy == "??" {
+		return "U"
+	}
+	if xy == "!!" {
+		return ""
+	}
+	x, y := xy[0], xy[1]
+	switch {
+	case x == 'R' || y == 'R':
+		return "R"
+	case x == 'C' || y == 'C':
+		return "A"
+	case x == 'A' || y == 'A':
+		return "A"
+	case x == 'D' || y == 'D':
+		return "D"
+	case x == 'M' || y == 'M' || x == 'T' || y == 'T' || x == 'U' || y == 'U':
+		return "M"
+	default:
+		return "M"
+	}
+}
+
+func isBinaryBytes(b []byte) bool {
+	if bytes.IndexByte(b, 0) >= 0 {
+		return true
+	}
+	if !utf8.Valid(b) {
+		return true
+	}
+	return false
+}
+
+func countLines(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+	n := bytes.Count(b, []byte{'\n'})
+	if b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
+}
+
+func (t *Tools) GitSummary(ctx context.Context) (GitSummary, error) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	dir, prefix, err := t.gitDir()
+	if err != nil {
+		return GitSummary{}, err
+	}
+	statusOut, _, err := runGitLimited(ctx, dir, 4<<20, "status", "--porcelain=v1", "-z", "-uall")
+	if err != nil {
+		return GitSummary{}, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return GitSummary{}, err
+	}
+	defer root.Close()
+
+	byPath := map[string]*GitFileSummary{}
+	tokens := bytes.Split(statusOut, []byte{0})
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if len(tok) < 4 || tok[2] != ' ' {
+			continue
+		}
+		xy := string(tok[:2])
+		rawPath := string(tok[3:])
+		var oldPath string
+		if xy[0] == 'R' || xy[0] == 'C' || xy[1] == 'R' || xy[1] == 'C' {
+			if i+1 < len(tokens) {
+				i++
+				oldPath = string(tokens[i])
+			}
+		}
+		status := normalizeGitStatus(xy)
+		if status == "" {
+			continue
+		}
+		cleanPath, err := safeGitPath(rawPath)
+		if err != nil {
+			continue
+		}
+		if err := checkNoSymlink(root, cleanPath); err != nil {
+			continue
+		}
+		entry := &GitFileSummary{
+			Path:   cleanPath,
+			Status: status,
+		}
+		if oldPath != "" {
+			if cleanOld, err := safeGitPath(oldPath); err == nil {
+				entry.OldPath = cleanOld
+			}
+		}
+		if status == "U" {
+			if info, e := root.Lstat(cleanPath); e != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if f, err := root.Open(cleanPath); err == nil {
+				info, stErr := f.Stat()
+				if stErr == nil && info.Mode().IsRegular() {
+					data, _ := io.ReadAll(io.LimitReader(f, maxGitDiffBytes+1))
+					trunc := len(data) > maxGitDiffBytes
+					if trunc {
+						data = trimUTF8Prefix(data, maxGitDiffBytes)
+					}
+					if isBinaryBytes(data) {
+						entry.Binary = true
+					} else {
+						entry.Additions = countLines(data)
+					}
+				}
+				f.Close()
+			}
+		}
+		byPath[cleanPath] = entry
+	}
+
+	numstatOut, _, numErr := runGitLimited(ctx, dir, 4<<20, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", "HEAD", "--", ".")
+	if numErr != nil && len(numstatOut) == 0 {
+		numstatOut, _, _ = runGitLimited(ctx, dir, 4<<20, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", "--cached", "--", ".")
+	}
+	numTokens := bytes.Split(numstatOut, []byte{0})
+	for i := 0; i < len(numTokens); i++ {
+		tok := numTokens[i]
+		if len(tok) == 0 {
+			continue
+		}
+		parts := bytes.SplitN(tok, []byte{'\t'}, 3)
+		if len(parts) != 3 {
+			continue
+		}
+		addStr, delStr, pathPart := string(parts[0]), string(parts[1]), string(parts[2])
+		var rawPath string
+		if pathPart == "" {
+			// Rename entry in -z format: <add>\t<del>\t\0<old>\0<new>\0
+			if i+2 < len(numTokens) {
+				rawPath = string(numTokens[i+2])
+				i += 2
+			} else {
+				continue
+			}
+		} else {
+			rawPath = pathPart
+		}
+		cleanPath, err := safeGitPath(rawPath)
+		if err != nil {
+			continue
+		}
+		entry, ok := byPath[cleanPath]
+		if !ok {
+			if err := checkNoSymlink(root, cleanPath); err != nil {
+				continue
+			}
+			entry = &GitFileSummary{Path: cleanPath, Status: "M"}
+			byPath[cleanPath] = entry
+		}
+		if addStr == "-" && delStr == "-" {
+			entry.Binary = true
+		} else {
+			if n, err := strconv.Atoi(addStr); err == nil {
+				entry.Additions = n
+			}
+			if n, err := strconv.Atoi(delStr); err == nil {
+				entry.Deletions = n
+			}
+		}
+	}
+
+	files := make([]GitFileSummary, 0, len(byPath))
+	for _, entry := range byPath {
+		files = append(files, *entry)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return GitSummary{RepoPrefix: prefix, Files: files}, nil
+}
+
+func (t *Tools) GitFile(ctx context.Context, path string) (GitFileDiff, error) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	cleanPath, err := safeGitPath(path)
+	if err != nil {
+		return GitFileDiff{}, err
+	}
+	dir, prefix, err := t.gitDir()
+	if err != nil {
+		return GitFileDiff{}, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return GitFileDiff{}, err
+	}
+	defer root.Close()
+	if err := checkNoSymlink(root, cleanPath); err != nil {
+		return GitFileDiff{}, err
+	}
+
+	// A literal directory pathspec can still recursively select a whole
+	// tree. Require a single file, including for deleted directories.
+	if info, statErr := root.Lstat(cleanPath); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return GitFileDiff{}, ErrRestricted
+		}
+	} else if !os.IsNotExist(statErr) {
+		return GitFileDiff{}, invalid
+	} else if kind, _, _ := runGitLimited(ctx, dir, 32, "cat-file", "-t", "HEAD:"+cleanPath); string(kind) == "tree\n" {
+		return GitFileDiff{}, ErrRestricted
+	}
+
+	out, truncated, diffErr := runGitLimited(ctx, dir, maxGitDiffBytes, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", cleanPath)
+	if diffErr != nil && len(out) == 0 {
+		out, truncated, _ = runGitLimited(ctx, dir, maxGitDiffBytes, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--cached", "--", cleanPath)
+	}
+	if len(out) > 0 {
+		diffText := string(out)
+		binary := strings.Contains(diffText, "Binary files ") && !strings.Contains(diffText, "\n@@ ")
+		return GitFileDiff{
+			RepoPrefix: prefix,
+			Path:       cleanPath,
+			Diff:       diffText,
+			Truncated:  truncated,
+			Binary:     binary,
+		}, nil
+	}
+
+	// Only synthesize an untracked preview if the path is not tracked in git.
+	if _, _, lsErr := runGitLimited(ctx, dir, 4096, "ls-files", "--error-unmatch", "--", cleanPath); lsErr == nil {
+		return GitFileDiff{RepoPrefix: prefix, Path: cleanPath}, nil
+	}
+
+	// Untracked file preview for new files not yet in git index/HEAD.
+	f, err := root.Open(cleanPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return GitFileDiff{RepoPrefix: prefix, Path: cleanPath}, nil
+		}
+		return GitFileDiff{}, invalid
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return GitFileDiff{}, invalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxGitDiffBytes+1))
+	if err != nil {
+		return GitFileDiff{}, err
+	}
+	fileTruncated := len(data) > maxGitDiffBytes
+	if fileTruncated {
+		data = trimUTF8Prefix(data, maxGitDiffBytes)
+	}
+	if isBinaryBytes(data) {
+		return GitFileDiff{RepoPrefix: prefix, Path: cleanPath, Binary: true}, nil
+	}
+
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n", cleanPath, cleanPath, cleanPath)
+	text := string(data)
+	if text != "" {
+		lines := strings.Split(text, "\n")
+		hasTrailingNewline := strings.HasSuffix(text, "\n")
+		if hasTrailingNewline {
+			lines = lines[:len(lines)-1]
+		}
+		fmt.Fprintf(&buf, "@@ -0,0 +1,%d @@\n", len(lines))
+		for _, line := range lines {
+			buf.WriteByte('+')
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+		}
+		if !hasTrailingNewline && !fileTruncated {
+			buf.WriteString("\\ No newline at end of file\n")
+		}
+	}
+	diffBytes := buf.Bytes()
+	if len(diffBytes) > maxGitDiffBytes {
+		diffBytes = trimUTF8Prefix(diffBytes, maxGitDiffBytes)
+		fileTruncated = true
+	}
+	return GitFileDiff{
+		RepoPrefix: prefix,
+		Path:       cleanPath,
+		Diff:       string(diffBytes),
+		Truncated:  fileTruncated,
+	}, nil
+}
+
+func (t *Tools) Git(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	dir, _, err := t.gitDir()
+	if err != nil {
+		return "", err
+	}
+	var result string
 	for _, args := range [][]string{{"status", "--short"}, {"diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", "."}} {
-		c := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "core.fsmonitor=false"}, args...)...)
+		c := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false"}, args...)...)
 		c.Dir = dir
 		p, e := c.StdoutPipe()
 		if e != nil {

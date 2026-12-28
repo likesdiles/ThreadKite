@@ -90,7 +90,7 @@ func TestReaderCannotWrite(t *testing.T) {
 			t.Fatal("account exposed to", role)
 		}
 	}
-	for _, op := range []string{"machines", "audit", "reopen", "close", "open", "action", "start", "revoke", "devices", "invite", "shell", "git", "files", "subscribe", "push.test", "push.active", "push.status", "models"} {
+	for _, op := range []string{"machines", "audit", "reopen", "close", "open", "action", "start", "revoke", "devices", "invite", "shell", "git", "git.summary", "git.file", "files", "subscribe", "push.test", "push.active", "push.status", "models"} {
 		if _, e := (&App{}).Process(context.Background(), link.Device{Role: "reader"}, op, json.RawMessage("{}")); !errors.Is(e, link.Denied) {
 			t.Fatal(op)
 		}
@@ -111,9 +111,15 @@ func TestProjectImageRequiresOwner(t *testing.T) {
 }
 
 func TestOperatorBoundaries(t *testing.T) {
-	for _, op := range []string{"peer.offer", "preview.asset", "codex.compatibility", "upload.status", "connection.health", "shell", "git", "files", "member.add", "member.revoke", "machines", "devices", "invite", "revoke", "audit", "open", "ports"} {
+	for _, op := range []string{"peer.offer", "preview.asset", "codex.compatibility", "upload.status", "connection.health", "shell", "git", "git.summary", "git.file", "files", "member.add", "member.revoke", "machines", "devices", "invite", "revoke", "audit", "open", "ports"} {
 		if _, err := (&App{}).Process(context.Background(), link.Device{Role: "operator"}, op, json.RawMessage("{}")); !errors.Is(err, link.Denied) {
 			t.Fatal(op)
+		}
+	}
+	for _, op := range []string{"git.summary", "git.file"} {
+		a := &App{Tools: &workspace.Tools{}}
+		if _, err := a.Process(context.Background(), link.Device{Role: "owner"}, op, json.RawMessage(`{"path":"a.txt"}`)); !errors.Is(err, link.Denied) {
+			t.Fatalf("empty root allowed %s: %v", op, err)
 		}
 	}
 }

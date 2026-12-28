@@ -59,7 +59,9 @@ test('focus tokens, desktop search ring, non-form textareas, and skip link in li
       expect(tokens.color).toBe(scheme === 'light' ? '#424bca' : '#abb0ff')
 
       // Verify desktop split-mode skip link appears on first Tab and moves focus to #main-content
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      // Start from the document on each pass, independent of the previous tab position.
+      await page.reload()
+      await expect(page.locator('.workspace.split .skip-link')).toBeAttached()
       await page.keyboard.press('Tab')
       const skipLink = page.locator('.skip-link')
       await expect(skipLink).toBeFocused()
@@ -68,7 +70,7 @@ test('focus tokens, desktop search ring, non-form textareas, and skip link in li
       expect(skipBox!.width).toBeGreaterThan(40)
       expect(skipBox!.height).toBeGreaterThanOrEqual(44)
       if (scheme === 'light') {
-        await page.screenshot({ path: '/tmp/a11y-skip-link-light.png' })
+        if (process.env.A11Y_SHOTS) await page.screenshot({ path: test.info().outputPath('a11y-skip-link-light.png') })
       }
       await page.keyboard.press('Enter')
       await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('main-content')
@@ -83,7 +85,7 @@ test('focus tokens, desktop search ring, non-form textareas, and skip link in li
       expect(filterOutline.style).toBe('solid')
       expect(filterOutline.width).toBe('2px')
       if (scheme === 'dark') {
-        await page.screenshot({ path: '/tmp/a11y-search-focus-dark.png' })
+        if (process.env.A11Y_SHOTS) await page.screenshot({ path: test.info().outputPath('a11y-search-focus-dark.png') })
       }
 
       // Verify standalone (non-form) textarea receives 2px :focus-visible outline while form textarea delegates to form:focus-within
@@ -193,6 +195,8 @@ test('virtualized WindowList preserves focus across scrolling in timeline (>100 
     await main.evaluate((el) => {
       el.scrollTop = 0
     })
+    // Wait until the virtualizer has actually mounted the first visible row.
+    await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(0)
     const firstCopyBtn = main.locator('article .copy-reply').first()
     await expect(firstCopyBtn).toBeVisible()
     await firstCopyBtn.focus()
@@ -259,7 +263,7 @@ test('Attachment dialog exposes aria-labelledby and supports keyboard and two-cl
 
     await page.keyboard.press('Shift+ArrowRight')
     await page.keyboard.press('Shift+ArrowDown')
-    await page.screenshot({ path: '/tmp/a11y-attachment-keyboard.png' })
+    if (process.env.A11Y_SHOTS) await page.screenshot({ path: test.info().outputPath('a11y-attachment-keyboard.png') })
     const afterResizeRed = await countRedPixels()
     expect(afterResizeRed).toBeGreaterThan(afterPlaceRed)
 
@@ -366,7 +370,7 @@ test('共享弹窗、实时区域、标题层级、地标与可见标签一致�
     ).toBeAttached()
 
     if (process.env.A11Y_SHOTS) {
-      await page.screenshot({ path: '/tmp/a11y-desktop-main.png' })
+      if (process.env.A11Y_SHOTS) await page.screenshot({ path: test.info().outputPath('a11y-desktop-main.png') })
     }
 
     // AccessibleDialog in App.vue: aria-labelledby, ConnectionHealth live regions, host label & contextual remove
@@ -391,7 +395,7 @@ test('共享弹窗、实时区域、标题层级、地标与可见标签一致�
     ).toBeVisible()
 
     if (process.env.A11Y_SHOTS) {
-      await page.screenshot({ path: '/tmp/a11y-dialog.png' })
+      if (process.env.A11Y_SHOTS) await page.screenshot({ path: test.info().outputPath('a11y-dialog.png') })
     }
 
     // Escape key dismissal
@@ -416,7 +420,7 @@ test('共享弹窗、实时区域、标题层级、地标与可见标签一致�
     await expect(page.locator('h1.tool-title')).toHaveText('设备与通知')
     await expectSingleH1AndSequentialHeadings(page)
     if (process.env.A11Y_SHOTS) {
-      await page.screenshot({ path: '/tmp/a11y-tools-devices.png' })
+      if (process.env.A11Y_SHOTS) await page.screenshot({ path: test.info().outputPath('a11y-tools-devices.png') })
     }
     await page.getByRole('button', { name: '返回', exact: true }).click()
 

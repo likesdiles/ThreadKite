@@ -415,6 +415,7 @@ web/src/Attachment.vue
 web/src/ConnectionHealth.vue
 web/src/Diagram.vue
 web/src/Diff.vue
+web/src/DiffReview.vue
 web/src/DirectSettings.vue
 web/src/FileDownload.vue
 web/src/FileStatus.vue
@@ -454,6 +455,7 @@ web/static.go
 web/tests/a11y.spec.ts
 web/tests/antigravity.spec.ts
 web/tests/desktop.spec.ts
+web/tests/git-review.spec.ts
 web/tests/handoff.spec.ts
 web/tests/https.spec.ts
 web/tests/lan.spec.ts

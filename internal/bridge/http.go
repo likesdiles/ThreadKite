@@ -600,6 +600,10 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 		return tools.Files(p.Path)
 	case "git":
 		return tools.Git(ctx)
+	case "git.summary":
+		return tools.GitSummary(ctx)
+	case "git.file":
+		return tools.GitFile(ctx, p.Path)
 	case "shell":
 		if p.Mode == "stop" {
 			tools.Close(d.ID)
