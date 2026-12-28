@@ -16,6 +16,10 @@ import (
 	"threadline/internal/platform"
 )
 
+// The CLI process must start before the WebSocket handshake can begin.
+// Allow the same cold-start window for phone and desktop connections.
+const proxyHandshakeTimeout = 12 * time.Second
+
 // ProxyConn relays raw WebSocket bytes through the official CLI. There is
 // no web listener, machine-wide setting, bearer token or user-supplied URL.
 func ProxyConn() (net.Conn, error) {
@@ -60,7 +64,7 @@ func ProxyConn() (net.Conn, error) {
 }
 
 func dialProxy(ctx context.Context, path string) (*Client, error) {
-	d := websocket.Dialer{HandshakeTimeout: 5 * time.Second, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	d := websocket.Dialer{HandshakeTimeout: proxyHandshakeTimeout, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		actual, e := SharedSocket()
 		if e != nil || actual != path {
 			return nil, ErrStale
@@ -85,7 +89,7 @@ func EnsureShared(ctx context.Context) error {
 		if e != nil {
 			return e
 		}
-		check, stop := context.WithTimeout(ctx, 5*time.Second)
+		check, stop := context.WithTimeout(ctx, proxyHandshakeTimeout)
 		defer stop()
 		client, e := Dial(check, path)
 		if e != nil {
@@ -149,7 +153,7 @@ func ForwardDesktop(ctx context.Context, client, upstream net.Conn, connected fu
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { client.Close(); upstream.Close() })
 	defer stop()
-	deadline := time.Now().Add(12 * time.Second)
+	deadline := time.Now().Add(proxyHandshakeTimeout)
 	upstream.SetDeadline(deadline)
 	client.SetDeadline(deadline)
 	go func() {
