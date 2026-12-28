@@ -182,7 +182,9 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 				health["androidSigner"] = buildinfo.AndroidSigner
 				health["androidSHA256"] = a.APKHash
 				health["androidBytes"] = len(a.APK)
-				health["androidChanges"] = "改进临时拒绝恢复、待答提醒、智能省电、分块续传与通知诊断。"
+				if notes := buildinfo.AndroidChanges(buildinfo.Android); notes != "" {
+					health["androidChanges"] = notes
+				}
 			}
 		}
 		if a.Energy != nil {
