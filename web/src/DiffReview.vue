@@ -169,10 +169,10 @@ onMounted(() => {
 <template>
   <div class="diff-review" :class="{ docked }">
     <header v-if="docked" class="drawer-header">
-      <div class="drawer-title">
+      <h2 class="drawer-title tool-title">
         <strong>Git 改动</strong>
         <small v-if="folder">{{ folder }}<template v-if="summary.repoPrefix"> / {{ summary.repoPrefix }}</template></small>
-      </div>
+      </h2>
       <div class="drawer-actions">
         <button
           type="button"
@@ -314,8 +314,11 @@ onMounted(() => {
   border-bottom: 1px solid var(--line);
   flex: none;
 }
-.drawer-title {
+.drawer-header .drawer-title {
   min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
 }
 .drawer-title strong {
   display: block;
