@@ -61,7 +61,19 @@ First check that Codex can complete a conversation on the host under the same op
 
 The left image shows sample ChatGPT limits. The right image shows a custom provider. Select the model name next to the composer to compare the thread's provider with the host's default sign-in. An older thread may retain a previous provider. Codex supplies these labels. They cannot establish which upstream server handled an individual request.
 
+**Fast mode** is available from the model picker on the web and Android. It shows the current setting reported by Codex. When a thread is idle and you have write access, you can turn Fast mode on or off for the next and subsequent turns. New threads can also follow the host default. Changes apply only to that thread and leave the host default intact. Fast mode may use more quota. Support depends on the Codex version, model and provider.
+
 **The API gateway and the ThreadKite relay have separate jobs.** Codex uses the gateway for model requests. A ThreadKite relay connects your devices to the host across networks. You can use an API gateway on a local network, or use a self-hosted relay with official ChatGPT sign-in. Only enter a ThreadKite pairing invitation on the remote device.
+
+## Antigravity App and Gemini (source preview)
+
+Open **Antigravity** in the Windows control panel or **Antigravity App…** in the Mac control panel. Select the project and paired owner device, confirm access and enable ThreadKite under **Automations** in Antigravity App. Access is off by default, even for paired devices. You can also share a single conversation.
+
+The Web workspace and Android WebView can discover Gemini conversations as you open or resume them in a shared project. Browse earlier messages, choose a model for one turn, attach files or images, follow tool progress and receive completion alerts. Gemini reads uploaded files by path on the host. The workspace keeps drafts separate and checks receipts after a disconnect. With a separate permission you can start a conversation in the automation’s dedicated project without mounting your folder.
+
+Opt into **per-call review** to inspect arguments and approve or deny a tool before it runs. You can also request a stop before the next model call or when the current call returns. **Main conversations started on the host also wait for review.** A working hook denies the call after about 50 seconds without an answer. Existing permissions stay unchanged. Use the desktop to respond to a native prompt that has already appeared or to interrupt generation immediately.
+
+[Setup and revocation](docs/antigravity.md#english-setup) · [Review controls and limits](docs/antigravity.md#review-tools-and-request-a-stop) · [Mobile screenshot](docs/screens/antigravity.png) · [Android approval example](docs/screens/antigravity-review.png)
 
 ## Downloads
 
@@ -83,7 +95,30 @@ These desktop builds are previews. The Mac app is ad hoc signed and has no Apple
 
 ### Windows 10 and 11
 
-You can run the entire host on Windows. Install and configure Codex CLI under your regular Windows account. Extract the ZIP and open PowerShell in the directory containing `threadline.exe`.
+Install and sign in to Codex CLI under your regular Windows account.
+
+**Desktop client (source preview).** The unified client is available in the source tree. The 0.9.0 downloads above contain the script-based host. To build the new archives, run `npm --prefix web ci --ignore-scripts` and `make portable` from the repository root, then select the Windows ZIP for your CPU in `.local/packages/`. The Android 0.6.1 development build adds native Antigravity approval and result notifications.
+
+Extract the new x64 or ARM64 archive to a stable location and open `ThreadKite.exe`. The panel uses Microsoft Edge WebView2. Choose **从 Codex 选择** (Select from Codex) to review local projects from the Codex desktop index or **添加文件夹** (Add folder) for manual selection. Only owner devices see the folders beyond the primary project. Choose LAN or import a private station file and specify any allowed preview ports.
+
+Select **保存并启动** (Save and start). If a previous installation exists, **接管并启动** (Take over and start) asks before disabling the old task. Keep the primary project, endpoint, port list, sharing mode and terminal permissions unchanged to retain pairing scope. Click **配对手机** (Pair phone). On a LAN, export the public certificate and verify its fingerprint first. Close the window to keep running in the tray. Exit to stop access. The **Antigravity** tab manages per-device permissions.
+
+Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Add an automatic project to the fixed list before granting Antigravity access in the Windows panel.
+
+**任务防休眠** (Prevent idle sleep) can be off, limited to AC power or enabled on battery as well. It applies while attached Codex tasks run or await approval. It does not override lid closure or manual sleep. During a relay outage, pairing pauses until the connection recovers.
+
+![Windows project and pairing panel with sample data](docs/screens/windows-control.png)
+
+The **Codex 与终端** (Codex and terminal) tab has two independent options. Both default to off. Changing either option and saving requires fresh pairing, even if you return to an earlier setting. Reauthorize Antigravity for the new device if needed.
+
+- **连接 Codex 共享服务** (Connect to the shared Codex service). Save, then choose **打开共享 CLI** (Open shared CLI). The phone and computer can continue the same conversation, approve commands and interrupt the current turn. **打开共享桌面版** (Open shared desktop) is experimental and requires a compatible Microsoft Store build. Finish any work in independent windows and exit them yourself. Wait for **桌面版已连接** (Desktop connected). Existing independent tasks cannot be transferred while running.
+- **允许机主设备使用完整终端** (Allow full terminal access for owner devices). Requires ConPTY on Windows 10 version 1809 or later and Windows PowerShell. In the Web or Android workspace, open a project and choose **终端 → 启动本机终端** (Terminal → Start local terminal). The shell can access files outside the project with your Windows account permissions. Close it explicitly or let it expire after 10 minutes without input.
+
+![Windows shared Codex service, desktop status and PowerShell permission with sample data](docs/screens/windows-codex.png)
+
+These screenshots use the bundled view with simulated Windows bindings. Both architectures cross-compile. Native Windows operation and live Gemini reviews still need verification.
+
+**Published 0.9.0 CLI.** The release linked above uses a per-user scheduled task. Use only one host manager at a time. To use the CLI, extract the ZIP and open PowerShell in the directory containing `threadline.exe`.
 
 ```powershell
 codex --version
@@ -159,7 +194,7 @@ Pair only trusted devices. Choose the smallest project scope and role needed. Fu
 
 Control requests use device-specific encryption over HTTPS. Trust the server delivering the web app. A relay can observe timing and traffic sizes, and the HTTPS endpoint can see preview traffic. Public preview links grant access to the selected development service, including its exposed APIs. Revoke them when finished.
 
-Finish transfers before an upgrade. Preserve the profile and pairing database. On Windows and Linux stop the service with the old installer and run the new one. The Mac installer retains `previous.app`. Install Android updates over the existing app after checking the [signing certificate](android/release-cert.sha256). The web interface updates with the host. Native features require the corresponding APK.
+Finish transfers before an upgrade. Preserve the profile and pairing database. For the Windows GUI, disable the ThreadKite automation in Antigravity, exit the tray app, replace the files in place, then reopen the app and re-enable the automation. For the Windows CLI and Linux, stop the service with the old installer and run the new one. The Mac installer retains `previous.app`. Install Android updates over the existing app after checking the [signing certificate](android/release-cert.sha256). The web interface updates with the host. Native features require the corresponding APK.
 
 See [deployment, privacy and recovery](docs/operations.en.md) and the [security policy](SECURITY.md). Keep pairing links, credentials, private projects and unreviewed diagnostics out of public issues.
 

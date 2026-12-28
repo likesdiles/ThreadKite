@@ -294,6 +294,29 @@ jobs:
           sha256sum --check *linux-amd64.tar.gz.sha256
           tar xzf *linux-amd64.tar.gz
           ./threadkite-*-linux-amd64/threadline -h 2>&1 | grep -F -- '-resident'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: runner.os == 'Windows'
+        with:
+          persist-credentials: false
+          path: windows-tests
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        if: runner.os == 'Windows'
+        with:
+          go-version-file: windows-tests/go.mod
+          cache-dependency-path: windows-tests/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: runner.os == 'Windows'
+        with:
+          node-version: 24
+      - name: Install the pinned Codex CLI for the Windows proxy test
+        if: runner.os == 'Windows'
+        run: npm install --global @openai/codex@0.180.0
+      - name: Verify Windows proxy, named pipes, ConPTY, writer locks and migration
+        if: runner.os == 'Windows'
+        working-directory: windows-tests
+        env:
+          THREADLINE_WINDOWS_PROXY: '1'
+        run: go test -count=1 -timeout=120s -run '^TestDesktop' ./cmd/threadline ./internal/antigravity ./internal/workspace ./internal/codex
       - name: Launch packaged Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
@@ -305,6 +328,10 @@ jobs:
           $bin = Get-Item test/*windows-amd64/threadline.exe
           $help = & $bin.FullName -h 2>&1
           if ($LASTEXITCODE -ne 0 -or "$help" -notmatch '-resident') { throw 'Launch failed' }
+          $gui = Get-Item test/*windows-amd64/ThreadKite.exe
+          $process = Start-Process -FilePath $gui.FullName -ArgumentList '-panel-check' -PassThru
+          if (!$process.WaitForExit(45000)) { $process.Kill(); throw 'Desktop check timed out' }
+          if ($process.ExitCode -ne 0) { throw 'WebView2 or desktop bridge check failed' }
   publish:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && needs.android.outputs.official == '1'
     environment: github-release

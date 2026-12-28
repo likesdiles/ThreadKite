@@ -9,7 +9,18 @@ export interface Device {
   issued: number
 }
 export let imageChunks = false
+export function isDesktopReference(id: string) {
+  return /^ag-[0-9a-f]{32}$/.test(id)
+}
+export interface DesktopThread {
+  kind?: 'create' | 'waiting' | 'independent'
+  reference: string
+  thread: string
+  projectId: string
+  name: string
+}
 export interface Home {
+  antigravity?: DesktopThread[]
   imageChunks?: boolean
   peer?: { stun: string }
   android?: string
@@ -40,7 +51,11 @@ export interface Summary {
   joined?: boolean
   status: { type: string }
 }
+export type Speed = 'fast' | 'standard' | 'other'
 export interface Model {
+  supportsFast?: boolean
+  isDefault?: boolean
+  defaultSpeed?: Speed
   model: string
   displayName: string
   supportedReasoningEfforts: { reasoningEffort: string }[]
@@ -115,7 +130,8 @@ export async function connect(input = '') {
   const query = new URLSearchParams(location.search)
   projectId = invitation || input ? '' : query.get('project') || ''
   invitation = ''
-  const home = await call<Home>('home', { thread: query.get('thread') || '' })
+  const thread = query.get('thread') || ''
+  const home = await call<Home>('home', { thread: isDesktopReference(thread) ? '' : thread })
   imageChunks = home.imageChunks === true
   projectId = home.projectId || ''
   const enrolled = token
@@ -133,10 +149,12 @@ export async function call<T = unknown>(
 ): Promise<T> {
   if (!valid.test(credential)) throw Error('403')
   // Capture the tab's selection before any async work, including key import.
-  // Only the sidebar's read-only list carries its own project selection.
-  const selected =
-    fixed ??
-    (projectId && !['claim', 'overview', 'list'].includes(op) ? { ...body, projectId } : body)
+  // The sidebar and the desktop conversation picker carry their own project selection.
+  const explicitProject =
+    ['claim', 'overview', 'list'].includes(op) || op.startsWith('antigravity.') ||
+    (op.startsWith('upload.') && 'projectId' in body) ||
+    (op === 'operation.receipt' && 'projectId' in body)
+  const selected = fixed ?? (projectId && !explicitProject ? { ...body, projectId } : body)
   const [id, secret] = credential.split('.')
   const key = await crypto.subtle.importKey(
     'raw',

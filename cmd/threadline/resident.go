@@ -18,9 +18,19 @@ import (
 )
 
 // The Windows and Linux login services run as the installing user, with
-// exactly one explicitly selected local project and no terminal permission.
+// one primary project and no terminal permission by default. The GUI can
+// separately opt into sharing, owner-only projects and terminal access.
 type profile struct {
+	PairingEpoch                               string   `json:"PairingEpoch,omitempty"`
+	Terminal                                   bool     `json:"Terminal,omitempty"`
+	Energy                                     string   `json:"Energy,omitempty"`
+	Sync                                       bool     `json:"Sync,omitempty"`
+	Index                                      string   `json:"Index,omitempty"`
+	Excluded                                   []string `json:"Excluded"`
 	Project, Host, Preview, Key, Socket, Ports string
+	Extra                                      []string `json:"Extra,omitempty"`
+	Managed                                    bool     `json:"Managed,omitempty"`
+	Paused                                     bool     `json:"Paused,omitempty"`
 }
 
 var domainRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
@@ -29,6 +39,23 @@ var keyRE = regexp.MustCompile(`^[a-f0-9]{64}$`)
 func (p *profile) valid() bool {
 	if p.Project == "" || filepath.Dir(p.Project) == p.Project || codex.Root(p.Project) != p.Project || (p.Socket != "stdio" && p.Socket != "auto") {
 		return false
+	}
+	if (p.PairingEpoch != "" && (!p.Managed || !keyRE.MatchString(p.PairingEpoch))) || (p.Terminal && !p.Managed) || !validEnergy(p.Energy) || (p.Sync && (!p.Managed || p.Index == "" || p.Excluded == nil)) {
+		return false
+	}
+	if len(p.Extra) > 255 || len(p.Extra) > 0 && !p.Managed {
+		return false
+	}
+	for i, path := range p.Extra {
+		info, e := os.Stat(path)
+		if e != nil || !info.IsDir() || path != codex.Root(path) || filepath.Dir(path) == path || path == p.Project {
+			return false
+		}
+		for _, other := range p.Extra[:i] {
+			if strings.EqualFold(path, other) {
+				return false
+			}
+		}
 	}
 	if p.Ports != "" {
 		for _, v := range strings.Split(p.Ports, ",") {
@@ -82,11 +109,10 @@ func (p *profile) importSite(path string) error {
 }
 
 func resident(ctx context.Context, mode, project, site, ports, socket string) ([]string, error) {
-	base, e := os.UserConfigDir()
+	base, e := residentDir()
 	if e != nil {
 		return nil, e
 	}
-	base = filepath.Join(base, "Threadline", "Resident")
 	path := filepath.Join(base, "profile.json")
 	if mode == "setup" {
 		if e = os.MkdirAll(base, 0700); e != nil {
@@ -136,13 +162,12 @@ func resident(ctx context.Context, mode, project, site, ports, socket string) ([
 		fmt.Println("已配置当前用户的 ThreadKite。仅允许所选项目，终端关闭。")
 		return nil, nil
 	}
-	info, e := os.Lstat(path)
-	if e != nil || !info.Mode().IsRegular() || info.Size() > 65536 || !platform.Private(path, info) {
-		return nil, errors.New("无法安全读取常驻配置")
-	}
-	data, e := os.ReadFile(path)
-	if e != nil || json.Unmarshal(data, &p) != nil || !p.valid() {
+	p, e = loadProfile(base)
+	if e != nil || !p.valid() {
 		return nil, errors.New("项目不可用或常驻配置无效")
+	}
+	if p.Managed && (mode == "start" || mode == "pair") {
+		return nil, errors.New("已由 ThreadKite 图形客户端管理，请打开 ThreadKite.exe")
 	}
 	if mode == "check" {
 		ctx, stop := context.WithTimeout(ctx, 12*time.Second)
@@ -157,6 +182,9 @@ func resident(ctx context.Context, mode, project, site, ports, socket string) ([
 		defer c.Close()
 		return nil, c.Compatibility(ctx).Report()
 	}
+	return p.launchArgs(base, mode)
+}
+func (p profile) launchArgs(base, mode string) ([]string, error) {
 	args := []string{"-project", p.Project, "-socket", p.Socket, "-data", base, "-control"}
 	if p.Host != "" {
 		os.Setenv("THREADLINE_RELAY_KEY", p.Key)
@@ -167,10 +195,18 @@ func resident(ctx context.Context, mode, project, site, ports, socket string) ([
 	} else {
 		args = append(args, "-lan")
 	}
+	if p.Terminal && p.Managed {
+		args = append(args, "-terminal")
+	}
 	if p.Ports != "" {
 		args = append(args, "-ports", p.Ports)
 	}
 	switch mode {
+	case "managed":
+		if !p.Managed || p.Paused {
+			return nil, errors.New("手机入口尚未开启")
+		}
+		args = append(args, "-quiet")
 	case "start":
 		args = append(args, "-quiet")
 	case "pair":

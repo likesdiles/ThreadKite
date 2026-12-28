@@ -56,6 +56,12 @@ const labels: Record<string, string> = {
   'action.cancel': '取消',
   'action.interrupt': '中断任务',
   'action.send': '发送消息',
+  'action.speed': '调整快速模式',
+  'antigravity.approve': '同意 Antigravity 本次工具调用',
+  'antigravity.deny': '拒绝 Antigravity 本次工具调用',
+  'antigravity.stop': '请求 Antigravity 下一步停止',
+  'antigravity.start': '新建 Antigravity 独立对话',
+  'antigravity.send': '向 Antigravity 发送消息',
   'action.queue': '加入提示词队列',
   'action.queueStart': '启动原生队列消息',
   'action.remove': '移除排队消息',
@@ -265,6 +271,10 @@ onUnmounted(() => {
         <template v-if="home.device.role === 'owner'">
           <NotificationChannels v-if="!home.lab" />
           <h2>已配对设备</h2>
+          <details v-if="!home.lab && home.project">
+            <summary>本机设备 ID · 用于电脑端授权</summary>
+            <code style="overflow-wrap:anywhere;user-select:all">{{ home.device.id }}</code>
+          </details>
           <button class="row" :disabled="busy" @click="run(refresh)">刷新成员列表</button>
           <section v-for="group in members" :key="group[0].member" class="member">
             <div class="row" v-for="d in group" :key="d.id">

@@ -17,7 +17,7 @@ include('Go', go('env', 'GOROOT'))
 const deps = go(
   'list',
   '-tags',
-  'webui',
+  process.env.THREADKITE_PANEL_NOTICES ? 'webui,desktop,production' : 'webui',
   '-deps',
   '-f',
   '{{if .Module}}{{if not .Module.Main}}{{.Module.Path}} {{.Module.Version}} {{.Module.Dir}}{{end}}{{end}}',
@@ -49,4 +49,9 @@ for (const name of [
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
   include(pkg.name + ' ' + pkg.version, dir)
   if (name === 'elkjs') console.log('ELK source (EPL-2.0): https://github.com/kieler/elkjs/tree/v' + pkg.version)
+}
+
+if (process.env.THREADKITE_PANEL_NOTICES) {
+  console.log('Figtree / OFL')
+  console.log(readFileSync('web/desktop/public/OFL.txt','utf8'))
 }

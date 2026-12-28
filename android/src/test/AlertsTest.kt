@@ -83,6 +83,13 @@ private fun reminderTests() {
 }
 
 fun main() {
+    val approval = Alert("ag-1", "agApproval", 1L)
+    check(approval.channel == "requests" && approval.title.contains("等待审批"))
+    check(ReminderSchedule.next(approval, 1L, 5, 2).due == 0L)
+    check(Alerts.update(listOf(approval), listOf(Alert("ag-1", "clear", 2L)), 2L) { true }.isEmpty())
+    check(Alert("ag-1", "agDone", 1L).channel == "results")
+    check(Alert("ag-2", "agFailed", 2L).channel == "errors")
+    check(Alert("ag-1", "agDone", 1L).title == "Antigravity 任务已完成")
     reminderTests()
     val site = "https://desk.test"
     with(WorkspacePolicy) {

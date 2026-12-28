@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"threadline/internal/antigravity"
 	"threadline/internal/buildinfo"
 	"threadline/internal/codex"
 	"threadline/internal/link"
@@ -29,6 +30,7 @@ type Project struct {
 	Tools     *workspace.Tools `json:"-"`
 }
 type App struct {
+	Gravity      antigravity.Local
 	Peers        *link.Peers
 	Energy       func() string
 	uploads      workspace.Uploads
@@ -241,6 +243,9 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			a.Push.ReceiveNotices(d, raw)
 		}
 		result, err := a.Push.Native.Wait(ctx, d, op, raw, func(id string) bool {
+			if ref, ok := strings.CutPrefix(id, "desktop:"); ok {
+				return a.allowsDesktop(d, ref)
+			}
 			for _, p := range a.catalog(true) {
 				if p.ID == id && p.OwnerOnly {
 					return true
@@ -248,6 +253,14 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			}
 			return false
 		}, func(project, thread, kind string) bool {
+			if kind == "agApproval" {
+				for _, g := range a.Gravity.Grants() {
+					if g.Device == d.ID && g.Reference() == thread {
+						return a.canReview(g) && a.Gravity.ReviewPending(g)
+					}
+				}
+				return false
+			}
 			if project == "" {
 				return space != nil && space.PendingNotice(thread, kind)
 			}
@@ -288,6 +301,9 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		}
 		return result, err
 	}
+	if op == "antigravity.list" && owner && a.Store != nil && a.Store.Active(d.ID) {
+		return a.desktopThreads(d, projects), nil
+	}
 	if op == "catalog" && owner && a.SyncProjects {
 		return projects, nil
 	}
@@ -325,6 +341,9 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		}
 	} else if p.ProjectID != "" {
 		return nil, codex.ErrStale
+	}
+	if strings.HasPrefix(op, "antigravity.") {
+		return a.desktop(ctx, d, op, p, raw, space, tools, selected)
 	}
 	if op == "operation.receipt" {
 		if !operator || space == nil || !space.Control || a.Store == nil {
@@ -382,6 +401,9 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 		if !owner || !space.Control || tools == nil || tools.Root == "" || tools.Root != space.Root {
 			return nil, link.Denied
 		}
+		if id, ok := strings.CutPrefix(p.Thread, "desktop:"); ok && (!strings.HasPrefix(op, "upload.") || space.Lab || space.Only != "" || !a.Gravity.CanAttach(d.ID, space.Root, id)) {
+			return nil, link.Denied
+		}
 		switch op {
 		case "upload.begin":
 			return a.uploads.Begin(scope, p.Name, p.Size)
@@ -432,7 +454,11 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 		if owner && a.Peers != nil {
 			peer = codex.M{"stun": a.Peers.STUN}
 		}
-		return codex.M{"imageChunks": true, "peer": peer, "android": apk, "shared": space.Shared, "folder": folder, "device": d, "host": space.Host, "thread": space.Initial, "lab": space.Lab, "project": space.Root != "", "control": operator && space.Control, "push": a.Push.Public, "public": owner && a.Preview.Domain != "", "terminal": owner && tools.Terminal, "projects": projects, "projectId": selected, "syncProjects": owner && a.SyncProjects}, nil
+		home := codex.M{"imageChunks": true, "peer": peer, "android": apk, "shared": space.Shared, "folder": folder, "device": d, "host": space.Host, "thread": space.Initial, "lab": space.Lab, "project": space.Root != "", "control": operator && space.Control, "push": a.Push.Public, "public": owner && a.Preview.Domain != "", "terminal": owner && tools.Terminal, "projects": projects, "projectId": selected, "syncProjects": owner && a.SyncProjects}
+		if threads := a.desktopThreads(d, projects); len(threads) > 0 {
+			home["antigravity"] = threads
+		}
+		return home, nil
 	case "list":
 		list, e := space.List(ctx)
 		if !operator {
@@ -528,7 +554,11 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 		}
 		return codex.M{"usage": a.Space.Usage.Read(ctx), "alerts": a.Store.QuotaAlerts(d.ID)}, nil
 	case "models":
-		return space.Models(ctx, p.Thread)
+		models, err := space.Models(ctx, p.Thread)
+		if err == nil && p.Thread == "" && p.Mode == "speed" {
+			return codex.M{"models": models, "speed": space.NewThreadSpeed(ctx)}, nil
+		}
+		return models, err
 	case "retry":
 		return true, space.Retry(ctx, p.Thread)
 	case "thread.restore":

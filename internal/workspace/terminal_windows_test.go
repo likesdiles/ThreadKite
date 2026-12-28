@@ -1,0 +1,54 @@
+package workspace
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDesktopConPTY(t *testing.T) {
+	tools := &Tools{Root: t.TempDir()}
+	if _, e := tools.Shell("owner", "start", ""); e == nil {
+		t.Fatal("terminal not opt-in")
+	}
+	tools.Terminal = true
+	defer tools.Close("")
+	if _, e := tools.Shell("owner", "start", ""); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := tools.Shell("second", "read", ""); e == nil {
+		t.Fatal("device isolation")
+	}
+	send := func(s string) {
+		t.Helper()
+		if _, e := tools.Shell("owner", "write", s); e != nil {
+			t.Fatal(e)
+		}
+	}
+	await := func(s string) {
+		t.Helper()
+		for range 220 {
+			out, e := tools.Shell("owner", "read", "")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if strings.Contains(out, s) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("missing terminal output", s)
+	}
+	send("$tk=40; Write-Output ('中文-' + ($tk+2))\n")
+	await("中文-42")
+	send("Write-Output ('running-' + $tk); Start-Sleep -Seconds 45\n")
+	await("running-40")
+	send("\x03")
+	time.Sleep(350 * time.Millisecond)
+	send("Write-Output ('result-' + ($tk+3))\n")
+	await("result-43")
+	tools.Close("owner")
+	if _, e := tools.Shell("owner", "read", ""); e == nil {
+		t.Fatal("terminal survived close")
+	}
+}

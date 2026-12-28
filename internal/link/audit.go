@@ -17,7 +17,7 @@ type Entry struct {
 func (s *Store) record(device string, q Request, ok bool) {
 	op := q.Op
 	switch op {
-	case "upload.begin", "upload.cancel", "channels.save", "channels.delete", "channels.test":
+	case "antigravity.approve", "antigravity.deny", "antigravity.stop", "antigravity.start", "antigravity.send", "upload.begin", "upload.cancel", "channels.save", "channels.delete", "channels.test":
 	case "file.download":
 		var part struct{ Offset int64 }
 		if json.Unmarshal(q.Body, &part) != nil || part.Offset != 0 {
@@ -39,7 +39,7 @@ func (s *Store) record(device string, q Request, ok bool) {
 			op += "." + p.Mode
 		} else {
 			switch p.Action.Kind {
-			case "accept", "decline", "cancel", "interrupt", "send", "answer", "asyncAnswer", "rename", "queue", "remove", "first", "edit", "queueStart":
+			case "accept", "decline", "cancel", "interrupt", "send", "answer", "asyncAnswer", "rename", "speed", "queue", "remove", "first", "edit", "queueStart":
 				op += "." + p.Action.Kind
 			default:
 				return

@@ -7,7 +7,9 @@ dst=.local/packages
 mkdir -p "$dst"
 tmp=$(mktemp -d "$PWD/.local/portable.XXXXXXXX")
 trap 'case "$tmp" in "$PWD"/.local/portable.*) rm -rf -- "$tmp";; esac' EXIT
+test -f cmd/threadline/panel/dist/index.html || npm --prefix web run desktop
 node scripts/notices.mjs > "$tmp/THIRD_PARTY_NOTICES.txt"
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 THREADKITE_PANEL_NOTICES=1 node scripts/notices.mjs > "$tmp/WINDOWS_NOTICES.txt"
 apk=$(sh scripts/android-package.sh)
 flags="-s -w"
 if [ -n "${THREADKITE_REPOSITORY:-}" ]; then
@@ -34,6 +36,18 @@ for target in linux-amd64 linux-arm64 windows-amd64 windows-arm64; do
   if [ -n "$apk" ];then cp "$apk" "$dir/ThreadKite-android.apk";fi
   if [ "$os" = windows ];then
     cp scripts/install-windows.ps1 "$dir/"
+    cp "$tmp/WINDOWS_NOTICES.txt" "$dir/THIRD_PARTY_NOTICES.txt"
+    mkdir -p "$dir/docs/screens"
+    cp docs/antigravity.md "$dir/docs/"
+    cp docs/screens/antigravity*.png docs/screens/windows-*.png "$dir/docs/screens/"
+    node --input-type=module - "$dir/docs" <<'NODE'
+import { readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+const docs = process.argv[2]
+for (const [,target] of readFileSync(join(docs, 'antigravity.md'),'utf8').matchAll(/!?\[[^\]]*\]\((screens\/[^)]+)\)/g)) {
+  if (!statSync(join(docs, target)).size) throw Error('Missing screenshot: ' + target)
+}
+NODE
     bin="$dir/threadline.exe"
   else
     cp scripts/install-linux.sh "$dir/"
@@ -44,13 +58,16 @@ for target in linux-amd64 linux-arm64 windows-amd64 windows-arm64; do
   fi
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -tags webui -trimpath -ldflags="$flags" -o "$bin" ./cmd/threadline
   if [ "$os" = windows ]; then
+    CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -tags webui,desktop,production -trimpath -ldflags="$flags -H windowsgui" -o "$dir/ThreadKite.exe" ./cmd/threadline
     if [ -n "${THREADKITE_WIN_CERT:-}${THREADKITE_WIN_KEY:-}" ]; then
       : "${THREADKITE_WIN_CERT:?Authenticode certificate required}"
       : "${THREADKITE_WIN_KEY:?Signing key required}"
       : "${THREADKITE_WIN_TIMESTAMP:?Timestamp server required}"
-      osslsigncode sign -certs "$THREADKITE_WIN_CERT" -key "$THREADKITE_WIN_KEY" -h sha256 -ts "$THREADKITE_WIN_TIMESTAMP" -in "$bin" -out "$tmp/signed.exe"
-      osslsigncode verify -in "$tmp/signed.exe"
-      mv "$tmp/signed.exe" "$bin"
+      for bin in "$bin" "$dir/ThreadKite.exe"; do
+        osslsigncode sign -certs "$THREADKITE_WIN_CERT" -key "$THREADKITE_WIN_KEY" -h sha256 -ts "$THREADKITE_WIN_TIMESTAMP" -in "$bin" -out "$tmp/signed.exe"
+        osslsigncode verify -in "$tmp/signed.exe"
+        mv "$tmp/signed.exe" "$bin"
+      done
     fi
     file="$base.zip"
     (cd "$tmp";zip -Xqr "$file" "$base";unzip -tq "$file")

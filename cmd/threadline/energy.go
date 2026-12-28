@@ -17,6 +17,7 @@ import (
 // watchdog lease. A hung client cannot leave the machine awake indefinitely.
 type energy struct {
 	path    string
+	fixed   string
 	current chan int
 	mu      sync.Mutex
 	state   string
@@ -36,7 +37,17 @@ func (e *energy) status() string {
 	}
 	return e.state
 }
+
+var desktopPower func(string) *energy
+
+func validEnergy(mode string) bool {
+	return mode == "" || mode == "off" || mode == "ac" || mode == "always"
+}
+
 func (e *energy) policy() string {
+	if e.fixed != "" && validEnergy(e.fixed) {
+		return e.fixed
+	}
 	st, err := os.Lstat(e.path)
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() > 32 || !platform.Owned(e.path, st) {
 		return "off"

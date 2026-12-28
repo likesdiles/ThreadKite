@@ -22,7 +22,7 @@ var threadUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 // Only the default local control socket shares a known CODEX_HOME with the
 // desktop. Never inspect the user's lock directory for a custom or lab server.
 func localWriterDirectory(socket string) string {
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		return ""
 	}
 	home, err := homeDirectory()

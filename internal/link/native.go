@@ -61,6 +61,28 @@ func (f *Feed) Sender(project string, ownerOnly bool) func(string, string) {
 	}
 }
 
+// Desktop notices are device-specific and ephemeral. The ordinary durable
+// Codex journal cannot retain a device restriction across a restart.
+func (f *Feed) DesktopResult(device, reference, state string) {
+	if device == "" || reference == "" {
+		return
+	}
+	var kind string
+	switch state {
+	case "done":
+		kind = "agDone"
+	case "failed":
+		kind = "agFailed"
+	case "review":
+		kind = "agApproval"
+	case "clear":
+		kind = "agClear"
+	default:
+		return
+	}
+	f.publish(Event{Kind: kind, Thread: reference, device: device, project: "desktop:" + reference, ownerOnly: true})
+}
+
 func (f *Feed) publish(e Event) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -121,7 +143,7 @@ func compactNative(events []Event) []Event {
 			key = "\x00" + strings.TrimRight(e.Kind, "0123456789")
 		}
 		if prev, ok := latest[key]; ok {
-			if e.Kind == "clear" && (events[prev].Kind == "done" || events[prev].Kind == "failed") {
+			if e.Kind == "clear" && (events[prev].Kind == "done" || events[prev].Kind == "failed" || events[prev].Kind == "agDone" || events[prev].Kind == "agFailed") {
 				events[i].Kind = ""
 				continue
 			}
@@ -176,16 +198,17 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 		return true, nil
 	}
 	var q struct {
-		Epoch     string
-		After     int64
-		Latest    bool
-		Immediate bool
-		Receiving bool
-		Idle      bool
-		Seconds   int
-		Separate  bool
-		Review    []int64
-		Receipts  []struct {
+		Antigravity bool
+		Epoch       string
+		After       int64
+		Latest      bool
+		Immediate   bool
+		Receiving   bool
+		Idle        bool
+		Seconds     int
+		Separate    bool
+		Review      []int64
+		Receipts    []struct {
 			Seq   int64
 			State string
 		}
@@ -272,6 +295,9 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 		completionCutoff := time.Now().Add(-24 * time.Hour).UnixMilli()
 		for _, e := range copyEvents {
 			b.After = max(b.After, e.Seq)
+			if strings.HasPrefix(e.project, "desktop:") && (!q.Antigravity || allowed == nil) {
+				continue
+			}
 			if e.Kind == "finished" && !q.Separate {
 				continue
 			}
@@ -283,6 +309,12 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 			}
 			if e.Kind == "" || (e.device != "" && e.device != d.ID) || e.At/1000 < d.Issued || (e.ownerOnly && (d.Role != "owner" || !allowed(e.project))) {
 				continue
+			}
+			if e.Kind == "agApproval" && (pending == nil || !pending(e.project, e.Thread, e.Kind)) {
+				continue
+			}
+			if e.Kind == "agClear" {
+				e.Kind = "clear"
 			}
 			// The shared server replays live requests when the agent joins.
 			// Never ring for an old approval that may have been resolved offline.
