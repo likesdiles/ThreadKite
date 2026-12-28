@@ -5,6 +5,7 @@ endif
 .PHONY: build check verify lab
 build:
 	npm --prefix web run build
+	npm --prefix web run desktop
 	go build -tags webui -o .local/threadline ./cmd/threadline
 check:
 	go vet ./...

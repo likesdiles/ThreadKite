@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   Square,
   SquareTerminal,
+  Zap,
   X,
   Globe,
   Pin,
@@ -41,7 +42,7 @@ import UsageCard from './UsageCard.vue'
 import ConnectionHealth from './ConnectionHealth.vue'
 import QuestionSteps from './QuestionSteps.vue'
 import QuestionHistory from './QuestionHistory.vue'
-import { call, canResumePairing, linked, nativeAndroid, type Model, type Summary } from './api'
+import { call, canResumePairing, isDesktopReference, linked, nativeAndroid, type Model, type Speed, type Summary } from './api'
 import FileDownload from './FileDownload.vue'
 import FileStatus from './FileStatus.vue'
 import { sizeLabel, downloadStatus, recentTransfers } from './transfers'
@@ -53,6 +54,7 @@ import Preview from './Preview.vue'
 import WindowList from './WindowList.vue'
 import Tools from './Tools.vue'
 import Attachment from './Attachment.vue'
+import Antigravity from './Antigravity.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import InlineImage from './InlineImage.vue'
 import ImageViewer from './ImageViewer.vue'
@@ -88,6 +90,7 @@ const {
   mode,
   model,
   effort,
+  newSpeed,
   image,
   files,
   progress,
@@ -117,6 +120,11 @@ const {
   act,
 } = useThread()
 const sheet = ref<InstanceType<typeof AccessibleDialog>>()
+const desktop = ref<InstanceType<typeof Antigravity>>()
+const initialDesktop = new URLSearchParams(location.search).get('thread') || ''
+if (isDesktopReference(initialDesktop)) {
+  watch(desktop, instance => instance?.openNotice(initialDesktop), { once: true, flush: 'post' })
+}
 const hostInputId = useId()
 const picture = ref<Picture>()
 watch([current, () => home.value?.device.id, () => home.value?.projectId], () => {
@@ -512,6 +520,54 @@ const copying = ref(''),
 const modelErr = ref(''),
   newHost = ref('')
 const showAccount = ref(false)
+const defaultSpeed = ref<Speed | ''>('')
+const speedError = ref('')
+const changingSpeed = ref(false)
+const speedLabel = (v?: string) =>
+  v === 'fast' ? '已开启' : v === 'standard' ? '已关闭' : v === 'other' ? '其他服务档位' : '未报告'
+const speed = computed(() => mode.value === 'new' ? newSpeed.value : data.value?.speed || '')
+const speedModel = computed(() => {
+  const name = model.value || data.value?.model
+  return models.value.find(m => name ? m.model === name : m.isDefault)
+})
+const follows = computed(() => {
+  const value = defaultSpeed.value || speedModel.value?.defaultSpeed
+  return value === 'fast' && speedModel.value?.supportsFast === false ? '' : value
+})
+async function changeSpeed(event: Event) {
+  const el = event.target as HTMLSelectElement
+  const value = el.value
+  if (mode.value === 'new') {
+    speedError.value = ''
+    if (value === '' || value === 'fast' || value === 'standard') newSpeed.value = value
+    return
+  }
+  // Keep the confirmed value selected until the shared App Server replies.
+  el.value = speed.value
+  if (changingSpeed.value || (value !== 'fast' && value !== 'standard')) return
+  const target = current.value
+  speedError.value = ''
+  changingSpeed.value = true
+  try {
+    const ok = await act('speed', value)
+    if (target === current.value && (!ok || data.value?.speed !== value))
+      speedError.value = '未确认变更，请检查 Codex 版本、模型和账号权限。'
+  } finally {
+    changingSpeed.value = false
+  }
+}
+watch([current, mode, () => home.value?.projectId, () => home.value?.device.id], () => {
+  defaultSpeed.value = ''
+  speedError.value = ''
+})
+watch(() => data.value?.speed, () => { speedError.value = '' })
+watch(speedModel, selected => {
+  if (selected) speedError.value = ''
+  if (mode.value === 'new' && newSpeed.value === 'fast' && selected?.supportsFast === false) {
+    newSpeed.value = ''
+    speedError.value = '所选模型不支持快速模式，已恢复跟随 Codex。'
+  }
+})
 let modelsRequest: AbortController | undefined
 function cancelChecks() {
   showAccount.value = false
@@ -538,12 +594,15 @@ onMounted(() => {
   Object.assign(window, {
     threadKiteState: {
       get dirty() {
-        return !!(hasDraft.value || busy.value || receipt.value || progress.value ||
+        return !!(desktop.value?.dirty || hasDraft.value || busy.value || receipt.value || progress.value ||
           downloadStatus.value.active || downloadStatus.value.resume)
       },
     },
     threadKiteOpen(command: string, id: string) {
       if (!home.value) return false
+      if (command === 'thread' && isDesktopReference(id)) {
+        return desktop.value?.openNotice(id) ?? false
+      }
       if (command === 'thread' && id && id === current.value && mode.value === 'chat') {
         full('')
         picture.value = undefined
@@ -683,8 +742,12 @@ async function details(modelSheet = false) {
     models.value = []
     modelErr.value = '正在从 Codex 读取模型…'
     try {
-      const available = await call<Model[]>('models', { thread: current.value }, req.signal)
+      const reply = await call<Model[] | { models: Model[]; speed: Speed | '' }>(
+        'models', { thread: current.value, mode: 'speed' }, req.signal,
+      )
       if (req.signal.aborted) return
+      const available = Array.isArray(reply) ? reply : reply.models
+      defaultSpeed.value = Array.isArray(reply) ? '' : reply.speed
       models.value = available
       modelErr.value = ''
       const selected = available.find((v) => v.model === model.value)
@@ -894,6 +957,12 @@ const queueHint = computed(() => {
       </section>
     </main>
     <template v-else>
+      <Antigravity
+        v-if="owner && home.antigravity?.length"
+        ref="desktop"
+        :key="home.device.id"
+        :home="home"
+      />
       <aside v-if="listHome && (wide || (mode === 'list' && !panel))" class="sessions" aria-label="会话列表">
         <template v-if="wide">
           <div class="sidebar-brand">
@@ -936,6 +1005,11 @@ const queueHint = computed(() => {
         </header>
         <nav class="inbox" aria-label="会话" :key="allProjects ? 'all' : listHome.projectId">
           <div class="list-controls">
+            <button v-if="owner && home.antigravity?.length" class="row desktop-entry"
+              @click="desktop?.open()">
+              <Monitor /><span>Antigravity App</span>
+              <small>{{ desktop?.badge || '接续桌面对话' }}</small><ChevronRight />
+            </button>
             <ProjectPicker
               :home="listHome"
               :busy="busy"
@@ -1637,7 +1711,10 @@ const queueHint = computed(() => {
                 class="source"
                 @click="details(true)"
               >
-                {{ model || data?.model || '当前模型' }} {{ effort }}<span class="sr-only"> 选择模型</span><ChevronDown />
+                <Zap v-if="speed === 'fast'" class="fast-icon" aria-hidden="true" />
+                <span class="model-name">{{ model || data?.model || '当前模型' }} {{ effort }}</span>
+                <span v-if="speed === 'fast'" class="fast-tag">快速</span>
+                <span class="sr-only"> 选择模型</span><ChevronDown />
               </button>
               <button
                 type="button"
@@ -1721,12 +1798,13 @@ const queueHint = computed(() => {
       <AccessibleDialog
         ref="sheet"
         :title="creating ? '选择新会话的项目' : showModels ? '模型与思考强度' : '连接详情'"
-        section-class="panel"
+        :section-class="showModels ? 'panel model-panel' : 'panel'"
         @close="renaming = false; cancelChecks()"
       >
           <section v-if="data && !creating && !home.lab" class="session-source" aria-label="会话模型来源">
             <div>{{ data.providerLoaded ? '当前会话提供方' : '会话记录的提供方' }}<strong>{{ provider }}</strong></div>
             <div>会话模型<strong>{{ data.model || '未报告' }}</strong></div>
+            <div>快速模式<strong aria-live="polite">{{ speedLabel(data.speed) }}</strong></div>
             <small>默认登录变更后，旧会话可能沿用原配置。实际请求地址请在电脑端核对。</small>
           </section>
           <UsageCard
@@ -1766,12 +1844,25 @@ const queueHint = computed(() => {
                 </option>
               </select></label
             >
-            <p class="note">
-              {{
-                modelErr ||
-                '跟随 Codex 会沿用电脑端设置。已有会话的供应商可能与默认配置不同。'
-              }}
-            </p>
+            <template v-if="!home.lab">
+              <label>快速模式
+                <select aria-label="快速模式" :value="speed" @change="changeSpeed"
+                  :disabled="!online || busy || changingSpeed || running || waiting || !!receipt ||
+                    (mode !== 'new' && (!data?.writable || speed === 'other'))">
+                  <option v-if="mode === 'new'" value="">跟随 Codex{{ follows ? '（' + speedLabel(follows) + '）' : '' }}</option>
+                  <option v-else-if="!speed || speed === 'other'" :value="speed" disabled>{{ speedLabel(speed) }}</option>
+                  <option value="standard">关闭</option>
+                  <option value="fast" :disabled="speedModel?.supportsFast === false">开启</option>
+                </select>
+              </label>
+              <p class="note" aria-live="polite">
+                {{ changingSpeed ? '正在同步到 Codex…' : speedError ||
+                  (speedModel?.supportsFast === false ? '所选模型未提供快速模式。' :
+                    mode === 'new' ? '仅用于新会话。快速模式可能消耗更多额度。' :
+                    '同步到当前会话，从下一轮起生效。快速模式可能消耗更多额度。') }}
+              </p>
+            </template>
+            <p class="note">{{ modelErr || '跟随 Codex 会沿用电脑端设置。' }}</p>
             <button class="sync primary" @click="sheet?.close()">完成</button>
           </template>
           <template v-else>

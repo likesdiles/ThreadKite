@@ -35,7 +35,7 @@ func TestReverse(t *testing.T) {
 			return
 		}
 		io.WriteString(w, r.Host+r.URL.Path)
-	}), dialer)
+	}), dialer, nil)
 	for i := 0; i < 80; i++ {
 		h.mu.RLock()
 		ok := h.active != nil
@@ -78,7 +78,7 @@ func TestReverse(t *testing.T) {
 	if err != nil || string(b) != "hmr" {
 		t.Fatal("relay upgrade", err)
 	}
-	if err := connect(ctx, edge.URL, key+"invalid", http.NotFoundHandler(), dialer); err == nil {
+	if err := connect(ctx, edge.URL, key+"invalid", http.NotFoundHandler(), dialer, nil); err == nil {
 		t.Fatal("wrong key accepted")
 	}
 }
@@ -94,9 +94,21 @@ func TestRelayReconnect(t *testing.T) {
 	defer srv.Close()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	states := make(chan bool, 8)
+	expectState := func(want bool) {
+		t.Helper()
+		select {
+		case got := <-states:
+			if got != want {
+				t.Fatal("wrong relay status", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing relay status", want)
+		}
+	}
 	go Loop(ctx, srv.URL, h.Key, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
-	}), nil, "")
+	}), nil, "", func(connected bool) { states <- connected })
 	await := func() {
 		t.Helper()
 		for i := 0; i < 100; i++ {
@@ -112,11 +124,14 @@ func TestRelayReconnect(t *testing.T) {
 		t.Fatal("agent did not connect")
 	}
 	await()
+	expectState(true)
 	h.mu.RLock()
 	old := h.active
 	h.mu.RUnlock()
 	old.Close()
+	expectState(false)
 	await()
+	expectState(true)
 	h.mu.RLock()
 	same := h.active == old
 	h.mu.RUnlock()

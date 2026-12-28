@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	qr "github.com/skip2/go-qrcode"
+	"threadline/internal/antigravity"
 	"threadline/internal/bridge"
 	"threadline/internal/codex"
 	"threadline/internal/lan"
@@ -56,12 +58,23 @@ func bundledAPK() []byte {
 	return b
 }
 
+var launchDesktop func() bool
+
 func main() {
+	if launchDesktop != nil && launchDesktop() {
+		return
+	}
 	if e := run(); e != nil {
 		log.Fatal(e)
 	}
 }
 func run() error {
+	agStatus := flag.Bool("antigravity-status", false, "local Antigravity Sidecar and project grant status")
+	agAccess := flag.String("antigravity-access", "", "local project access: read, send, create, all, review, review-all or off")
+	agDevice := flag.String("antigravity-device", "", "owner device ID for project access")
+	agSetup := flag.Bool("antigravity-setup", false, "create a disabled Antigravity App sidecar and empty local grants")
+	agSidecar := flag.Bool("antigravity-sidecar", false, "run inside Antigravity App")
+	agHook := flag.Bool("antigravity-hook", false, "handle status and opt-in review hooks for shared Antigravity conversations")
 	residentMode := flag.String("resident", "", "per-user service: setup, start, check, pair")
 	site := flag.String("site", "", "ThreadKite deployment file for -resident setup")
 	discover := flag.Bool("discover", false, "discover LAN HTTPS agents via DNS-SD")
@@ -101,15 +114,74 @@ func run() error {
 	requireRunning := flag.Bool("require-running", false, "only pair against the registered shared project endpoint")
 	quiet := flag.Bool("quiet", false, "start without printing or creating an enrollment")
 	energyPath := flag.String("energy-policy", "", "local macOS idle sleep policy file (managed menu)")
+	owners := flag.Bool("list-owners", false, "list paired owner devices in the local project scope")
 	reset := flag.Bool("reset-devices", false, "revoke all paired devices in this scope and exit")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *agAccess != "" || *agDevice != "" {
+		if flag.NFlag() != 3 || flag.NArg() != 0 || *project == "" || *agDevice == "" || *agAccess == "" {
+			return errors.New("use -antigravity-access MODE -antigravity-device ID -project DIR")
+		}
+		exe, e := os.Executable()
+		if e != nil {
+			return e
+		}
+		msg, e := antigravity.Default().Configure(exe, *project, *agDevice, *agAccess)
+		if e != nil {
+			return e
+		}
+		fmt.Println(msg)
+		return nil
+	}
+	if *agSetup || *agSidecar || *agHook || *agStatus {
+		if len(os.Args) != 2 {
+			return errors.New("run the Antigravity command without other arguments")
+		}
+		local := antigravity.Default()
+		if *agStatus {
+			return json.NewEncoder(os.Stdout).Encode(local.Status())
+		}
+		if *agHook {
+			return json.NewEncoder(os.Stdout).Encode(local.Hook(os.Stdin))
+		}
+		if *agSidecar {
+			return local.Sidecar(ctx)
+		}
+		exe, e := os.Executable()
+		if e != nil {
+			return e
+		}
+		if e = local.Setup(exe); e != nil {
+			return e
+		}
+		fmt.Println("Sidecar created. Configure ~/.threadkite-ag/grants.json and enable ThreadKite in Antigravity Automations.")
+		return nil
+	}
+	var managed profile
 	if *residentMode != "" {
 		if *residentMode != "setup" && len(os.Args) != 3 {
 			return errors.New("use -resident start, check or pair without other options")
 		}
-		args, e := resident(ctx, *residentMode, *project, *site, *list, *sock)
+		var args []string
+		var e error
+		if *residentMode == "managed" {
+			base, err := residentDir()
+			if err != nil {
+				return err
+			}
+			managed, err = loadProfile(base)
+			if err != nil || !managed.Managed || managed.Paused || !managed.valid() {
+				return errors.New("请检查桌面项目授权")
+			}
+			if managed.Terminal && !workspace.TerminalAvailable() {
+				return errors.New("本机不支持交互式终端")
+			}
+			args, e = managed.launchArgs(base, "managed")
+			go func() { var b [1]byte; _, _ = os.Stdin.Read(b[:]); stop() }()
+		} else {
+			args, e = resident(ctx, *residentMode, *project, *site, *list, *sock)
+		}
 		if e != nil || len(args) == 0 {
 			return e
 		}
@@ -264,13 +336,18 @@ func run() error {
 	if !*localNet && *bind != "127.0.0.1" && (*origin == "" || *cert == "" || *tlsKey == "") {
 		return errors.New("LAN access requires TLS")
 	}
-	if *lab && (*printSocket || *inviteOnly || *reset || *quiet || *project != "" || *thread != "" || *sock != "" || *shell || *list != "") {
+	if *lab && (*owners || *printSocket || *inviteOnly || *reset || *quiet || *project != "" || *thread != "" || *sock != "" || *shell || *list != "") {
 		return errors.New("lab cannot use real workspace resources")
 	}
 	if *sock == "stdio" && (*thread != "" || *initial != "" || *requireRunning || *printSocket) {
 		return errors.New("stdio requires a project and manages a separate Codex process")
 	}
 	if *sock == "auto" {
+		if managed.Managed {
+			if err := codex.EnsureShared(ctx); err != nil {
+				return err
+			}
+		}
 		path, e := codex.SharedSocket()
 		if e != nil {
 			return errors.New("官方共享端点不可用，请执行 -doctor 检查。不会切换至其他会话。")
@@ -346,7 +423,7 @@ func run() error {
 		return errors.New("select -lab, -project DIR, or -socket PATH -thread ID")
 	}
 	var l net.Listener
-	if *printSocket || *inviteOnly || *reset {
+	if *owners || *printSocket || *inviteOnly || *reset {
 		if *origin == "" {
 			if *port == 0 {
 				return errors.New("specify the original stable origin or loopback port")
@@ -385,7 +462,7 @@ func run() error {
 		if !*lab {
 			database = filepath.Join(*dbdir, "devices.sqlite")
 		}
-		if *localNet && (!*inviteOnly || *residentMode == "pair") && !*printSocket && !*reset {
+		if *localNet && (!*inviteOnly || *residentMode == "pair") && !*printSocket && !*reset && !*owners {
 			bundle, e := lan.Prepare(*dbdir, *bind)
 			if e != nil {
 				return e
@@ -399,6 +476,9 @@ func run() error {
 		}
 	}
 	scope := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q %q %q %q %t %t %q %q", *origin, space.Root, *thread, *sock, *control, *shell, *domain, *list))))
+	if managed.PairingEpoch != "" {
+		scope = fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"/"+managed.PairingEpoch)))
+	}
 	if len(projects) > 0 {
 		keys := []string{scope, "projects"}
 		for _, v := range projects {
@@ -415,6 +495,13 @@ func run() error {
 		if err := ph.UseCertificateNames(*names, db.ReservePreviewHost); err != nil {
 			return err
 		}
+	}
+	if *owners {
+		devices, err := db.Devices()
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(ownerChoices(devices))
 	}
 	if *reset {
 		return db.Reset()
@@ -500,8 +587,13 @@ func run() error {
 	}
 	space.RecoverOnTimeout = *quiet && space.Shared
 	var energyState func() string
+	var power *energy
 	if managedEnergy(*energyPath) && space.Shared && space.Control && !*lab {
-		power := newEnergy(*energyPath)
+		power = newEnergy(*energyPath)
+	} else if managed.Managed && desktopPower != nil && space.Control {
+		power = desktopPower(managed.settings().Energy)
+	}
+	if power != nil {
 		space.Activity = power.update
 		energyState = power.status
 		go power.watch(ctx)
@@ -526,6 +618,9 @@ func run() error {
 	}
 	defer tools.Close("")
 	app := &bridge.App{Remote: *remote, Origin: *origin, Store: db, Push: push, Space: space, Preview: ph, Tools: tools, Projects: catalog}
+	if !*lab && *thread == "" && space.Root != "" {
+		app.Gravity = antigravity.Default()
+	}
 	app.Energy = energyState
 	if apk := bundledAPK(); len(apk) != 0 {
 		app.APK, app.APKHash = apk, androidSHA
@@ -550,11 +645,20 @@ func run() error {
 	}
 	watchCtx, endWatch := context.WithCancel(ctx)
 	defer endWatch()
+	ready := Ready{Scope: scope, Origin: *origin, RelayPending: *remote}
+	if managed.Managed && (len(managed.Extra) > 0 || managed.Sync) {
+		addResidentFolders(app, managed.Extra)
+		defer app.SetOwnerFolders(nil)
+		if managed.Sync {
+			managed.syncFolders(app, &ready)
+		}
+	}
 	if *ownerProjects != "" {
 		app.SyncProjects = true
 		watchOwnerFolders(watchCtx, app, *ownerProjects)
 	}
 	go app.WatchRevocation(watchCtx)
+	go app.WatchDesktop(watchCtx)
 	if !*lab {
 		go app.MaintainUploads(watchCtx)
 	}
@@ -581,12 +685,24 @@ func run() error {
 		}
 	}
 	done := make(chan error, 1)
+	var tunnel chan bool
+	var changes chan Ready
 	if *remote {
 		roots, e := relay.RootCAs(*ca)
 		if e != nil {
 			return e
 		}
-		go relay.Loop(ctx, *origin, secret, handler, roots, *relayIP)
+		var connected func(bool)
+		if managed.Managed {
+			tunnel = make(chan bool, 2)
+			connected = func(up bool) {
+				select {
+				case tunnel <- up:
+				case <-ctx.Done():
+				}
+			}
+		}
+		go relay.Loop(ctx, *origin, secret, handler, roots, *relayIP, connected)
 	} else {
 		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 45 * time.Second}
 		defer srv.Close()
@@ -598,13 +714,42 @@ func run() error {
 			}
 		}()
 	}
-	select {
-	case <-ctx.Done():
-		return nil
-	case <-space.Client.Done():
-		return errors.New("App Server disconnected")
-	case e := <-done:
-		return e
+	if managed.Managed && managed.Sync {
+		changes = make(chan Ready)
+		finished := make(chan struct{})
+		go func(initial Ready) {
+			defer close(finished)
+			managed.watchFolders(watchCtx, app, initial, func(r Ready) error {
+				select {
+				case changes <- r:
+					return nil
+				case <-watchCtx.Done():
+					return watchCtx.Err()
+				}
+			})
+		}(ready)
+		defer func() { endWatch(); <-finished }()
+	}
+	// Only the main loop writes the private worker stream. Relay and folder
+	// updates can race, but neither can overwrite the other's latest state.
+	for {
+		if managed.Managed {
+			if err := json.NewEncoder(os.Stdout).Encode(ready); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-space.Client.Done():
+			return errors.New("App Server disconnected")
+		case e := <-done:
+			return e
+		case connected := <-tunnel:
+			ready.RelayPending = !connected
+		case update := <-changes:
+			ready.SyncIssue, ready.Synced = update.SyncIssue, update.Synced
+		}
 	}
 }
 

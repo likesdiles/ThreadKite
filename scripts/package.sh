@@ -23,10 +23,7 @@ if [ -n "$apk" ]; then
 fi
 MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -tags webui -trimpath -ldflags="$flags" -o "$tmp/$folder/threadline" ./cmd/threadline
 node scripts/notices.mjs > "$tmp/$folder/THIRD_PARTY_NOTICES.txt"
-cp LICENSE "$tmp/$folder/"
 node scripts/release-tree.mjs desktop "$tmp/$folder"
-mkdir -p "$tmp/$folder/brand/threadkite"
-cp brand/threadkite/horizontal-light.svg brand/threadkite/horizontal-dark.svg "$tmp/$folder/brand/threadkite/"
 cp scripts/agent.sh scripts/native.sh "$tmp/$folder/"
 cp scripts/Install.command scripts/Deploy.command "$tmp/$folder/"
 ./scripts/menu.sh "$tmp/$folder"

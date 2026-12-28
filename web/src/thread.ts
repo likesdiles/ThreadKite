@@ -1,5 +1,6 @@
 import {
   CodexRejection,
+  isDesktopReference,
   call,
   connect,
   forget,
@@ -10,6 +11,7 @@ import {
   unlockAndroid,
   type Home,
   type Summary,
+  type Speed,
 } from './api'
 import { computed, watch, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useDirect } from './direct'
@@ -61,6 +63,7 @@ export interface Question {
   options?: { label: string; description: string }[]
 }
 interface Thread {
+  speed?: Speed
   provider?: string
   providerLoaded?: boolean
   external?: boolean
@@ -102,6 +105,7 @@ interface Thread {
 }
 export type QueueKind = 'remove' | 'edit' | 'first' | 'queueStart'
 type Kind =
+  | 'speed'
   | 'answer'
   | 'asyncAnswer'
   | 'send'
@@ -221,7 +225,8 @@ export function useThread() {
     draft = ref(''),
     image = ref(''),
     model = ref(''),
-    effort = ref('')
+    effort = ref(''),
+    newSpeed = ref<'' | 'standard' | 'fast'>('')
   const busy = ref(false),
     online = ref(false),
     loading = ref(nativeAndroid || linked())
@@ -560,7 +565,8 @@ export function useThread() {
       const query = new URLSearchParams(location.search)
       const multi = (cfg.projects?.length || 0) > 1
       listProject.value = multi && query.get('project') !== cfg.projectId ? '' : cfg.projectId || ''
-      const id = query.get('thread') || (multi ? '' : cfg.thread)
+      const requested = query.get('thread') || ''
+      const id = isDesktopReference(requested) ? '' : requested || (multi ? '' : cfg.thread)
       selectProject(cfg.projectId || '', allProjects.value)
       open(id ? 'chat' : 'list', id)
     } catch (e) {
@@ -626,6 +632,7 @@ export function useThread() {
     pendingReview = false
     mode.value = next
     data.value = undefined
+    newSpeed.value = ''
     model.value = effort.value = image.value = notice.value = error.value = ''
     draft.value = localStorage.getItem(draftKey()) || ''
     restoreReceipt()
@@ -811,6 +818,7 @@ export function useThread() {
     )
       return
     if (fresh && kind !== 'send') return
+    if (kind === 'speed' && (running.value || approval.value || data.value?.desktop || receipt.value)) return
     if (kind === 'asyncAnswer' && (!data.value?.asyncInput || approval.value || data.value.desktop))
       return
     if (kind === 'queue' && (data.value?.queueMode === 'unavailable' || data.value?.queueFull))
@@ -839,7 +847,8 @@ export function useThread() {
       nonce: crypto.randomUUID(),
       turn: last.value?.id,
       steerOnly: (kind === 'send' || kind === 'asyncAnswer') && running.value,
-      key: kind === 'asyncAnswer' ? data.value?.asyncInput?.key : (key ?? approval.value?.key),
+      key: kind === 'speed' ? undefined : kind === 'asyncAnswer' ? data.value?.asyncInput?.key : (key ?? approval.value?.key),
+      speed: kind === 'speed' ? key : fresh ? newSpeed.value || undefined : undefined,
       text: kind === 'queue' ? draft.value.trim() : text,
       ...(kind === 'send'
         ? {
@@ -885,6 +894,7 @@ export function useThread() {
         cancel: '已请求取消本轮',
         decline: '已提交拒绝',
         send: '',
+        speed: '',
         interrupt: '已请求中断',
         queue: '',
         queueStart: '',
@@ -899,6 +909,10 @@ export function useThread() {
         return
       }
       pendingReview = true
+      if (kind === 'speed') {
+        notice.value = '未确认快速模式变更，请核对电脑端设置。'
+        return
+      }
       if (e instanceof CodexRejection) {
         if (tracked) dismissReceipt()
         notice.value = 'Codex 未接受本次请求。' + e.message
@@ -917,6 +931,7 @@ export function useThread() {
       busy.value = false
       if (tracked && receipt.value) void checkReceipt()
       if (id) open('chat', id, true)
+      else if (kind === 'speed') await refresh()
       else refresh()
     }
   }
@@ -997,6 +1012,7 @@ export function useThread() {
     mode,
     model,
     effort,
+    newSpeed,
     image,
     files,
     progress,

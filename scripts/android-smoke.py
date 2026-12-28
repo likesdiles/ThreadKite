@@ -160,8 +160,19 @@ def pair(invite, legacy=False):
 
 def station():
     # Only QA builds on a clean emulator are debuggable. Never log credentials.
-    raw = sh("run-as", package, "sh -c 'cat shared_prefs/station-*.xml'")
-    return {n.get("name"): n.get("value", n.text) for n in ET.fromstring(raw)}
+    # SharedPreferences renames the old XML to .bak and writes its
+    # replacement. A read during that window can see ENOENT or partial XML.
+    # Never use the backup as evidence of a successful upgrade.
+    for attempt in range(8):
+        try:
+            raw = sh("run-as", package, "sh -c 'cat shared_prefs/station-*.xml'")
+            document = ET.fromstring(raw)
+        except (sp.CalledProcessError, ET.ParseError):
+            if attempt == 7:
+                raise
+            time.sleep(.2)
+            continue
+        return {n.get("name"): n.get("value", n.text) for n in document}
 
 
 def expect_station(test, reason, timeout=45):
@@ -285,7 +296,11 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
             expect_station(lambda p: "after" in p and p.get("enabled")=="true","Missing previous cursor")
             # Seed non-default settings in this synthetic debuggable profile only.
             sh("am","force-stop",package)
-            values = {"quietStart": 2, "quietEnd": 3, "repeats": 2, "interval": 10}
+            # Keep the non-default schedule migration check, but place the
+            # quiet hour well outside the notification and soak assertions.
+            local_hour = int(sh("date", "+%H"))
+            values = {"quietStart": (local_hour + 12) % 24, "quietEnd": (local_hour + 13) % 24,
+                      "repeats": 2, "interval": 10}
             name = sh("run-as",package,"sh -c 'ls shared_prefs/station-*.xml'")
             if not re.fullmatch(r"shared_prefs/station-[0-9a-f-]+[.]xml",name):
                 raise RuntimeError("Expected a single QA station")
@@ -373,7 +388,9 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
             raise RuntimeError("No authenticated reply after pairing")
         print("Android smoke passed")
     finally:
-        if port:
-            adb("reverse", "--remove", port)
-        scenario.write_text("stop")
-        server.wait(timeout=10)
+        try:
+            if port:
+                adb("reverse", "--remove", port)
+        finally:
+            scenario.write_text("stop")
+            server.wait(timeout=10)

@@ -213,6 +213,7 @@ struct Settings: Codable, Equatable {
     }
     switch action {
     case "pair": args += ["-invite-only", "-require-running"]
+    case "owners": args.append("-list-owners")
     case "reset": args.append("-reset-devices")
     case "socket": args.append("-print-socket")
     default:

@@ -24,6 +24,16 @@ try {
     run(root, 'node', list, mode, out)
     const names = readdirSync(out, {recursive:true})
     assert(!names.some(name => /local-review|random\.txt|link\.md/.test(name)))
+    if (mode === 'desktop') {
+      for (const name of ['README.md', 'README.en.md']) {
+        const readme = readFileSync(join(out, name), 'utf8')
+        const other = name === 'README.md' ? 'README.en.md' : 'README.md'
+        assert(readme.includes('](' + other + ')'), name + ' must link to its bundled translation')
+        for (const [,image] of readme.matchAll(/\b(?:src|srcset)="([^"]+)"/g)) {
+          assert(existsSync(join(out, image)), name + ' missing ' + image)
+        }
+      }
+    }
     for (const name of names.filter(f => f.endsWith('.md'))) {
       const doc = join(out, name)
       const content = readFileSync(doc,'utf8')

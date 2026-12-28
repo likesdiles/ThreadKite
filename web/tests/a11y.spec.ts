@@ -189,6 +189,9 @@ test('会话置顶按钮包含会话名称且图片查看器使用 LiveRegion', 
     await page.goto(link)
     const tools = page.locator('main.history').getByRole('button', { name: /查看工具图片/ })
     await tools.last().scrollIntoViewIfNeeded()
+    // Both placeholders change height when the square previews decode.
+    // Wait for the target and its preceding sibling before clicking.
+    await expect(tools.locator('img')).toHaveCount(2)
     await tools.last().click()
     const viewer = page.getByRole('dialog', { name: '查看图片' })
     await expect(viewer).toBeVisible()
