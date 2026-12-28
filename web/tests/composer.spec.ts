@@ -127,14 +127,29 @@ test('composer @file autocomplete, /command palette, and operator boundaries', a
     await editor.fill('/model')
     await expect(cmdMenu).toBeVisible()
     await editor.press('Enter')
-    await expect(page.getByText('模型与思考强度')).toBeVisible()
+    const modelDialog = page.locator('dialog').filter({ hasText: '模型与思考强度' })
+    await expect(modelDialog).toBeVisible()
+    // A native close event is queued after the dialog restores focus.
+    // Deliver it deterministically after the next command has been typed.
+    const delayedClose = await modelDialog.evaluateHandle((el) => ({
+      ready: new Promise<void>((resolve) => {
+        el.addEventListener('close', (e) => {
+          e.stopImmediatePropagation()
+          resolve()
+        }, { once: true, capture: true })
+      }),
+    }))
     await button('关闭').click()
+    await delayedClose.evaluate(({ ready }) => ready)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(editor).toBeFocused()
 
     // 8. /rename inline argument updates thread name
     await editor.fill('/rename 新标题')
-    await expect(cmdMenu.getByRole('option', { name: /新标题/ })).toBeVisible()
+    const renameOption = cmdMenu.getByRole('option', { name: /新标题/ })
+    await expect(renameOption).toBeVisible()
+    await modelDialog.dispatchEvent('close')
+    await expect(renameOption).toBeVisible()
     await editor.press('Enter')
     await expect(page.getByText('会话名称已更新')).toBeVisible()
 

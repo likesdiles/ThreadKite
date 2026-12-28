@@ -850,10 +850,15 @@ let modelsRequest: AbortController | undefined
 function cancelChecks() {
   showAccount.value = false
   modelsRequest?.abort()
+}
+// Dialog close events can arrive after focus returns and typing resumes.
+// Only a context change should also discard the new composer suggestions.
+function resetContext() {
+  cancelChecks()
   closeComposerMenu(false)
 }
-onUnmounted(cancelChecks)
-watch([current, () => home.value?.device.id, () => home.value?.projectId], cancelChecks)
+onUnmounted(resetContext)
+watch([current, () => home.value?.device.id, () => home.value?.projectId], resetContext)
 const nativeV5 = /ThreadlineAndroid\/(?:[5-9]|\d{2,})\b/.test(navigator.userAgent)
 const shared = ref(0)
 function onShare(event: Event) {
