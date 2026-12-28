@@ -66,12 +66,7 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 		return nil, e
 	}
 	shell := filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
-	// A resident worker has redirected stdin and stdout for the private
-	// GUI control stream. Bind all three shell handles explicitly to the
-	// pseudo console, including when the parent has no console of its own.
-	// The command is fixed, with no project path or user input in its text.
-	launcher := filepath.Join(system, "cmd.exe")
-	exe, e := windows.UTF16PtrFromString(launcher)
+	exe, e := windows.UTF16PtrFromString(shell)
 	if e != nil {
 		return nil, e
 	}
@@ -83,7 +78,9 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 	// auto-loading PSReadLine and redrawing the input via cursor movements
 	// that require a local terminal emulator.
 	const initShell = `Remove-Module PSReadLine -ErrorAction SilentlyContinue; function global:PSConsoleHostReadLine { [Console]::ReadLine() }; [Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)`
-	line, e := windows.UTF16PtrFromString(`"` + launcher + `" /d /q /v:off /s /c ""` + shell + `" -NoLogo -NoProfile -NoExit -Command "` + initShell + `" <CONIN$ >CONOUT$ 2>&1"`)
+	line, e := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{
+		shell, "-NoLogo", "-NoProfile", "-NoExit", "-Command", initShell,
+	}))
 	if e != nil {
 		return nil, e
 	}
@@ -103,7 +100,16 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 		return nil, e
 	}
 
-	inRead, inWrite, e := os.Pipe()
+	// Only ConPTY receives the console ends. Neither the shell nor its
+	// children should inherit handles that could keep a pipe alive.
+	pipe := func() (*os.File, *os.File, error) {
+		var r, w windows.Handle
+		if err := windows.CreatePipe(&r, &w, nil, 0); err != nil {
+			return nil, nil, err
+		}
+		return os.NewFile(uintptr(r), "conpty-read"), os.NewFile(uintptr(w), "conpty-write"), nil
+	}
+	inRead, inWrite, e := pipe()
 	if e != nil {
 		return nil, e
 	}
@@ -113,7 +119,7 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 			inWrite.Close()
 		}
 	}()
-	outRead, outWrite, e := os.Pipe()
+	outRead, outWrite, e := pipe()
 	if e != nil {
 		return nil, e
 	}
@@ -128,8 +134,6 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 	if e != nil {
 		return nil, e
 	}
-	inRead.Close()
-	outWrite.Close()
 	defer func() {
 		if !ready {
 			outRead.Close()
@@ -149,6 +153,9 @@ func startTerminal(dir string) (io.ReadWriteCloser, error) {
 	}
 	var info windows.StartupInfoEx
 	info.Cb = uint32(unsafe.Sizeof(info))
+	// Do not copy the resident worker's redirected standard handles.
+	// Console initialization supplies the handles for this HPCON.
+	info.Flags = windows.STARTF_USESTDHANDLES
 	info.ProcThreadAttributeList = attrs.List()
 	var child windows.ProcessInformation
 	e = windows.CreateProcess(exe, line, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_SUSPENDED, nil, cwd, &info.StartupInfo, &child)
