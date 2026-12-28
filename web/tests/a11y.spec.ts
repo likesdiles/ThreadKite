@@ -35,7 +35,7 @@ async function withFixture(
 }
 
 test('focus tokens, desktop search ring, non-form textareas, and skip link in light and dark modes', async ({
-  page,
+  page, browserName,
 }) => {
   await withFixture('transfer', async (link) => {
     await page.setViewportSize({ width: 1280, height: 800 })
@@ -62,7 +62,8 @@ test('focus tokens, desktop search ring, non-form textareas, and skip link in li
       // Start from the document on each pass, independent of the previous tab position.
       await page.reload()
       await expect(page.locator('.workspace.split .skip-link')).toBeAttached()
-      await page.keyboard.press('Tab')
+      // WebKit uses Option+Tab to include links in sequential navigation.
+      await page.keyboard.press(browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab')
       const skipLink = page.locator('.skip-link')
       await expect(skipLink).toBeFocused()
       const skipBox = await skipLink.boundingBox()
@@ -191,29 +192,17 @@ test('virtualized WindowList preserves focus across scrolling in timeline (>100 
       await expect(main.getByRole('button', { name: '正在读取上一页…' })).toHaveCount(0)
     }
 
-    // Focus a copy-reply button near the top of the timeline
-    await main.evaluate((el) => {
-      el.scrollTop = 0
-    })
-    // Wait until the virtualizer has actually mounted the first visible row.
-    await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(0)
-    const firstCopyBtn = main.locator('article .copy-reply').first()
-    await expect(firstCopyBtn).toBeVisible()
+    // Six 12-reply pages before #145 leave replies #73–132 in the history
+    // window. Pin the same row across mounts instead of re-resolving first().
+    await main.evaluate((el) => { el.scrollTop = 0 })
+    const firstCopyBtn = main.locator('article').filter({ hasText: '对话编号 73' }).locator('.copy-reply')
+    await expect(firstCopyBtn).toBeInViewport()
     await firstCopyBtn.focus()
     await expect(firstCopyBtn).toBeFocused()
-
-    // Scroll to the very bottom of the virtualized timeline
-    await main.evaluate((el) => {
-      el.scrollTop = el.scrollHeight
-    })
-    await page.waitForTimeout(200)
-
-    const activeState = await page.evaluate(() => ({
-      isBody: document.activeElement === document.body,
-      ariaLabel: document.activeElement?.getAttribute('aria-label'),
-    }))
-    expect(activeState.isBody).toBe(false)
-    expect(activeState.ariaLabel).toBe('复制回复')
+    await main.evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await expect(main.locator('.reply').last()).toContainText('对话编号 132')
+    await expect(firstCopyBtn).not.toBeInViewport()
+    await expect(firstCopyBtn).toBeFocused()
   })
 })
 

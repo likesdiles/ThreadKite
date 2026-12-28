@@ -59,6 +59,12 @@ func main() {
 			if ws.ReadJSON(&q) != nil {
 				return
 			}
+			if q.Method == "" && len(q.Result) > 0 {
+				if id := string(q.ID); id == "500" || id == "501" {
+					check(os.WriteFile("decision-"+id, q.Result, 0600))
+				}
+				continue
+			}
 			if len(q.ID) == 0 {
 				continue
 			}
@@ -102,6 +108,14 @@ func main() {
 					"displayName":               "GPT-5 Codex",
 					"supportedReasoningEfforts": []M{{"reasoningEffort": "medium"}, {"reasoningEffort": "high"}},
 				}}}
+			case "turn/start":
+				for i, command := range []string{"echo first\necho second", "echo third"} {
+					check(ws.WriteJSON(M{"id": 500 + i, "method": "item/commandExecution/requestApproval", "params": M{
+						"threadId": "t1", "turnId": "turn-1", "cwd": root, "command": command,
+						"availableDecisions": []string{"accept", "acceptForSession", "decline"},
+					}}))
+				}
+				res = M{"turn": M{"id": "turn-1", "status": "inProgress"}}
 			case "thread/name/set":
 				var p struct{ Name string }
 				_ = json.Unmarshal(q.Params, &p)

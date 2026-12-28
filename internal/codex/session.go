@@ -208,6 +208,7 @@ func (s *Session) loaded(ctx context.Context) (bool, error) {
 // Caller holds s.mu. Drop per-login actions and transient output together.
 func (s *Session) detach() {
 	s.speed, s.speedObserved = "", false
+	s.approvalPolicy = ""
 	s.running = false
 	s.activitySeen = true
 	s.async = asyncQuestions{}
@@ -225,7 +226,7 @@ func (s *Session) detach() {
 func (s *Session) observe(ev Message) (notification string) {
 	var p struct {
 		ThreadId, TurnId, Command, Reason, Cwd, Kind, ItemId, Delta string
-		ThreadSettings                                              struct{ ServiceTier json.RawMessage }
+		ThreadSettings                                              struct{ ServiceTier, ApprovalPolicy json.RawMessage }
 		Item                                                        struct{ ID, Type, Delivery string }
 		RequestId                                                   json.RawMessage
 		Turn                                                        struct {
@@ -287,6 +288,9 @@ func (s *Session) observe(ev Message) (notification string) {
 			s.issueTurn, s.issue = p.TurnId, p.Error
 		}
 	case "thread/settings/updated":
+		if (s.writable || s.joining) && len(p.ThreadSettings.ApprovalPolicy) > 0 {
+			s.approvalPolicy = reportedPolicy(p.ThreadSettings.ApprovalPolicy)
+		}
 		if (s.writable || s.joining) && len(p.ThreadSettings.ServiceTier) > 0 {
 			s.speed, s.speedObserved = speedOf(p.ThreadSettings.ServiceTier), true
 		}
@@ -617,7 +621,7 @@ func (s *Session) ActFor(ctx context.Context, a Action, actor QueueAccess, activ
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if a.Kind == "acceptAll" && (!view.Writable || len(view.Turns) == 0) {
+		if a.Kind == "acceptAll" && (!s.writable || !view.Writable || len(view.Turns) == 0) {
 			return ErrStale
 		}
 		lastTurn := ""
@@ -740,7 +744,7 @@ func (s *Session) ActFor(ctx context.Context, a Action, actor QueueAccess, activ
 				return s.client.reply(q.request, result)
 			}
 			approving := a.Kind == "accept" || a.Kind == "acceptForSession"
-			if approving && (len(view.Turns) == 0 || view.Turns[len(view.Turns)-1].ID != q.turn || !view.Writable) {
+			if approving && (!s.writable || len(view.Turns) == 0 || view.Turns[len(view.Turns)-1].ID != q.turn || !view.Writable) {
 				return ErrStale
 			}
 			if approving && !q.supportsDecision(a.Kind) {

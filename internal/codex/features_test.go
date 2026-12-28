@@ -114,6 +114,20 @@ func TestApprovalFamilies(t *testing.T) {
 	}
 }
 
+func TestApprovalPolicyFollowsAttachedSession(t *testing.T) {
+	s := &Session{id: "th", writable: true, speed: "fast", approvalPolicy: "never", changed: make(chan struct{})}
+	raw, _ := json.Marshal(M{"threadId": "th", "threadSettings": M{"approvalPolicy": "on-request"}})
+	s.observe(Message{Method: "thread/settings/updated", Params: raw})
+	if s.approvalPolicy != "on-request" || s.speed != "fast" {
+		t.Fatal("independent settings update lost")
+	}
+	s.detach()
+	s.observe(Message{Method: "thread/settings/updated", Params: raw})
+	if s.approvalPolicy != "" {
+		t.Fatal("detached thread kept approval policy")
+	}
+}
+
 func TestGranularPolicyIsDisplayOnly(t *testing.T) {
 	var meta threadMetadata
 	if err := json.Unmarshal([]byte("{\"approvalPolicy\":{\"granular\":{\"sandbox_approval\":true}}}"), &meta); err != nil {

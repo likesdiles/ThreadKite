@@ -920,6 +920,9 @@ export function useThread() {
       if (fresh) id = await call<string>('start', { action, files: attachments })
       else await call('action', { thread: current.value, action, files: attachments })
       if (tracked) dismissReceipt()
+      // An explicit selection is submitted once. Subsequent turns inherit
+      // the session settings, including any update from another client.
+      if (action.approvalPolicy) approvalPolicy.value = ''
       if (kind === 'send' && !explicitSend) consumeFiles()
       if (
         !explicitSend &&

@@ -129,10 +129,12 @@ test('composer @file autocomplete, /command palette, and operator boundaries', a
     await editor.press('Enter')
     await expect(page.getByText('模型与思考强度')).toBeVisible()
     await button('关闭').click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(editor).toBeFocused()
 
     // 8. /rename inline argument updates thread name
     await editor.fill('/rename 新标题')
-    await expect(cmdMenu).toBeVisible()
+    await expect(cmdMenu.getByRole('option', { name: /新标题/ })).toBeVisible()
     await editor.press('Enter')
     await expect(page.getByText('会话名称已更新')).toBeVisible()
 
@@ -180,6 +182,29 @@ test('composer @file autocomplete, /command palette, and operator boundaries', a
       await expect(opCmdMenu.getByRole('option', { name: /\/files/ })).toHaveCount(0)
       await expect(opCmdMenu.getByRole('option', { name: /\/shell/ })).toHaveCount(0)
       await expect(opCmdMenu.getByRole('option', { name: /\/preview/ })).toHaveCount(0)
+      await expect(op.getByLabel('审批模式')).toHaveCount(0)
+      await expect(page.getByLabel('审批模式')).toBeVisible()
+      await editor.fill('请求两项审批')
+      await button('发送').click()
+      const review = button('核对并批准 (2)')
+      await expect(review).toBeVisible()
+      await expect(op.getByRole('button', { name: '允许一次' })).toBeVisible({ timeout: 10000 })
+      await expect(op.getByRole('button', { name: /核对并批准|本会话均允许/ })).toHaveCount(0)
+      const dialog = page.getByRole('dialog', { name: '核对批量审批' })
+      await review.click()
+      await expect(dialog).toContainText('echo second')
+      await expect(dialog).toContainText('echo third')
+      await dialog.getByRole('button', { name: '关闭' }).click()
+      await expect(dialog).not.toBeVisible()
+      for (const id of ['500', '501']) expect(existsSync(join(project, 'decision-' + id))).toBe(false)
+      await review.click()
+      await dialog.getByRole('button', { name: '确认批准这 2 项' }).click()
+      await expect(review).toHaveCount(0)
+      for (const id of ['500', '501']) {
+        const path = join(project, 'decision-' + id)
+        await expect.poll(() => existsSync(path)).toBe(true)
+        expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ decision: 'accept' })
+      }
     } finally {
       await op.close()
     }

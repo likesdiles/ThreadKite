@@ -506,6 +506,19 @@ pre {
 .batch-actions svg {
   width: 15px;
 }
+.batch-review {
+  overflow-wrap: anywhere;
+}
+.batch-review pre {
+  white-space: pre-wrap;
+  background: var(--soft);
+  padding: 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.batch-review .primary {
+  width: 100%;
+}
 .session-only-hint {
   margin: 10px 0 0 !important;
   font-size: 13px !important;

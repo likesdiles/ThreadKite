@@ -1016,7 +1016,9 @@ function full(p: typeof panel.value) {
     sheet.value?.close()
     panel.value = p
     void panelFocus.focusInto(() =>
-      workspaceEl.value?.querySelector<HTMLElement>(':scope > .surface:not(.conversation)'),
+      workspaceEl.value?.querySelector<HTMLElement>(
+        dockedGit.value ? ':scope > .review-drawer' : ':scope > .surface:not(.conversation)',
+      ),
     )
     return
   }
@@ -1026,7 +1028,7 @@ function full(p: typeof panel.value) {
   if (wasOpen) void panelFocus.restore()
 }
 function skipToMain() {
-  const main = !panel.value
+  const main = !chatHidden.value
     ? document.getElementById('main-content')
     : workspaceEl.value?.querySelector<HTMLElement>(':scope > .surface:not(.conversation) main')
   main?.focus()
@@ -1228,6 +1230,27 @@ const canAcceptSession = computed(
     owner.value &&
     !!approval.value?.availableDecisions?.includes('acceptForSession'),
 )
+const batchDialog = ref<InstanceType<typeof AccessibleDialog>>()
+const reviewedBatch = ref('')
+const batchContents = computed(() =>
+  owner.value && online.value && batchAcceptApprovals.value.length >= 2
+    ? JSON.stringify([current.value, batchAcceptApprovals.value])
+    : '',
+)
+watch(batchContents, (value) => {
+  if (reviewedBatch.value && value !== reviewedBatch.value) batchDialog.value?.close()
+})
+function reviewBatch() {
+  if (!batchContents.value) return
+  reviewedBatch.value = batchContents.value
+  batchDialog.value?.showModal()
+}
+function confirmBatch() {
+  if (!reviewedBatch.value || reviewedBatch.value !== batchContents.value) return
+  batchDialog.value?.close()
+  reviewedBatch.value = ''
+  void act('acceptAll')
+}
 function approvalPreview(item: Approval) {
   const raw = item.target || item.command || item.reason || approvalTitle[item.type]
   const line = raw.split(/\r?\n/)[0]?.trim() || approvalTitle[item.type]
@@ -1906,9 +1929,9 @@ const queueHint = computed(() => {
                   v-if="batchAcceptApprovals.length >= 2"
                   class="primary"
                   :disabled="busy || !online"
-                  @click="act('acceptAll')"
+                  @click="reviewBatch"
                 >
-                  <Check />全部允许 ({{ batchAcceptApprovals.length }})
+                  <Check />核对并批准 ({{ batchAcceptApprovals.length }})
                 </button>
               </div>
             </div>
@@ -2251,6 +2274,30 @@ const queueHint = computed(() => {
           @comment="(t) => insert(t, true)"
         />
       </aside>
+      <AccessibleDialog
+        ref="batchDialog"
+        title="核对批量审批"
+        section-class="panel batch-review"
+        @close="reviewedBatch = ''"
+      >
+        <template v-if="reviewedBatch">
+          <p class="note">只批准下列请求。临时权限仅本轮有效，不授予会话权限。</p>
+          <div v-for="(item, index) in batchAcceptApprovals" :key="item.key">
+            <strong>{{ index + 1 }} · {{ approvalKindLabel[item.type] }}</strong>
+            <p v-if="item.reason">{{ item.reason }}</p>
+            <code v-if="item.cwd">{{ item.cwd }}</code>
+            <p v-if="item.target">目标地址 · {{ item.target }}</p>
+            <pre>{{ item.command }}</pre>
+          </div>
+          <button
+            class="primary"
+            :disabled="busy || !reviewedBatch || reviewedBatch !== batchContents"
+            @click="confirmBatch"
+          >
+            确认批准这 {{ batchAcceptApprovals.length }} 项
+          </button>
+        </template>
+      </AccessibleDialog>
       <AccessibleDialog
         ref="sheet"
         :title="creating ? '选择新会话的项目' : showModels ? '模型与思考强度' : '连接详情'"
