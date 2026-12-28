@@ -598,6 +598,8 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 	switch op {
 	case "files":
 		return tools.Files(p.Path)
+	case "files.search":
+		return tools.SearchFiles(ctx, p.Input, 20)
 	case "git":
 		return tools.Git(ctx)
 	case "git.summary":
