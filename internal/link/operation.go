@@ -55,7 +55,7 @@ func (s *Store) TrackOperation(device, project, nonce, op string, raw []byte, di
 		if err != nil || !bytes.Equal(saved, digest) || r.Status != "accepted" {
 			return nil, ErrUnconfirmed
 		}
-		if op == "start" {
+		if op == "start" || op == "antigravity.start" {
 			return r.Thread, nil
 		}
 		return true, nil
@@ -69,7 +69,7 @@ func (s *Store) TrackOperation(device, project, nonce, op string, raw []byte, di
 		if errors.As(err, &refused) {
 			status = "rejected"
 		}
-	} else if op == "start" {
+	} else if op == "start" || op == "antigravity.start" {
 		thread, _ = value.(string)
 	}
 	// If this commit fails, keep the original response. Subsequent lookups

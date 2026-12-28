@@ -5,7 +5,6 @@ package workspace
 import (
 	"context"
 	"errors"
-	"github.com/creack/pty"
 	"io"
 	"io/fs"
 	"os"
@@ -338,7 +337,7 @@ func (t *Tools) Git(ctx context.Context) (string, error) {
 }
 
 type shell struct {
-	f      *os.File
+	f      io.ReadWriteCloser
 	buf    string
 	mu     sync.Mutex
 	last   time.Time
@@ -348,7 +347,7 @@ type shell struct {
 var ansi = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
 
 func (s *shell) read() {
-	defer func() { s.mu.Lock(); s.closed = true; s.mu.Unlock() }()
+	defer func() { s.mu.Lock(); s.closed = true; s.mu.Unlock(); s.f.Close() }()
 	b := make([]byte, 8192)
 	for {
 		n, e := s.f.Read(b)
@@ -366,7 +365,7 @@ func (s *shell) read() {
 	}
 }
 func (t *Tools) Shell(id, op, input string) (string, error) {
-	if !t.Terminal || len(input) > 4096 {
+	if !t.Terminal || id == "" || len(input) > 4096 || (op != "start" && op != "write" && op != "read") {
 		return "", invalid
 	}
 	t.mu.Lock()
@@ -379,17 +378,13 @@ func (t *Tools) Shell(id, op, input string) (string, error) {
 		if op != "start" {
 			return "", invalid
 		}
-		c := exec.Command("/bin/sh", "-i")
-		c.Dir = t.Root
-		c.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "TERM=dumb", "PS1=$ ", "LANG=en_US.UTF-8"}
-		f, e := pty.Start(c)
+		f, e := startTerminal(t.Root)
 		if e != nil {
 			return "", e
 		}
 		s = &shell{f: f}
 		t.shells[id] = s
 		go s.read()
-		go func() { c.Wait(); f.Close() }()
 		go func() {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
@@ -412,7 +407,14 @@ func (t *Tools) Shell(id, op, input string) (string, error) {
 		s.last = time.Now()
 	}
 	if op == "write" {
-		if _, e := s.f.WriteString(input); e != nil {
+		// A full stdin buffer must not block revocation or the idle timer.
+		t.mu.Unlock()
+		_, e := io.WriteString(s.f, input)
+		t.mu.Lock()
+		if t.shells[id] != s {
+			return "", invalid
+		}
+		if e != nil {
 			return "", e
 		}
 	}

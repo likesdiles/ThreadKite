@@ -116,7 +116,7 @@ onUnmounted(() => {
         已接入 {{ result.joined }} · 运行中 {{ result.active }} · 电脑占用 {{ result.external }}
       </div>
       <div v-if="result.energy" class="entry">
-        <span>Mac 防休眠</span>{{ power[result.energy] }}
+        <span>主机防休眠</span>{{ power[result.energy] }}
       </div>
       <div class="entry">
         <span>通知补收</span>{{ result.journal ? '已保存到电脑' : '仅保存在内存' }}

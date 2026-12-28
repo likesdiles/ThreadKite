@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"threadline/internal/platform"
 )
 
 // The official newline-delimited App Server transport needs no listener,
@@ -45,12 +47,12 @@ func (s *stdio) WriteJSON(v any) error {
 	return json.NewEncoder(s.input).Encode(v)
 }
 func (s *stdio) SetWriteDeadline(time.Time) error { return nil }
-func StartStdio(ctx context.Context, root string) (*Client, error) {
+func CLI(args ...string) (*exec.Cmd, error) {
 	bin, e := exec.LookPath("codex")
 	if e != nil {
 		return nil, e
 	}
-	args := []string{"app-server", "--listen", "stdio://"}
+
 	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(bin), ".cmd") {
 		// The npm shim is a command script. Run its installed CLI through Node
 		// directly, without passing a project path through a command interpreter.
@@ -61,7 +63,14 @@ func StartStdio(ctx context.Context, root string) (*Client, error) {
 		args = append([]string{js}, args...)
 		bin = "node.exe"
 	}
-	cmd := exec.Command(bin, args...)
+	return exec.Command(bin, args...), nil
+}
+func StartStdio(ctx context.Context, root string) (*Client, error) {
+	cmd, e := CLI("app-server", "--listen", "stdio://")
+	if e != nil {
+		return nil, e
+	}
+	platform.HideConsole(cmd)
 	cmd.Dir = root
 	input, e := cmd.StdinPipe()
 	if e != nil {

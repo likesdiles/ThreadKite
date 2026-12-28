@@ -35,3 +35,15 @@ func TestAndroidAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidChangesMatchBundledVersion(t *testing.T) {
+	if !strings.Contains(AndroidChanges("0.6.1"), "Antigravity") ||
+		!strings.Contains(AndroidChanges("0.6.0"), "分块续传") {
+		t.Fatal("wrong Android update notes")
+	}
+	for _, version := range []string{"", "0.6.10", "unknown"} {
+		if AndroidChanges(version) != "" {
+			t.Fatalf("unexpected update notes for %q", version)
+		}
+	}
+}

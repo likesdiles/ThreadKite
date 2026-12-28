@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "desktop": "vite build --config vite.desktop.ts",
     "check": "vue-tsc --noEmit",
     "build": "npm run check && vite build",
     "test": "playwright test"

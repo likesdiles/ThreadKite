@@ -168,9 +168,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func Connect(ctx context.Context, origin, key string, handler http.Handler) error {
 	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
-	return connect(ctx, origin, key, handler, d)
+	return connect(ctx, origin, key, handler, d, nil)
 }
-func connect(ctx context.Context, origin, key string, handler http.Handler, d websocket.Dialer) error {
+func connect(ctx context.Context, origin, key string, handler http.Handler, d websocket.Dialer, connected func(bool)) error {
 	u, err := url.Parse(origin)
 	if err != nil || len(key) < 32 {
 		return errors.New("check relay credentials")
@@ -195,6 +195,10 @@ func connect(ctx context.Context, origin, key string, handler http.Handler, d we
 		return err
 	}
 	defer sess.Close()
+	if connected != nil {
+		connected(true)
+		defer connected(false)
+	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 45 * time.Second}
 	stop := context.AfterFunc(ctx, func() { srv.Close(); sess.Close() })
 	defer stop()
@@ -214,7 +218,7 @@ func RootCAs(file string) (*x509.CertPool, error) {
 	}
 	return roots, nil
 }
-func Loop(ctx context.Context, origin, key string, h http.Handler, roots *x509.CertPool, ip string) {
+func Loop(ctx context.Context, origin, key string, h http.Handler, roots *x509.CertPool, ip string, connected func(bool)) {
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
 	if ip != "" {
 		dialer.Proxy = nil
@@ -229,7 +233,7 @@ func Loop(ctx context.Context, origin, key string, h http.Handler, roots *x509.C
 	failures := 0
 	for ctx.Err() == nil {
 		started := time.Now()
-		connect(ctx, origin, key, h, dialer)
+		connect(ctx, origin, key, h, dialer, connected)
 		if ctx.Err() != nil {
 			return
 		}

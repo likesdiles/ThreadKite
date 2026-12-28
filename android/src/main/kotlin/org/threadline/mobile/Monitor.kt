@@ -445,7 +445,8 @@ class Monitor : Service() {
                     .addAction(Notification.Action.Builder(null, "查看会话", open).build())
             if (stations.enabled().size > 1)
                 builder.setSubText("电脑 " + prefs.getString("device", "").orEmpty().takeLast(4))
-            if (channel == "requests") {
+            if (kind == "agApproval") builder.setTimeoutAfter(50000L)
+            else if (channel == "requests") {
                 val snooze =
                     Intent(this@Monitor, Monitor::class.java).apply {
                         action = "snooze"
@@ -546,6 +547,7 @@ class Monitor : Service() {
                 .put("immediate", immediate)
                 .put("counts", widget())
                 .put("separate", true)
+                .put("antigravity", true)
                 .put("review", JSONArray(prefs.getString("review", "[]") ?: "[]"))
                 .put("receipts", JSONArray(prefs.getString("receipts", "[]") ?: "[]"))
                 .put(

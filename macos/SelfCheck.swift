@@ -14,6 +14,7 @@ enum SelfCheck {
       icon.representations.map(\.pixelsWide).sorted() == [18, 36],
       NSImage(contentsOf: base.appendingPathComponent("ThreadKite.icns")) != nil,
       ready, test.command("pair").contains("-require-running"),
+      test.command("owners").contains("-list-owners"), !test.command("owners").contains("-invite-only"),
       qrImage("threadline-fixture") != nil
     else { exit(1) }
     do {
