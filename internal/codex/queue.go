@@ -82,7 +82,7 @@ func (s *Session) changeQueue(ctx context.Context, a Action, actor QueueAccess, 
 		return ErrStale
 	}
 	text := strings.TrimSpace(a.Text)
-	if (a.Kind == "queue" || a.Kind == "edit") && (text == "" || len(text) > 4096 || a.Image != "" || a.Model != "" || a.Effort != "") {
+	if (a.Kind == "queue" || a.Kind == "edit") && (text == "" || len(text) > 4096 || a.Image != "" || a.Model != "" || a.Effort != "" || a.ApprovalPolicy != "") {
 		return ErrStale
 	}
 	if a.Kind == "queue" && !s.matchesTurn(ctx, a.Turn, "inProgress") {

@@ -566,8 +566,14 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 	case "thread.restore":
 		return true, space.Restore(ctx, p.Thread)
 	case "start":
+		if !owner && p.Action.ApprovalPolicy != "" {
+			return nil, link.Denied
+		}
 		return space.New(ctx, p.Action)
 	case "action":
+		if !owner && (p.Action.Kind == "acceptForSession" || p.Action.Kind == "acceptAll" || p.Action.Kind == "declineAll" || p.Action.ApprovalPolicy != "") {
+			return nil, link.Denied
+		}
 		s, e := space.Open(ctx, p.Thread)
 		if e != nil {
 			return nil, e
