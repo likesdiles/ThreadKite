@@ -19,11 +19,17 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 [Web workspace](#web-workspace) · [Accounts and API gateways](#accounts-and-api-gateways) · [Windows](#windows-10-and-11) · [macOS](#macos) · [Linux](#linux) · [Pair a device](#pair-a-device) · [Android](#android-and-notifications)
 
-## New in 0.10.0
+## New in 0.11.0
+
+- **Switch between Codex and Antigravity in one workspace.** Select a chat or open a notification to read it in the main pane. The sidebar stays visible on wide screens. On a phone, tap the top-left button to return to the list.
+- **Start a chat with the selected provider.** Filter by Antigravity and choose a project or independent chat in the sidebar. The list marks drafts and messages that need a receipt check.
+- **Update the host on Mac or Windows.** Save drafts and finish transfers first. After upgrading, refresh the page or reopen the Android workspace. Keep the existing Android 0.6.1 app.
+
+### Sites and clients
 
 - **Private sites for friends.** An administrator can create a site on a Linux server and send its owner a single `.threadline` file. Each site has its own hostname and relay key. Only one computer can connect per site. See the [server setup guide (Chinese)](docs/sites.md).
 - **Same setup on Mac and Windows.** Choose projects, import a site, pair a phone, check connectivity and revoke individual devices or all pairings. Both panels support Web Push contact settings and explicit preview ports for a single project.
-- **Windows installer.** [Download ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-Setup.exe) for x64 or ARM64. Updates preserve projects and pairings. macOS uses a menu bar app. Windows uses the system tray and supports optional PowerShell access.
+- **Windows installer.** [Download ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe) for x64 or ARM64. Updates preserve projects and pairings. macOS uses a menu bar app. Windows uses the system tray and supports optional PowerShell access.
 - **Web and Android.** Continue Gemini sessions through Antigravity with project and device permissions. Android 0.6.1 adds approval and result notifications.
 
 ### Received a `.threadline` file?
@@ -57,7 +63,7 @@ The administrator can suspend or resume a relay, reissue the configuration to in
 | A local website needs review | Preview an allowed HTTP port, select an element or mark a screenshot, then review the draft before sending it |
 | Several projects are active | On hosts with multiple projects, filter recent and pinned conversations by project or task status |
 
-### Web and Android workspace features in the source preview
+### Web and Android workspace shortcuts
 
 - Type `@` to search project files and insert a path into the draft. Type `/` to list commands available to your device. Owners can open `/git`, select a line in a diff and add a comment to the draft for review before sending.
 - Owners can select a Codex approval policy when starting a turn. Leave the selector unchanged to inherit the session policy. **Never ask** leaves sandbox restrictions in place, so blocked operations may fail.
@@ -90,28 +96,30 @@ The left image shows sample ChatGPT limits. The right image shows a custom provi
 
 **The API gateway and the ThreadKite relay have separate jobs.** Codex uses the gateway for model requests. A ThreadKite relay connects your devices to the host across networks. You can use an API gateway on a local network, or use a self-hosted relay with official ChatGPT sign-in. Only enter a ThreadKite pairing invitation on the remote device.
 
-## Antigravity App and Gemini (source preview)
+## Antigravity App and Gemini
 
 Open **Antigravity** in the Windows control panel or **Antigravity App…** in the Mac control panel. Select a paired owner. The default scope follows all current and future shared Codex projects. You can also choose one project. Confirm access and enable ThreadKite under **Automations** in Antigravity App. Access is off by default, even for paired devices. You can also share a single conversation.
+
+**Switch chats in the main workspace.** Codex and Antigravity share the same conversation list and reading area. Use the sidebar on wide screens or the upper-left list button on phones. Select the title to switch Gemini chats. Choose **新建 Antigravity 对话** to start a chat and select the project and type when prompted.
 
 When discovery follows Codex, the Web workspace and Android WebView automatically list existing Gemini main conversations in shared projects. You do not need to resume them on the desktop. Older conversations with only search data are read-only and may be incomplete. Browse earlier messages, choose a model for one turn, attach files or images, follow tool progress and receive completion alerts. Gemini reads uploaded files by path on the host. The workspace keeps drafts separate and checks receipts after a disconnect. Use the shared list to search, filter and pin conversations. Project hooks support follow-up queues, text supplements and stopping at an invocation boundary. A dedicated folder automation lets you start a conversation with that folder mounted.
 
 Opt into **per-call review** to inspect arguments and approve or deny a tool before it runs. You can also request a stop before the next model call or when the current call returns. **Main conversations started on the host also wait for review.** A working hook denies the call after about 50 seconds without an answer. Existing permissions stay unchanged. Use the desktop to respond to a native prompt that has already appeared or to interrupt generation immediately.
 
-[Setup and revocation](docs/antigravity.md#english-setup) · [Review controls and limits](docs/antigravity.md#review-tools-and-request-a-stop) · [Mobile screenshot](docs/screens/antigravity.png) · [Android approval example](docs/screens/antigravity-review.png)
+[Setup and revocation](docs/antigravity.md#english-setup) · [Review controls and limits](docs/antigravity.md#review-tools-and-request-a-stop) · [Desktop preview](docs/screens/antigravity-desktop.png) · [Phone preview](docs/screens/antigravity-mobile.png) · [Android approval example](docs/screens/antigravity-review.png)
 
 ## Downloads
 
-Choose the download for the computer that runs Codex. The links below cover [ThreadKite 0.10.0 and Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.10.0). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
+Choose the download for the computer that runs Codex. The links below cover [ThreadKite 0.11.0 and Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.0). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
 
 | Device | Download | What runs there |
 | --- | --- | --- |
-| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-Setup.exe.sha256) | Tray app, automatic x64 / ARM64 selection |
-| Windows ZIP | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-windows-arm64.zip) | Portable GUI or CLI with a scheduled task |
-| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
-| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
+| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe.sha256) | Tray app, automatic x64 / ARM64 selection |
+| Windows ZIP | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-windows-arm64.zip) | Portable GUI or CLI with a scheduled task |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
 | Desktop, iPhone, iPad or Android browser | Open your pairing link | Responsive web workspace served by the host |
-| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-android-0.6.1.apk) | Web workspace plus native notifications, file handling and app lock |
+| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-android-0.6.1.apk) | Web workspace plus native notifications, file handling and app lock |
 
 Download the matching `.sha256` file. On Windows compare the result of `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256` with the checksum, substituting your filename. On macOS use `shasum -a 256 -c threadkite-darwin-arm64.tar.gz.sha256`. On Linux use `sha256sum -c` with your checksum file.
 

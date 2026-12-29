@@ -2,19 +2,22 @@
 
 [English setup](#english-setup)
 
-这是 ThreadKite 的可选源码预览，默认关闭。现有配对不会自动获得权限。在 Windows 或 Mac 上同时运行 ThreadKite 项目主机和 Antigravity App，在浏览器或 Android 工作台进入「会话 → Antigravity App」。桌面 App 负责 Gemini 登录、模型和计费。无需安装 agy，也不会接入 Gemini 消费版应用的聊天记录。
+这是 ThreadKite 的可选功能，默认关闭。现有配对不会自动获得权限。在 Windows 或 Mac 上同时运行 ThreadKite 项目主机和 Antigravity App，在浏览器或 Android 工作台的会话列表点选标有「Antigravity」的会话。桌面 App 负责 Gemini 登录、模型和计费。无需安装 agy，也不会接入 Gemini 消费版应用的聊天记录。
 
-<img src="screens/antigravity.png" width="340" alt="手机 Web 页面指定 Flash 接续桌面上的 Gemini 对话，模型记住了第一轮口令，页面显示任务已完成">
+<p align="center">
+  <img src="screens/antigravity-desktop.png" width="73%" alt="宽屏工作台，左侧列出项目和会话，右侧显示当前 Gemini 消息和草稿">
+  <img src="screens/antigravity-mobile.png" width="22%" alt="同一会话在手机上全屏显示，左上角返回会话列表">
+</p>
 
-截图来自 macOS arm64、Antigravity App 2.43.1 和 Chromium 手机视口的实际联调。实测过原会话接续和单轮指定 Flash。项目发现、手机新建、文件传输、历史翻页和断线回执使用隔离的模拟 AgentAPI 回归。Android 16 模拟器另以测试数据验证后台通知、点击进入新发现的会话和撤权。Windows 图形版使用同一套授权、审批与通知逻辑，已交叉编译，尚未完成 Windows 真机与 Google 账号联调。Linux 主机尚未实测。Codex 的平台支持不变。
+上图使用模拟会话，展示 0.11.0 的宽屏和手机界面。[早期版本的接续截图](screens/antigravity.png)来自 macOS arm64、Antigravity App 2.43.1 和 Chromium 手机视口的实际联调。实测过原会话接续和单轮指定 Flash。项目发现、手机新建、文件传输、历史翻页和断线回执使用隔离的模拟 AgentAPI 回归。Android 16 模拟器另以测试数据验证后台通知、点击进入新发现的会话和撤权。Windows 图形版使用同一套授权、审批与通知逻辑，已交叉编译，尚未完成 Windows 真机与 Google 账号联调。Linux 主机尚未实测。Codex 的平台支持不变。
 
 ## 首次设置
 
-1. 使用同一系统账号运行 ThreadKite 和 Antigravity App。Windows 开发包双击 `ThreadKite.exe`，Mac 使用新版菜单栏应用。从源码打包可分别运行 `make portable` 和 `make package`。先启动项目主机并配对机主设备。仍需 Codex 环境，单会话主机和演练模式没有此入口。
+1. 使用同一系统账号运行 ThreadKite 和 Antigravity App。Windows 安装后从开始菜单打开 ThreadKite，便携版双击 `ThreadKite.exe`，Mac 使用新版菜单栏应用。从源码打包可分别运行 `make portable` 和 `make package`。先启动项目主机并配对机主设备。仍需 Codex 环境，单会话主机和演练模式没有此入口。
 2. 在 Windows 控制面板点「Antigravity」，或在 Mac 控制窗口打开「Antigravity → 管理授权」。两端均显示已有授权、自动化连接状态、用户级 Hook 配置和可新建对话的共享目录数。已配置表示命令与当前安装路径匹配，实际控制要等收到对应会话的事件。可在这里撤销授权。
 3. 选择已配对的机主设备。默认范围「全部共享项目 · 跟随 Codex 自动授权」包含当前和以后加入共享清单的项目。选择权限并确认一次即可。也可只选一个可信项目。Mac 无法获取列表时可从手机「连接详情 → 设备与通知 → 本机设备 ID」复制 32 位 ID。不要粘贴邀请链接或密钥。只共享一条会话时，跳过项目授权，按下文的单会话方式操作。
 4. 在 Antigravity App 的「自动化」中检查并手动开启 ThreadKite [Sidecar](https://antigravity.google/docs/sidecars/)。无需预先允许执行命令或读取文件。请保持主机程序路径稳定。
-5. 进入手机工作台的「会话 → Antigravity App」。跟随 Codex 并开启发现时，已有主会话会自动出现，无需在电脑上继续对话。对话框打开时每 15 秒尝试更新列表，也可用右上角的刷新按钮。单独授权的项目需在电脑上打开或继续对话。
+5. 在会话列表中直接点选对话，或点「Antigravity」只看 Gemini 会话。跟随 Codex 并开启发现时，已有主会话会自动出现，无需在电脑上继续对话。工作台在前台时每 15 秒尝试更新列表，也可手动刷新。单独授权的项目需在电脑上打开或继续对话。
 
 ![Windows 选择机主、项目和逐次审批权限的界面示例](screens/windows-antigravity.png)
 
@@ -60,7 +63,11 @@
 
 ## 在手机上处理项目任务
 
-主列表可按来源、项目、标题和任务状态筛选，支持置顶。点会话进入详情，可复制消息、查看 Markdown、代码和图表。对明确以问号结尾的文本问题，可选「回答问题」逐题填写，确认后以普通用户消息发送。原生工具弹窗和 MCP 表单仍在电脑处理。「额度」仅显示本机历史快照及更新时间，不能据此判断实时可用模型或当前限额。
+宽屏下，侧栏和主对话区并排显示。点侧栏中的 Codex 或 Antigravity 会话即可切换，搜索、置顶和按项目筛选不会切换正在阅读的对话。手机点左上角返回列表。点标题可直接切换已授权的 Antigravity 对话。点击通知也在主区打开对应对话，授权失效时会提示重新核对。
+
+筛选「Antigravity」后，点「新建 Antigravity 对话」在列表中展开项目和对话类型，按 Esc 收起。只有一种可用类型时，列表直接显示对应按钮。已有会话标题旁的「＋」优先新建同目录的项目对话。切换会话时，未发送的文字、附件和模型选择按会话保留在当前页面。列表只显示草稿和发送状态。看到「待核对」时，请先核对发送结果，避免重复发送。刷新或关闭页面前请保存重要草稿。
+
+消息区可复制消息、将自己的消息填回空草稿，或查看 Markdown、代码和图表。对明确以问号结尾的文本问题，可选「回答问题」逐题填写，确认后以普通用户消息发送。原生工具弹窗和 MCP 表单仍在电脑处理。「额度」仅显示本机历史快照及更新时间，不能据此判断实时可用模型或当前限额。
 
 在项目对话中输入 `@` 可搜索当前项目的文件并插入相对路径。新建项目对话的第一条消息也能添加附件。独立对话没有项目文件和附件。输入 `/` 查看当前可用命令，支持同项目新建（`/new`）、选择模型（`/model`）、查看额度（`/usage`）、停止（`/stop`）和清空草稿与附件（`/clear`）。
 
@@ -122,9 +129,9 @@ ThreadKite: identify this conversation. Reply OK only. No tools.
 
 ## English setup
 
-This opt-in source preview brings Antigravity App conversations to the ThreadKite Web workspace and Android WebView. The desktop App handles Google sign-in, model access and billing. You do not need agy. The integration does not access chats from the consumer Gemini app.
+This opt-in feature brings Antigravity App conversations to the ThreadKite Web workspace and Android WebView. The desktop App handles Google sign-in, model access and billing. You do not need agy. The integration does not access chats from the consumer Gemini app.
 
-The [mobile screenshot](screens/antigravity.png) shows a real conversation resumed with Flash on macOS arm64 and Antigravity App 2.43.1. Tests for discovery, creation from the phone, uploads, pagination and receipt recovery use a simulated AgentAPI. Android 16 emulator tests use local fixtures for background alerts, opening a newly discovered conversation and revocation. The Windows GUI and its Antigravity integration cross-compile for x64 and ARM64. Native Windows operation with a live Google account remains unverified. Linux hosts remain unverified.
+The [desktop](screens/antigravity-desktop.png) and [phone](screens/antigravity-mobile.png) previews use sample data from version 0.11.0. The [earlier mobile screenshot](screens/antigravity.png) shows a real conversation resumed with Flash on macOS arm64 and Antigravity App 2.43.1. Tests for discovery, creation from the phone, uploads, pagination and receipt recovery use a simulated AgentAPI. Android 16 emulator tests use local fixtures for background alerts, opening a newly discovered conversation and revocation. The Windows GUI and its Antigravity integration cross-compile for x64 and ARM64. Native Windows operation with a live Google account remains unverified. Linux hosts remain unverified.
 
 ### Grant access on Windows or macOS
 
@@ -132,7 +139,7 @@ The [mobile screenshot](screens/antigravity.png) shows a real conversation resum
 2. Choose **Antigravity** in the Windows panel or **Antigravity App…** in the Mac panel. The Mac menu also has **设置 Antigravity App…**. Both panels show existing rules and Sidecar connectivity.
 3. Select a paired owner and confirm a permission mode. By default the scope follows all shared Codex projects, including future additions. You can select one trusted project instead. If the Mac cannot read the device list, copy the 32-character device ID from **连接详情 → 设备与通知 → 本机设备 ID** on the phone. Keep invitations and keys private. For one conversation only, skip the project rule and use the single-conversation instructions below.
 4. Review and enable the ThreadKite [Sidecar](https://antigravity.google/docs/sidecars/) under **Automations** in Antigravity App. No unattended tool or file access is required. Keep the executable at the same path.
-5. Open **会话 → Antigravity App** on the phone. When discovery follows Codex, existing conversations appear automatically. The open dialog checks for updates every 15 seconds and supports manual refresh. For a single-folder rule, open or resume each conversation on the host.
+5. Select a conversation marked **Antigravity** in the shared session list. It opens in the main workspace. On a phone, use the upper-left button to return. On a wide screen, switch directly from the sidebar. The title lets you switch between authorized Antigravity chats. When discovery follows Codex, existing conversations appear automatically. The workspace refreshes the list every 15 seconds while visible and supports manual refresh. For a single-folder rule, open or resume each conversation on the host.
 
 Restricted Mode may block workspace hooks. The optional local flag `-antigravity-install-user-hook` creates `~/.gemini/config/hooks.json` only if absent. This hook receives lifecycle events across workspaces but processes only App main conversations in automatically authorized folders. Tool approvals remain project-specific. Remove the `threadkite_user` entry to disable it.
 
@@ -191,6 +198,8 @@ ThreadKite: identify this conversation. Reply OK only. No tools.
 Use the JSON example in [只共享一条会话](#只共享一条会话) for `~/.threadkite-ag/grants.json`. Supply your device ID, canonical root, conversation UUID and display name. Keep one entry per owner device and conversation. On macOS set directory permissions to 0700 and file permissions to 0600. On Windows keep the private ACL created by ThreadKite. Review read-only access before setting `send` to `true`.
 
 ### Using the workspace
+
+- **Choose a project.** Filter by Antigravity. When multiple options are available, expand **新建 Antigravity 对话** in the list and select a project and chat type. Press Esc to collapse the options. Drafts stay with each chat on the current page. Check any message marked **待核对** before resending. Save drafts before refreshing or closing the page.
 
 - **Send and create.** Sending requires host control (`-control`), write permission and AgentAPI support for `--as-user`. When idle, keep the desktop model or choose one for this turn, subject to your account and App version. The plus button requires `new-conversation`. Independent conversations have no project attachments or project hook alerts. For a folder-backed conversation, use `all` or `review-all`, run the installed host with `-antigravity-workspace -project "/absolute/path"` and enable that folder’s automation in Antigravity. Each worker mounts one folder in its dedicated project and declares no tool grants. Removing a share withdraws phone access. Disable the automation to withdraw the mount as well.
 - **Working with tasks.** Filter and pin conversations in the shared list. Text questions detected in a reply can be answered as a normal message. Native forms still require the desktop. The credits panel shows a dated local snapshot. During a hooked turn, `send` and `all` support a supplement at the next invocation and a stop at an invocation boundary. Neither interrupts a running command. A pending supplement expires at the end of the turn.
