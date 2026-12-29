@@ -313,6 +313,8 @@ test('独立桌面运行时只读同步，释放后机主接续同一会话', as
       await expect(page.getByRole('button', { name: '接续原会话' })).toHaveCount(0)
       await page.locator('.desktop-handoff').screenshot({ path: info.outputPath('external.png') })
       await page.getByRole('button', { name: '如何接续' }).click()
+      await expect(page.locator('.handoff-help')).toContainText('打开共享 CLI')
+      await expect(page.locator('.handoff-help')).toContainText('重新扫码配对')
       await expect(page.locator('.handoff-help')).toContainText('一键启用 Codex 共享')
       await expect(page.locator('.handoff-help')).toContainText('重开 Codex 时自动连接')
       await page.getByRole('button', { name: '关闭', exact: true }).click()

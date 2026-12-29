@@ -77,6 +77,11 @@ const device = ref('')
 const dialog = ref<HTMLDialogElement>()
 const confirm = ref<{ title: string; detail: string; action: string; run: () => Promise<void> }>()
 const choices = ref<string[]>()
+const available = ref<string[]>()
+const unselected = computed(() => {
+  const fixed = new Set(draft.value.Folders.map((path) => path.toLowerCase()))
+  return available.value?.filter((path) => !fixed.has(path.toLowerCase())) ?? []
+})
 const checked = ref<string[]>([])
 const pair = ref<Pairing>()
 const pairError = ref('')
@@ -128,6 +133,7 @@ const activeRule = computed(() =>
   state.value?.Gravity.Rules.find((a) => a.Device === device.value && a.Root === root.value),
 )
 function resetDraft(s: State) {
+  available.value = undefined
   draft.value = { ...s.Settings, Folders: s.Settings.Folders.slice() }
 }
 async function refresh() {
@@ -290,10 +296,16 @@ function openCodex(mode: 'cli' | 'desktop') {
     notice.value = await api().OpenCodex(mode)
   })
 }
-function discover() {
+function syncChanged(event: Event) {
+  available.value = undefined
+  if ((event.target as HTMLInputElement).checked) discover(true)
+}
+function discover(countOnly = false) {
   void task(async () => {
-    const fixed = new Set(draft.value.Folders.map((p) => p.toLowerCase()))
-    const paths = (await api().Discover()).filter((p) => !fixed.has(p.toLowerCase()))
+    available.value = undefined
+    available.value = await api().Discover()
+    if (countOnly) return
+    const paths = unselected.value
     if (!paths.length) {
       notice.value = '没有可添加的 Codex 本地项目。也可以手动添加文件夹。'
       return
@@ -529,7 +541,7 @@ function unpair(id: string, name: string) {
           <header class="project-heading">
             <h1 id="projects">共享项目</h1>
             <span>固定 {{ draft.Folders.length }} · 自动同步 {{ synced.length }}</span>
-            <button :disabled="busy || draft.Folders.length >= 256" @click="discover">
+            <button :disabled="busy || draft.Folders.length >= 256" @click="discover()">
               从 Codex 选择
             </button>
             <button :disabled="busy || draft.Folders.length >= 256" @click="add">
@@ -606,9 +618,17 @@ function unpair(id: string, name: string) {
           </div>
           <p>只有主项目可供已授权的协作者访问，其他项目仅机主可见。</p>
           <label class="autosync"
-            ><input type="checkbox" v-model="draft.Sync" :disabled="busy" />自动同步 Codex
+            ><input type="checkbox" v-model="draft.Sync" :disabled="busy" @change="syncChanged" />自动同步 Codex
             此后新增的本地项目（仅机主）</label
           >
+          <p v-if="draft.Sync" role="status">
+            已有项目需手动勾选，未选择的目录保持私密。
+            <button v-if="unselected.length" :disabled="busy || draft.Folders.length >= 256" @click="discover()">
+              选择已有项目（{{ unselected.length }}）
+            </button>
+            <span v-else-if="available">未发现其他可选的本机目录。</span>
+            <span v-else>可点「从 Codex 选择」查看。</span>
+          </p>
           <p class="alert" v-if="state.SyncIssue">
             项目列表读取失败，已暂停自动共享。手动添加的目录仍可使用。
           </p>
@@ -648,7 +668,8 @@ function unpair(id: string, name: string) {
           <div class="group">
             <h2>当前入口</h2>
             <p>{{ state.Address || '启动手机入口后可查看地址。' }}</p>
-            <div class="launch">
+            <p v-if="!draft.Shared">独立模式能查看本地历史。接续未载入的原会话需启用共享服务，切换后请重新配对。</p>
+          <div class="launch">
               <button :disabled="!state.Configured || busy" @click="diagnose">
                 <Stethoscope />连接诊断
               </button>

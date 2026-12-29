@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,6 +68,18 @@ func TestDesktopDiscovery(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(p); strings.Contains(string(raw), "already present") || strings.Contains(string(raw), "private text") {
 		t.Fatal("stored unselected project metadata")
+	}
+	if filepath.Separator == '\\' {
+		// Explicit chooser accepts both Windows forms, ignores UNC and drive
+		// roots and never silently adds these alternate paths to auto-sync.
+		index(`\\?\`+newer, newer+`\`, `\\?\UNC\server\share`, `\\?\C:\`, `\\?\`+newer+".")
+		if got, err := (profile{}).suggestions(); err != nil || !slices.Equal(got, []string{old, primary, extra, newer}) {
+			t.Fatal("Windows project chooser", got, err)
+		}
+		if got, err := p.suggestions(); err != nil || len(got) != 0 {
+			t.Fatal("expanded automatic access", got, err)
+		}
+		index(old, primary, filepath.Join(home, "absent"))
 	}
 	base := folder("config")
 	// Windows needs the same private ACL as the real installer.
@@ -135,5 +148,31 @@ func TestDesktopDiscovery(t *testing.T) {
 	t.Setenv("CODEX_HOME", extra)
 	if _, err := p.suggestions(); err == nil {
 		t.Fatal("changed Codex home")
+	}
+}
+
+func TestDesktopChooserDoesNotTruncateAtShareLimit(t *testing.T) {
+	home := codex.Root(t.TempDir())
+	t.Setenv("CODEX_HOME", home)
+	paths := make([]string, 257)
+	for i := range paths {
+		paths[i] = filepath.Join(home, fmt.Sprintf("project-%03d", i))
+		if err := os.Mkdir(paths[i], 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := json.Marshal(projectIndex{Legacy: paths})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(indexPath(), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (profile{}).suggestions(); err != nil || !slices.Equal(got, paths) {
+		t.Fatal("manual choices", len(got), err)
+	}
+	sync := profile{Project: paths[0], Sync: true, Index: indexPath(), Excluded: []string{}}
+	if got, err := sync.suggestions(); err != nil || !slices.Equal(got, paths[1:256]) {
+		t.Fatal("auto shares", len(got), err)
 	}
 }

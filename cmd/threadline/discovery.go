@@ -133,10 +133,24 @@ func (p profile) suggestions() ([]string, error) {
 	}
 	out := []string{}
 	for _, path := range paths {
-		if len(out)+len(p.Extra)+1 >= 256 {
+		// The manual picker must show the whole bounded index even when the
+		// user only wants a folder after the first 256 entries.
+		if p.Sync && len(out)+len(p.Extra)+1 >= 256 {
 			break
 		}
 		path = filepath.FromSlash(path)
+		// The Windows chooser can offer an extended drive path under its
+		// ordinary name for explicit review. Do not broaden automatic grants
+		// or reinterpret the fingerprints in an existing sync profile.
+		if filepath.Separator == '\\' && !p.Sync {
+			if strings.HasPrefix(path, `\\?\`) {
+				path = strings.TrimPrefix(path, `\\?\`)
+				if strings.ContainsAny(path, `/<>|"?*`) || strings.Contains(path, `.\`) || strings.Contains(path, ` \`) || strings.HasSuffix(path, ".") || strings.HasSuffix(path, " ") {
+					continue
+				}
+			}
+			path = strings.TrimRight(path, `\`)
+		}
 		key := pathKey(path)
 		if ignored[key] || !localVolume(path) || filepath.Dir(path) == path || strings.EqualFold(path, home) || filepath.Clean(path) != path {
 			continue
