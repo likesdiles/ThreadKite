@@ -144,9 +144,28 @@ const {
 } = useThread()
 const sheet = ref<InstanceType<typeof AccessibleDialog>>()
 const desktop = ref<InstanceType<typeof Antigravity>>()
+const inGravity = computed(() => !!desktop.value?.shown)
+const selectedRow = computed(() => inGravity.value ? desktop.value?.selected?.reference : current.value)
+function showGravity(reference: string) {
+  if (!desktop.value || batchDialog.value?.open) return false
+  gravityMenu.value = false
+  full('')
+  picture.value = undefined
+  panelFocus.clear()
+  closeComposerMenu(true)
+  return desktop.value.openNotice(reference)
+}
+function leaveGravity() {
+  desktop.value?.close()
+  if (!wide.value && mode.value !== 'list') open('list')
+}
+function refreshSessions() {
+  void refreshList()
+  void desktop.value?.syncList()
+}
 const initialDesktop = new URLSearchParams(location.search).get('thread') || ''
 if (isDesktopReference(initialDesktop)) {
-  watch(desktop, instance => instance?.openNotice(initialDesktop), { once: true, flush: 'post' })
+  watch(desktop, instance => instance && showGravity(initialDesktop), { once: true, flush: 'post' })
 }
 const hostInputId = useId()
 const workspaceEl = ref<HTMLElement>()
@@ -287,7 +306,7 @@ const updateDock = () => {
   canDock.value = dockMedia.matches
 }
 const dockedGit = computed(() => panel.value === 'git' && canDock.value && wide.value)
-const chatHidden = computed(() => !!panel.value && !dockedGit.value)
+const chatHidden = computed(() => inGravity.value || (!!panel.value && !dockedGit.value))
 function fitEditor() {
   const el = editor.value
   if (!el || chatHidden.value) return
@@ -329,7 +348,7 @@ function onKeydown(e: KeyboardEvent) {
       target.blur()
       return
     }
-    if (running.value && !waiting.value && !hasDraft.value && !receipt.value &&
+    if (!inGravity.value && running.value && !waiting.value && !hasDraft.value && !receipt.value &&
         !data.value?.asyncInput && online.value && !busy.value && data.value?.writable) {
       e.preventDefault()
       void act('interrupt')
@@ -349,13 +368,17 @@ function onKeydown(e: KeyboardEvent) {
   // Option+N is a dead key in several macOS input layouts.
   if (editing) return
   if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === 'KeyN' || key === 'n')) {
-    if (home.value.project && home.value.control && !busy.value) {
+    if (inGravity.value || gravityOnly.value) {
+      e.preventDefault()
+      if (inGravity.value && desktop.value?.starter) showGravity(desktop.value.starter.reference)
+      else if (gravityTrigger.value) startGravity()
+    } else if (home.value.project && home.value.control && !busy.value) {
       e.preventDefault()
       startNew()
     }
     return
   }
-  if (!owner.value || overview.value) return
+  if (inGravity.value || !owner.value || overview.value) return
   if (mod && e.shiftKey && (key === 'd' || e.code === 'KeyD')) {
     if (home.value.project && !home.value.lab) {
       e.preventDefault()
@@ -377,7 +400,7 @@ function onKeydown(e: KeyboardEvent) {
     }
   }
 }
-watch([wide, panel, dockedGit], () => nextTick(resizeContent))
+watch([wide, panel, dockedGit, inGravity], () => nextTick(resizeContent))
 onMounted(() => {
   window.addEventListener('resize', resizeContent)
   window.addEventListener('keydown', onKeydown)
@@ -731,13 +754,21 @@ const status = computed(() =>
 const creating = ref(false)
 function selectThread(item: Summary) {
   if (busy.value) return
+  gravityMenu.value = false
   panel.value = ''
+  desktop.value?.close()
   if (item.projectId && item.projectId !== home.value?.projectId) models.value = []
   openThread(item)
+}
+function startCodex() {
+  gravityMenu.value = false
+  if (listProvider.value === 'Antigravity') listProvider.value = 'Codex'
+  desktop.value?.close()
 }
 function startNew() {
   if (busy.value) return
   if (!allProjects.value) {
+    startCodex()
     panel.value = ''
     models.value = []
     open('new')
@@ -756,6 +787,7 @@ function switchProject(id: string, create = false) {
     models.value = []
     panel.value = ''
   }
+  if (create) startCodex()
   changeProject(id, create)
 }
 let prepending = false
@@ -886,9 +918,10 @@ onMounted(() => {
     threadKiteOpen(command: string, id: string) {
       if (!home.value) return false
       if (command === 'thread' && isDesktopReference(id)) {
-        return desktop.value?.openNotice(id) ?? false
+        return showGravity(id)
       }
       if (command === 'thread' && id && id === current.value && mode.value === 'chat') {
+        desktop.value?.close()
         full('')
         picture.value = undefined
         return true
@@ -956,6 +989,17 @@ function updatedAt(seconds: number) {
 const states = ['全部','待处理','运行中','失败','已完成']
 const stateFilter = ref('全部')
 const listProvider = ref('全部来源')
+const gravityOnly = computed(() => listProvider.value === 'Antigravity')
+const gravityMenu = ref(false)
+const gravityTrigger = ref<HTMLButtonElement>()
+const gravityOptions = ref<HTMLElement>()
+watch([listProvider, () => listHome.value?.projectId, allProjects, wide], () => {
+  gravityMenu.value = false
+})
+const codexNewLabel = computed(() => desktop.value?.choices.length ? '新建 Codex 会话' : '新建会话')
+watch(() => desktop.value?.choices.length, count => {
+  if (!count) listProvider.value = '全部来源'
+})
 const desktopPins = ref<string[]>([])
 const desktopPinKey = () => 'tl.gravity.pin.' + home.value?.device.id
 watch(() => home.value?.device.id, () => {
@@ -975,15 +1019,31 @@ function pinRow(id: string) {
 const allPins = computed(() => new Set([...pinned.value, ...desktopPins.value]))
 const gravityThreads = computed<Summary[]>(() => (desktop.value?.choices || [])
   .filter(t => (!t.kind || t.kind === 'independent') &&
-    (allProjects.value || (listHome.value?.projectId || '') === t.projectId))
+    (allProjects.value || (listHome.value?.projectId || '') === (t.projectId || '')))
   .map(t => ({
     id: t.reference, name: t.name, projectId: t.projectId, updatedAt: t.updatedAt || 0,
     pending: t.state === 'pending' ? 1 : 0,
     outcome: t.state === 'failed' ? 'failed' : t.state === 'done' ? 'completed' : '',
     status: {type: ['running','tool'].includes(t.state || '') ? 'active' : t.state || ''}
   })))
-const gravityStart = computed(() => desktop.value?.choices.find(t => t.kind === 'workspace' &&
-  !allProjects.value && t.projectId === (listHome.value?.projectId || '')))
+const gravityStarts = computed(() => (desktop.value?.choices || []).filter(t =>
+  (t.kind === 'workspace' || t.kind === 'create') &&
+  (allProjects.value || (t.projectId || '') === (listHome.value?.projectId || ''))))
+watch(() => gravityStarts.value.length, count => {
+  if (count < 2) gravityMenu.value = false
+})
+function startGravity() {
+  if (gravityStarts.value.length === 1) {
+    showGravity(gravityStarts.value[0].reference)
+    return
+  }
+  gravityMenu.value = !gravityMenu.value
+  if (gravityMenu.value) void nextTick(() => gravityOptions.value?.querySelector('button')?.focus())
+}
+function closeGravityMenu() {
+  gravityMenu.value = false
+  gravityTrigger.value?.focus()
+}
 function taskState(t: Summary) {
   if (t.pending) return '待处理'
   if (t.status?.type === 'active') return '运行中'
@@ -1067,7 +1127,7 @@ function full(p: typeof panel.value) {
   if (wasOpen) void panelFocus.restore()
 }
 function skipToMain() {
-  const main = !chatHidden.value
+  const main = !panel.value || dockedGit.value
     ? document.getElementById('main-content')
     : workspaceEl.value?.querySelector<HTMLElement>(':scope > .surface:not(.conversation) main')
   main?.focus()
@@ -1298,7 +1358,9 @@ function approvalPreview(item: Approval) {
 const listStatus = computed(() => {
   if (!listReady.value && !listError.value && (mode.value !== 'list' || !error.value))
     return '正在读取会话…'
-  if (listReady.value && !groups.value.length)
+  if (listProvider.value === 'Antigravity' && !gravityThreads.value.length)
+    return '还没有可显示的 Antigravity 会话'
+  if (listReady.value && !groups.value.some(g => g.items.length))
     return query.value ? '没有匹配的会话' : '暂无会话'
   return ''
 })
@@ -1367,29 +1429,23 @@ const queueHint = computed(() => {
       </section>
     </main>
     <template v-else>
-      <Antigravity
-        v-if="owner && home.antigravity?.length"
-        ref="desktop"
-        :key="home.device.id"
-        :home="home"
-      />
-      <aside v-if="listHome && (wide || (mode === 'list' && !panel))" class="sessions" aria-label="会话列表">
+      <aside v-if="listHome && (wide || (mode === 'list' && !panel && !inGravity))" class="sessions" aria-label="会话列表">
         <template v-if="wide">
           <div class="sidebar-brand">
             <svg class="logo" aria-hidden="true"><use href="#kite-small" /></svg>
             <strong>ThreadKite</strong>
-            <button aria-label="刷新会话" title="刷新会话" @click="refreshList">
+            <button aria-label="刷新会话" title="刷新会话" @click="refreshSessions">
               <RefreshCw />
             </button>
           </div>
           <button
-            v-if="home.project && home.control"
+            v-if="home.project && home.control && !gravityOnly"
             class="new-thread"
-            :title="`新建会话 (${shortcut.newThread})`"
+            :title="inGravity ? codexNewLabel : `${codexNewLabel} (${shortcut.newThread})`"
             :disabled="busy"
             @click="startNew"
           >
-            <PenSquare />新建会话
+            <PenSquare />{{ codexNewLabel }}
           </button>
         </template>
         <header v-else>
@@ -1400,7 +1456,7 @@ const queueHint = computed(() => {
           >
             <ArrowLeft />
           </button>
-          <button v-else aria-label="刷新会话" @click="refreshList"><RefreshCw /></button>
+          <button v-else aria-label="刷新会话" @click="refreshSessions"><RefreshCw /></button>
           <h1 class="context-heading">
             <button class="context" @click="details()">
               <strong>会话</strong>
@@ -1415,11 +1471,6 @@ const queueHint = computed(() => {
         </header>
         <nav class="inbox" aria-label="会话" :key="allProjects ? 'all' : listHome.projectId">
           <div class="list-controls">
-            <button v-if="owner && home.antigravity?.length" class="row desktop-entry"
-              @click="desktop?.open()">
-              <Monitor /><span>Antigravity App</span>
-              <small>{{ desktop?.badge || '接续桌面对话' }}</small><ChevronRight />
-            </button>
             <ProjectPicker
               :home="listHome"
               :busy="busy"
@@ -1429,8 +1480,29 @@ const queueHint = computed(() => {
             <div v-if="desktop?.choices.length" class="gravity-switch" aria-label="会话来源">
               <button v-for="p in ['全部来源','Codex','Antigravity']" :key="p"
                 :aria-pressed="listProvider === p" @click="listProvider = p">{{ p }}</button>
-              <button v-if="gravityStart" aria-label="新建 Antigravity 项目对话" @click="desktop?.openNotice(gravityStart.reference)"><PenSquare /></button>
             </div>
+            <template v-if="listProvider !== 'Codex'">
+              <div v-if="gravityStarts.length" @keydown.esc.stop.prevent="closeGravityMenu">
+                <button ref="gravityTrigger" class="gravity-start" :class="{ primary: gravityOnly }"
+                  :aria-expanded="gravityStarts.length > 1 ? gravityMenu : undefined"
+                  @click="startGravity">
+                  <PenSquare />新建 Antigravity {{ gravityStarts.length > 1 ? '' : gravityStarts[0].kind === 'workspace' ? '项目' : '独立' }}对话
+                  <ChevronDown v-if="gravityStarts.length > 1" />
+                  <small v-else>{{ desktop?.composerHint(gravityStarts[0].reference) }}</small>
+                </button>
+                <div v-if="gravityMenu" ref="gravityOptions" class="gravity-options" role="group" aria-label="选择项目和对话类型">
+                  <button v-for="t in gravityStarts" :key="t.reference" @click="showGravity(t.reference)">
+                    <Folder v-if="t.kind === 'workspace'" /><MessageSquare v-else />
+                    <span>{{ projects.get(t.projectId) || home.folder }}
+                      <small>{{ t.kind === 'workspace' ? '项目对话 · 可访问项目文件' : '独立对话 · 不挂载目录' }}</small>
+                    </span>
+                    <small v-if="desktop?.composerHint(t.reference)">{{ desktop.composerHint(t.reference) }}</small>
+                  </button>
+                </div>
+              </div>
+              <p v-else-if="gravityOnly" class="pin-tip">当前范围没有新建权限，可打开已授权的会话。</p>
+              <small v-if="desktop?.badge" class="list-error">Antigravity · {{ desktop.badge }}</small>
+            </template>
             <div class="filter">
               <select aria-label="任务状态" v-model="stateFilter" class="state-filter">
                 <option v-for="s in states" :key="s" :value="s">{{ s }}</option>
@@ -1453,18 +1525,18 @@ const queueHint = computed(() => {
             <h2>{{ g.name }}</h2>
             <p v-if="!g.items.length" class="pin-tip">点会话右侧的图钉，即可在这里快速打开。</p>
             <WindowList :items="g.items" :row-key="(t) => t.id" :estimate="wide ? 46 : 54" v-slot="{ item: t }">
-            <div class="row item" :class="{ selected: t.id === current }">
+            <div class="row item" :class="{ selected: t.id === selectedRow }">
               <button
                 class="thread-link"
-                :aria-current="t.id === current ? 'page' : undefined"
+                :aria-current="t.id === selectedRow ? 'page' : undefined"
                 :title="t.name"
                 :disabled="busy"
-                @click="isDesktopReference(t.id) ? desktop?.openNotice(t.id) : selectThread(t)"
+                @click="isDesktopReference(t.id) ? showGravity(t.id) : selectThread(t)"
               >
                 <MessageSquare v-if="!allProjects && !wide" /><span
                   >{{ t.name
                   }}<small v-if="allProjects || isDesktopReference(t.id)" class="thread-project">{{
-                    [isDesktopReference(t.id) ? 'Antigravity' : '', allProjects ? projectName(t) : ''].filter(Boolean).join(' · ')
+                    [isDesktopReference(t.id) ? 'Antigravity' : '', desktop?.composerHint(t.id), allProjects ? projectName(t) : ''].filter(Boolean).join(' · ')
                   }}</small></span
                 >
                 <small v-if="t.questions" class="pending-count">{{
@@ -1504,11 +1576,20 @@ const queueHint = computed(() => {
             {{ error || notice
             }}<button aria-label="关闭提示" v-if="!error" @click="notice = ''"><X /></button>
           </div>
-          <button v-if="home.project && home.control" class="sync primary" @click="startNew">
-            <PenSquare />新建会话
+          <button v-if="home.project && home.control && !gravityOnly" class="sync primary" @click="startNew">
+            <PenSquare />{{ codexNewLabel }}
           </button>
         </footer>
       </aside>
+      <Antigravity
+        v-if="owner && home.antigravity?.length"
+        ref="desktop"
+        :key="home.device.id"
+        :home="home"
+        :wide="wide"
+        :covered="!!panel"
+        @back="leaveGravity"
+      />
       <Preview
         v-if="panel === 'preview'"
         :folder="folder"
@@ -1599,8 +1680,13 @@ const queueHint = computed(() => {
           </div>
           <button aria-label="连接详情" title="连接详情" @click="details()"><Ellipsis /></button>
         </header>
-        <main v-if="mode === 'list'" id="main-content" tabindex="-1" class="welcome">
-          <section>
+        <main v-if="mode === 'list'" :id="inGravity ? undefined : 'main-content'" tabindex="-1" class="welcome">
+          <section v-if="gravityOnly">
+            <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
+            <h1>Antigravity</h1>
+            <p>{{ gravityStarts.length ? '从侧栏选择会话，或新建 Gemini 对话。' : '从侧栏选择已授权的 Gemini 会话。' }}</p>
+          </section>
+          <section v-else>
             <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
             <h1>{{ home.control && home.project ? '今天要做什么？' : '选择会话' }}</h1>
             <template v-if="home.control && home.project">
@@ -1623,7 +1709,7 @@ const queueHint = computed(() => {
             <p v-else>从左侧打开要查看的对话</p>
           </section>
         </main>
-        <main v-else id="main-content" tabindex="-1" ref="history" class="history" @scroll.passive="trackScroll">
+        <main v-else :id="inGravity ? undefined : 'main-content'" tabindex="-1" ref="history" class="history" @scroll.passive="trackScroll">
           <section v-if="!data" class="empty">
             <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
             <h1>{{ mode === 'new' ? '今天要做什么？' : '正在读取会话' }}</h1>
@@ -2356,7 +2442,7 @@ const queueHint = computed(() => {
         :section-class="showModels ? 'panel model-panel' : 'panel'"
         @close="renaming = false; cancelChecks()"
       >
-          <section v-if="data && !creating && !home.lab" class="session-source" aria-label="会话模型来源">
+          <section v-if="data && !inGravity && !creating && !home.lab" class="session-source" aria-label="会话模型来源">
             <div>{{ data.providerLoaded ? '当前会话提供方' : '会话记录的提供方' }}<strong>{{ provider }}</strong></div>
             <div>会话模型<strong>{{ data.model || '未报告' }}</strong></div>
             <div>快速模式<strong aria-live="polite">{{ speedLabel(data.speed) }}</strong></div>
@@ -2364,7 +2450,7 @@ const queueHint = computed(() => {
             <small>默认登录变更后，旧会话可能沿用原配置。实际请求地址请在电脑端核对。</small>
           </section>
           <UsageCard
-            v-if="showAccount && !creating && owner && !home.lab"
+            v-if="showAccount && !inGravity && !creating && owner && !home.lab"
             @refresh="refresh(); showModels && details(true)"
           />
           <template v-if="creating">
@@ -2423,16 +2509,19 @@ const queueHint = computed(() => {
           </template>
           <template v-else>
             <p>
-              <Laptop />{{ home.host }}<span>{{ status }}</span>
+              <Laptop />{{ home.host }}<span>{{ inGravity ? 'Antigravity' : status }}</span>
             </p>
-            <p v-if="!overview">
+            <p v-if="inGravity && desktop?.selected">
+              <Folder />{{ projects.get(desktop.selected.projectId) || home.folder }}<span>{{ desktop.selected.name }}</span>
+            </p>
+            <p v-else-if="!inGravity && !overview">
               <Folder />{{ folder }}<span v-if="data">当前页 {{ data.turns?.length || 0 }} 轮</span>
             </p>
-            <TransferCenter v-if="transfer" :files="files" :progress="progress"
+            <TransferCenter v-if="transfer && !inGravity" :files="files" :progress="progress"
               :ready="!!(canAttach && online && !receipt)" @pause="pauseUpload"
               @cancel="cancelUpload" @send="sheet?.close(); submit()" />
             <ConnectionHealth v-if="showAccount && owner && !home.lab" />
-            <div v-if="!home.lab && home.control && (data?.external || (!data && threads.some(t => t.external)))" class="handoff-help">
+            <div v-if="!inGravity && !home.lab && home.control && (data?.external || (!data && threads.some(t => t.external)))" class="handoff-help">
               <b>独立窗口的任务只能查看进度</b>
               <p>等电脑上的任务全部结束并保存工作。在 Mac 菜单栏选择「ThreadKite → 一键启用 Codex 共享」，按提示重开 Codex。</p>
               <p>在共享窗口打开原对话，手机会自动接入。原窗口释放会话后，机主也可在手机点「接续原会话」。</p>
@@ -2452,7 +2541,7 @@ const queueHint = computed(() => {
               :overview="overview"
               @select="switchProject"
             />
-            <template v-if="data?.writable && !home.lab">
+            <template v-if="data?.writable && !inGravity && !home.lab">
               <button v-if="!renaming" class="row" @click="startRename">
                 <PenSquare />重命名会话<ChevronRight />
               </button>
@@ -2470,13 +2559,13 @@ const queueHint = computed(() => {
               <Smartphone />审批与通知<ChevronRight />
             </button>
             <template v-if="owner">
-              <button v-if="!overview" class="row" @click="full('preview')">
+              <button v-if="!inGravity && !overview" class="row" @click="full('preview')">
                 <Globe />网页预览<ChevronRight />
               </button>
               <button class="row" @click="full('devices')">
                 <Smartphone />设备与通知<ChevronRight />
               </button>
-              <template v-if="!overview && !home.lab && home.project">
+              <template v-if="!inGravity && !overview && !home.lab && home.project">
                 <button class="row" @click="full('files')">
                   <Folder />项目文件<ChevronRight />
                 </button>
@@ -2484,7 +2573,7 @@ const queueHint = computed(() => {
                   <GitBranch />Git 改动<ChevronRight />
                 </button>
               </template>
-              <button class="row" v-if="!overview && home.terminal" @click="full('shell')">
+              <button class="row" v-if="!inGravity && !overview && home.terminal" @click="full('shell')">
                 <SquareTerminal />终端<ChevronRight />
               </button>
             </template>
@@ -2554,5 +2643,37 @@ const queueHint = computed(() => {
   color: var(--ink);
   font-weight: 600;
 }
-.gravity-switch svg { width: 17px; }
+.gravity-start {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 42px;
+  margin-top: 5px;
+  border: none;
+  border-radius: 10px;
+  color: var(--link);
+  font: inherit;
+  font-size: 14px;
+  background: transparent;
+}
+.gravity-start.primary { color: var(--paper); background: var(--ink); }
+.gravity-start:not(.primary):hover, .gravity-options button:hover { background: var(--soft); }
+.gravity-start svg, .gravity-options svg { width: 17px; flex: none; }
+.gravity-options {
+  max-height: min(30dvh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+}
+.gravity-options button {
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  font-size: 14px;
+}
+.gravity-options span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gravity-options small { display: block; margin-top: 3px; font-size: 12px; color: var(--sub); }
 </style>

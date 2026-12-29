@@ -11,7 +11,20 @@ import PromptQueue from './PromptQueue.vue'
 import QuestionSteps from './QuestionSteps.vue'
 import Reply from './Reply.vue'
 import type { Prompt, QueueKind, Question } from './thread'
-import { ArrowUp, Copy, Gauge, Paperclip, Plus, RefreshCw, X } from '@lucide/vue'
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Copy,
+  Gauge,
+  PanelLeft,
+  Paperclip,
+  PenSquare,
+  Plus,
+  RefreshCw,
+  X,
+} from '@lucide/vue'
 import { call, type DesktopThread, type Home } from './api'
 import { useAttachments, sizeLabel } from './transfers'
 
@@ -39,30 +52,44 @@ interface Snapshot {
   writable: boolean
   items: { step: number; role: string; text: string }[]
 }
-const props = defineProps<{ home: Home }>()
+const props = defineProps<{ home: Home; wide: boolean; covered: boolean }>()
+const emit = defineEmits<{ back: [] }>()
 const catalog = ref(props.home.antigravity || [])
 const choices = computed(() =>
   catalog.value.filter(
     (t) => !t.projectId || props.home.projects?.some((p) => p.id === t.projectId),
   ),
 )
-const id = ref(choices.value[0]?.thread || '')
-const selected = computed(() => choices.value.find((t) => t.thread === id.value))
+// The same desktop thread may be granted through different projects.
+const reference = ref('')
+const selected = computed(() => choices.value.find((t) => t.reference === reference.value))
+function projectName(t: DesktopThread) {
+  return props.home.projects?.find((p) => p.id === t.projectId)?.name || props.home.folder
+}
 function startKind(t: DesktopThread | undefined) {
   return t?.kind === 'create' || t?.kind === 'workspace'
 }
 const creating = computed(() => startKind(selected.value))
 const starter = computed(
   () =>
-    choices.value.find(
+    selected.value &&
+    (choices.value.find(
       (t) => t.kind === 'workspace' && t.projectId === selected.value?.projectId,
     ) ||
-    choices.value.find((t) => t.kind === 'create' && t.projectId === selected.value?.projectId),
+      choices.value.find((t) => t.kind === 'create' && t.projectId === selected.value?.projectId)),
 )
-const modal = ref<HTMLDialogElement>()
 const filePicker = ref<HTMLInputElement>()
 let pickerTarget = ''
-const log = ref<HTMLDivElement>()
+const log = ref<HTMLElement>()
+const away = ref(false)
+function trackScroll() {
+  const el = log.value
+  away.value = !!el && el.scrollHeight - el.scrollTop - el.clientHeight > 96
+}
+function bottom() {
+  if (log.value) log.value.scrollTop = log.value.scrollHeight
+  away.value = false
+}
 const shown = ref(false)
 interface Submission {
   rejected?: boolean
@@ -161,7 +188,7 @@ function acceptFiles(e: DragEvent | ClipboardEvent) {
   const items = 'dataTransfer' in e ? e.dataTransfer?.files : e.clipboardData?.files
   if (!items?.length) return
   e.preventDefault()
-  if (!canAttach.value || session.value.sending || session.value.uncertain) return
+  if (!editor.value || !canAttach.value || session.value.sending || session.value.uncertain) return
   session.value.issue = session.value.transfer.addFiles(items)
 }
 const pages = ref<string[]>([])
@@ -240,17 +267,17 @@ function turnPage(direction: 'older' | 'newer' | 'latest') {
 const loading = ref(false)
 const error = ref('')
 const badge = ref('')
-const dirty = computed(() =>
-  [...composers.values()].some(
-    (s) =>
-      s.sending ||
-      s.draft.trim() ||
-      s.transfer.files.value.length ||
-      s.pending ||
-      s.uncertain ||
-      s.created,
-  ),
-)
+// Only expose the state label to the shared list. Draft text and file names
+// stay in the composer scoped to this device, project and conversation.
+function composerHint(key: string) {
+  const c = composers.get(key)
+  if (!c) return ''
+  if (c.sending) return '发送中'
+  if (c.uncertain) return c.uncertain.rejected ? '未发送' : '待核对'
+  if (c.pending || c.created) return '同步中'
+  return c.draft.trim() || c.transfer.files.value.length ? '草稿' : ''
+}
+const dirty = computed(() => [...composers.keys()].some(composerHint))
 const statuses: Record<string, string> = {
   done: '任务已完成',
   reply: '已收到回复',
@@ -319,6 +346,26 @@ const turnText = computed(
     bytes.value <= 16384,
 )
 const editor = ref<HTMLTextAreaElement>()
+function fitEditor() {
+  const el = editor.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = el.scrollHeight + 'px'
+}
+watch(
+  [editor, () => session.value.draft, () => props.wide, () => props.covered],
+  () => {
+    fitEditor()
+    if (!away.value && !props.covered && !reviewing.value) bottom()
+  },
+  { flush: 'post' },
+)
+function reusePrompt(text: string) {
+  if (!editor.value || session.value.draft || session.value.sending || session.value.uncertain)
+    return
+  session.value.draft = text
+  editor.value.focus()
+}
 const modelPicker = ref<HTMLSelectElement>()
 const trigger = ref<ComposerTrigger | null>(null)
 const menuIndex = ref(0)
@@ -364,11 +411,19 @@ watch(
     () => selected.value?.reference,
     shown,
     reviewing,
-    projectChat,
     () => session.value.sending,
     () => control.value?.turn,
   ],
   dismiss,
+)
+// A restored draft can be edited before the first snapshot supplies file permissions.
+watch(
+  projectChat,
+  (allowed) => {
+    if (allowed && editor.value && document.activeElement === editor.value) updateMenu()
+    else dismiss()
+  },
+  { flush: 'post' },
 )
 function recoverSupplement() {
   const c = session.value
@@ -436,7 +491,7 @@ function choose(item: ComposerMenuItem) {
   }
   if (!commands.value.includes(item)) return
   active.draft = ''
-  if (item.id === 'new' && workspaceStart.value) id.value = workspaceStart.value.thread
+  if (item.id === 'new' && workspaceStart.value) reference.value = workspaceStart.value.reference
   if (item.id === 'clear') {
     active.supplement = undefined
     active.transfer.clearFiles()
@@ -587,23 +642,26 @@ async function reloadList(notice?: string) {
       const target = choices.value.find((t) => t.reference === notice)
       if (!target) {
         snapshot.value = undefined
-        error.value = '通知对应的对话已不可用，请核对项目授权。'
+        error.value = '这条对话已不可用，请核对项目授权。'
         return
       }
-      id.value = target.thread
+      reference.value = target.reference
     }
     await nextTick()
     if (ticket !== generation) return
-    if (!selected.value) id.value = choices.value[0]?.thread || ''
     if (!selected.value) {
       snapshot.value = undefined
       error.value = '无法读取。请检查电脑上的项目授权。'
       return
     }
-    if (session.value.created && choices.value.some((t) => t.thread === session.value.created)) {
-      const thread = session.value.created
+    const createdThread =
+      session.value.created &&
+      choices.value.find(
+        (t) => t.thread === session.value.created && t.projectId === selected.value?.projectId,
+      )
+    if (createdThread) {
       session.value.created = undefined
-      id.value = thread
+      reference.value = createdThread.reference
       return
     }
     error.value = ''
@@ -666,14 +724,13 @@ async function refresh() {
     }
     // Even when the desktop is offline, the host may know it never dispatched.
     if (!data) throw Error('desktop unavailable')
-    const el = log.value
-    const follow = !snapshot.value || !el || el.scrollHeight - el.scrollTop - el.clientHeight < 72
+    const follow = !snapshot.value || !away.value
     if (reviewing.value) {
       error.value = ''
       snapshot.value = data
       if (follow) {
         await nextTick()
-        if (generation === ticket && log.value) log.value.scrollTop = log.value.scrollHeight
+        if (generation === ticket) bottom()
       }
       return
     }
@@ -691,7 +748,7 @@ async function refresh() {
     snapshot.value = data
     if (follow) {
       await nextTick()
-      if (generation === ticket && log.value) log.value.scrollTop = log.value.scrollHeight
+      if (generation === ticket) bottom()
     }
   } catch {
     if (generation !== ticket) return
@@ -711,7 +768,7 @@ async function refresh() {
     }
   }
 }
-// Follow desktop history while the picker is open without interrupting a
+// Keep the shared sidebar up to date without interrupting a
 // transcript read, switching the selected conversation or clearing a draft.
 let listBusy = false
 let listTimer: number | undefined
@@ -725,13 +782,10 @@ async function syncList() {
   catalog.value = list || []
 }
 listTimer = window.setInterval(syncList, 15000)
-function open() {
-  shown.value = true
-  badge.value = ''
-  modal.value?.showModal()
-  void reloadList()
-}
-function closed() {
+function close() {
+  if (!shown.value) return
+  dismiss()
+  confirming.value = decisionError.value = ''
   usageShown.value = false
   pendingNotice = ''
   pages.value = []
@@ -742,13 +796,16 @@ function closed() {
 watch(
   () => selected.value?.reference,
   () => {
+    // openNotice owns the list request until the reference is resolved.
+    if (pendingNotice) return
     stop()
     snapshot.value = undefined
     error.value = badge.value = ''
     pages.value = []
+    away.value = false
+    usageShown.value = false
     if (!selected.value) {
-      id.value = choices.value[0]?.thread || ''
-      if (!id.value) error.value = '无法读取。请检查电脑上的项目授权。'
+      if (shown.value) error.value = '无法读取。请检查电脑上的项目授权。'
       return
     }
     if (shown.value) {
@@ -849,29 +906,63 @@ function acknowledge() {
   session.value.pending = 0
   session.value.watching = false
 }
-function openNotice(reference: string) {
+function openNotice(target: string) {
+  if (shown.value && selected.value?.reference === target && !reviewing.value && !error.value) {
+    if (!document.hidden && !loading.value && !session.value.sending) void refresh()
+    return true
+  }
+  stop()
   pages.value = []
   snapshot.value = undefined
   shown.value = true
-  badge.value = ''
-  modal.value?.showModal()
-  pendingNotice = reference
-  stop()
-  if (!document.hidden) void reloadList(reference)
+  away.value = usageShown.value = false
+  badge.value = error.value = ''
+  pendingNotice = target
+  reference.value = target
+  // A notification can arrive before discovery, or while Android is hidden.
+  // Never fall back to a different conversation when the grant has gone away.
+  if (!document.hidden) void reloadList(target)
   return true
 }
-defineExpose({ open, openNotice, dirty, badge, choices, syncList })
+defineExpose({ openNotice, close, shown, selected, starter, dirty, composerHint, badge, choices, syncList })
 </script>
 
 <template>
-  <dialog ref="modal" aria-label="Antigravity App" class="ag" @close="closed">
-    <div class="ag-body">
-      <div class="ag-title">
-        <strong>Antigravity App</strong>
+  <section
+    v-if="shown"
+    v-show="!covered"
+    class="surface conversation ag"
+    aria-label="Antigravity"
+    @dragover.prevent
+    @drop.prevent="acceptFiles"
+  >
+    <header>
+      <button v-if="!wide" aria-label="会话列表" @click="emit('back')"><PanelLeft /></button>
+      <h1 class="context-heading">
+        <label class="context ag-context">
+          <strong
+            >{{ selected?.name || 'Antigravity' }} <ChevronDown v-if="choices.length > 1"
+          /></strong>
+          <small
+            >Antigravity<template v-if="selected"> · {{ projectName(selected) }}</template></small
+          >
+          <select
+            v-if="choices.length"
+            v-model="reference"
+            aria-label="桌面对话"
+            @change="pendingNotice = ''"
+          >
+            <option v-for="t in choices" :key="t.reference" :value="t.reference">
+              {{ [projectName(t), t.name, composerHint(t.reference)].filter(Boolean).join(' · ') }}
+            </option>
+          </select>
+        </label>
+      </h1>
+      <div class="workspace-actions">
         <button
           v-if="starter && !creating"
           :aria-label="starter.kind === 'workspace' ? '新建项目对话' : '新建独立对话'"
-          @click="id = starter.thread"
+          @click="reference = starter.reference"
         >
           <Plus />
         </button>
@@ -885,27 +976,30 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
         <button aria-label="Antigravity 额度" :aria-expanded="usageShown" @click="usage">
           <Gauge />
         </button>
-        <button aria-label="返回 Codex" @click="modal?.close()"><X /></button>
       </div>
-      <div v-if="usageShown" class="ag-credits">
-        <template v-if="plan">
-          <strong>本地额度快照 · {{ new Date(plan.updatedAt).toLocaleString() }}</strong>
-          <small>仅供参考，当前模型限制以 Antigravity 为准。</small>
-          <span v-if="plan.promptCredits"
-            >Prompt 剩余 {{ plan.promptCredits.available }} / 每月
-            {{ plan.promptCredits.monthly }}</span
-          >
-          <span v-if="plan.flowCredits"
-            >Flow 剩余 {{ plan.flowCredits.available }} / 每月 {{ plan.flowCredits.monthly }}</span
-          >
-        </template>
-        <small v-else>暂无额度快照，请在电脑的 Antigravity 中查看。</small>
-      </div>
-      <select v-if="choices.length" v-model="id" aria-label="桌面对话">
-        <option v-for="t in choices" :key="t.thread" :value="t.thread">
-          {{ home.projects?.find((p) => p.id === t.projectId)?.name || home.folder }} · {{ t.name }}
-        </option>
-      </select>
+    </header>
+    <div v-if="usageShown" class="ag-credits">
+      <template v-if="plan">
+        <strong>本地额度快照 · {{ new Date(plan.updatedAt).toLocaleString() }}</strong>
+        <small>仅供参考，当前模型限制以 Antigravity 为准。</small>
+        <span v-if="plan.promptCredits"
+          >Prompt 剩余 {{ plan.promptCredits.available }} / 每月
+          {{ plan.promptCredits.monthly }}</span
+        >
+        <span v-if="plan.flowCredits"
+          >Flow 剩余 {{ plan.flowCredits.available }} / 每月 {{ plan.flowCredits.monthly }}</span
+        >
+      </template>
+      <small v-else>暂无额度快照，请在电脑的 Antigravity 中查看。</small>
+    </div>
+    <main
+      ref="log"
+      id="main-content"
+      class="history ag-log"
+      tabindex="-1"
+      aria-label="桌面消息"
+      @scroll.passive="trackScroll"
+    >
       <div v-if="snapshot?.before || reviewing" class="ag-history">
         <button
           type="button"
@@ -918,40 +1012,56 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
         <button type="button" v-if="pages.length > 1" @click="turnPage('newer')">较新消息</button>
         <button type="button" v-if="reviewing" @click="turnPage('latest')">返回最新</button>
       </div>
-      <div ref="log" class="ag-log" tabindex="0" aria-label="桌面消息">
-        <small v-if="snapshot?.truncated">本页仅展示部分记录，完整内容请在电脑查看。</small>
-        <p v-if="error" role="alert">{{ error }}</p>
-        <p v-else-if="selected?.kind === 'workspace'">
-          将在所选目录的专属自动化中开始工作。使用桌面账号额度和项目权限。
-        </p>
-        <p v-else-if="creating">
-          在 Antigravity
-          的自动化专属项目中开启新对话。不会打开所选项目的文件夹，发送后使用桌面账号额度。
-        </p>
-        <p v-else-if="selected?.kind === 'waiting'">这个项目暂无可显示的对话。列表会自动更新。</p>
-        <p v-else-if="!snapshot">正在读取桌面消息…</p>
-        <div v-for="item in snapshot?.items" :key="item.step" :class="item.role">
-          <small v-if="item.role !== 'event'">{{ item.role === 'user' ? '你' : 'Gemini' }}</small>
-          <button
-            v-if="item.role !== 'event'"
-            class="ag-copy"
-            aria-label="复制消息"
-            @click="copy(item.text)"
-          >
-            <Copy />
-          </button>
-          <Reply
-            v-if="item.role === 'assistant'"
-            :text="item.text"
-            :copied="copied"
-            :thread="id"
-            :allow-images="false"
-            @copy="copy"
-          />
-          <div v-else>{{ item.text }}</div>
-        </div>
-      </div>
-      <section v-if="approvals.length" aria-label="工具审批" class="ag-review">
+      <small v-if="snapshot?.truncated">本页仅展示部分记录，完整内容请在电脑查看。</small>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <section v-else-if="creating && selected" class="empty">
+        <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
+        <h2>{{ selected.kind === 'workspace' ? '在「' + projectName(selected) + '」中开始' : '新建独立对话' }}</h2>
+        <p v-if="selected.kind === 'workspace'">Gemini 可使用这个项目的文件。输入 @ 引用文件，或添加附件。</p>
+        <p v-else>对话保存在自动化专属项目中，无法访问「{{ projectName(selected) }}」的文件。</p>
+        <small>使用电脑上的 Antigravity 账号和额度</small>
+      </section>
+      <p v-else-if="selected?.kind === 'waiting'">这个项目暂无可显示的对话。列表会自动更新。</p>
+      <p v-else-if="!snapshot">正在读取桌面消息…</p>
+      <article v-for="item in snapshot?.items" :key="item.step">
+        <div v-if="item.role === 'event'" class="event">{{ item.text }}</div>
+        <template v-else>
+          <template v-if="item.role === 'assistant'">
+            <div class="author">
+              <svg class="logo" aria-hidden="true"><use href="#kite-small" /></svg>Gemini
+            </div>
+            <Reply
+              :text="item.text"
+              :copied="copied"
+              :thread="selected?.thread || ''"
+              :allow-images="false"
+              @copy="copy"
+            />
+          </template>
+          <div v-else class="outgoing">{{ item.text }}</div>
+          <div :class="item.role === 'user' ? 'outgoing-actions' : 'ag-copy'">
+            <button aria-label="复制消息" @click="copy(item.text)">
+              <Check v-if="copied === item.text" /><Copy v-else />
+            </button>
+            <button
+              v-if="item.role === 'user' && editor && !session.draft && !session.uncertain"
+              aria-label="填入草稿"
+              :disabled="session.sending"
+              @click="reusePrompt(item.text)"
+            >
+              <PenSquare />
+            </button>
+          </div>
+        </template>
+      </article>
+    </main>
+    <div v-if="snapshot && (away || reviewing)" class="jump">
+      <button aria-label="回到最新消息" @click="reviewing ? turnPage('latest') : bottom()">
+        <ArrowDown />
+      </button>
+    </div>
+    <footer>
+      <section v-if="approvals.length" aria-label="工具审批" class="ag-review approval">
         <article v-for="request in approvals" :key="request.id">
           <strong>审批工具调用 · {{ preview(request.tool) }}</strong>
           <pre tabindex="0" dir="ltr">{{ preview(request.args) }}</pre>
@@ -1001,7 +1111,7 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
       </div>
       <PromptQueue
         v-if="!reviewing && snapshot?.queue?.length"
-        :key="id"
+        :key="reference"
         desktop
         :items="snapshot.queue"
         :native="false"
@@ -1028,10 +1138,18 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
       >
         回答问题 · {{ questions.length }}
       </button>
+      <ComposerMenu
+        :open="!!trigger && !!editor"
+        :mode="trigger?.type || 'file'"
+        :items="suggestions"
+        :active-index="menuIndex"
+        :loading="searching"
+        :empty-text="searchError"
+        @select="choose"
+        @hover="menuIndex = $event"
+      />
       <form
         @paste="acceptFiles"
-        @dragover.prevent
-        @drop.prevent.stop="acceptFiles"
         v-if="
           !answering &&
           !reviewing &&
@@ -1067,36 +1185,24 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
         >
           取回上次补充到草稿
         </button>
-        <div class="ag-editor">
-          <ComposerMenu
-            :open="!!trigger"
-            :mode="trigger?.type || 'file'"
-            :items="suggestions"
-            :active-index="menuIndex"
-            :loading="searching"
-            :empty-text="searchError"
-            @select="choose"
-            @hover="menuIndex = $event"
-          />
-          <textarea
-            ref="editor"
-            v-model="session.draft"
-            :disabled="session.sending"
-            rows="2"
-            @input="editDraft"
-            @click="updateMenu"
-            @keydown="keydown"
-            @keyup.left="updateMenu"
-            @keyup.right="updateMenu"
-            @compositionend="updateMenu"
-            :placeholder="
-              (creating ? '输入第一条消息' : '继续桌面对话') +
-              (projectChat ? ' · @文件' : '') +
-              ' · /命令'
-            "
-            :aria-label="creating ? '新对话消息' : '继续桌面对话'"
-          />
-        </div>
+        <textarea
+          ref="editor"
+          v-model="session.draft"
+          :disabled="session.sending"
+          rows="1"
+          @input="editDraft"
+          @click="updateMenu"
+          @keydown="keydown"
+          @keyup.left="updateMenu"
+          @keyup.right="updateMenu"
+          @compositionend="updateMenu"
+          :placeholder="
+            (creating ? '描述一个任务…' : '继续向 Gemini 发送指令…') +
+            (projectChat ? ' · @文件' : '') +
+            ' · /命令'
+          "
+          :aria-label="creating ? '新对话消息' : '继续桌面对话'"
+        />
         <small v-if="localCommand && !slash">当前会话暂时无法使用这个命令。</small>
         <small v-else-if="bytes > (attachments.length ? 12288 : 16384)"
           >内容超过 {{ attachments.length ? 12 : 16 }} KiB，请分段发送。</small
@@ -1104,7 +1210,7 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
         <small v-else-if="session.draft.trim().startsWith('-')"
           >请在短横线前添加说明，避免被识别为命令选项。</small
         >
-        <div class="ag-actions">
+        <div class="bar ag-actions">
           <template v-if="control && !slash">
             <small>沿用桌面模型</small>
             <button
@@ -1163,33 +1269,80 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
           </button>
         </div>
       </form>
-      <small
-        >{{ !reviewing && snapshot && !snapshot.writable ? '只读 · ' : ''
-        }}{{
-          control
-            ? '补充在本轮下次调用前生效，若本轮结束则丢弃。停止不会强制终止已运行的命令。'
-            : '原生审批弹窗和即时中断请在电脑操作。'
-        }}{{ snapshot?.model }}</small
+      <small v-if="snapshot && !snapshot.writable && !reviewing" class="ag-hint"
+        >只读 · 请在电脑上操作</small
       >
-    </div>
-  </dialog>
+      <small v-else-if="control" class="ag-hint"
+        >补充在本轮下次调用前生效。停止不会强制终止已运行的命令。</small
+      >
+      <small v-else-if="snapshot?.model" class="ag-hint">{{ snapshot.model }}</small>
+    </footer>
+  </section>
 </template>
 
 <style scoped>
-.ag-editor {
+header {
+  flex: none;
+}
+.ag-context {
   position: relative;
+  padding: 3px;
+  cursor: pointer;
 }
-.ag-editor .composer-menu {
+.ag-context:focus-within {
+  outline: 2px solid var(--link);
+  border-radius: 8px;
+}
+.ag-context svg {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+}
+.ag-context select {
   position: absolute;
-  bottom: 100%;
-  left: 0;
-  right: 0;
-  z-index: 3;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
-.ag-editor :deep(.composer-menu-list) {
-  max-height: min(220px, 28dvh);
+.ag-log .empty h2 {
+  margin: 12px 0;
+  font-size: clamp(21px, 3vw, 28px);
+  overflow-wrap: anywhere;
+}
+.ag-log .empty p {
+  max-width: 34em;
+  overflow-wrap: anywhere;
+}
+.ag-log {
+  overscroll-behavior: contain;
+}
+.ag-copy {
+  display: flex;
+  color: var(--sub);
+}
+.ag-copy svg {
+  width: 17px;
+  height: 17px;
+}
+.ag-hint,
+.ag-status {
+  display: block;
+  text-align: center;
+  margin-block: 5px;
+}
+.ag-status:empty {
+  display: none;
+}
+.event {
+  white-space: pre-wrap;
+  margin-block: 10px;
 }
 .ag-credits {
+  max-height: 25dvh;
+  overflow: auto;
+  flex: none;
   display: grid;
   gap: 4px;
   font-size: 14px;
@@ -1204,23 +1357,13 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
   padding: 0 7px;
 }
 .ag-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   flex-wrap: wrap;
 }
 .ag-actions small {
   margin-right: auto;
-}
-.ag-copy {
-  display: inline-flex;
-  vertical-align: middle;
-  padding: 6px;
-  color: var(--sub);
-}
-.ag-copy svg {
-  width: 15px;
-  height: 15px;
-}
-.ag-log .assistant {
-  white-space: normal;
 }
 .ag-review {
   overflow-y: auto;
@@ -1289,43 +1432,16 @@ defineExpose({ open, openNotice, dirty, badge, choices, syncList })
   flex: none;
 }
 .ag-actions select {
-  flex-shrink: 1;
-}
-.ag {
-  width: min(100%, 720px);
-  max-height: 94dvh;
-}
-.ag-body {
-  min-height: min(365px, 90dvh);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  height: min(90dvh, 850px);
-  padding: 10px 18px max(15px, env(safe-area-inset-bottom));
-  gap: 10px;
-}
-.ag-title,
-.ag-actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.ag-title strong,
-.ag-actions select {
   margin-right: auto;
-}
-select,
-textarea {
-  color: var(--ink);
+  color: var(--sub);
   font: inherit;
-  background: var(--soft);
+  font-size: 14px;
+  background: transparent;
   border: none;
   border-radius: 12px;
   padding: 10px;
   min-width: 0;
   max-width: 100%;
-}
-select {
   appearance: none;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--sub) 50%),
@@ -1337,29 +1453,8 @@ select {
     right 10px center;
   padding-right: 32px;
   min-height: 44px;
-  flex-shrink: 0;
+  flex-shrink: 1;
   text-overflow: ellipsis;
-}
-.ag-log {
-  flex: 1;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  min-height: 0;
-  padding: 4px;
-}
-.ag-log > div {
-  max-width: 97%;
-  margin: 0 0 16px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.ag-log .user {
-  width: fit-content;
-  margin-left: auto;
-  background: var(--wash);
-  padding: 8px 14px;
-  border-radius: 16px;
 }
 small,
 .event,
@@ -1374,17 +1469,5 @@ small,
 .ag-status button {
   padding: 0 8px;
   text-decoration: underline;
-}
-textarea {
-  display: block;
-  width: 100%;
-  resize: none;
-  margin-bottom: 6px;
-}
-@media (min-width: 800px) {
-  .ag {
-    margin: auto;
-    border-radius: 22px;
-  }
 }
 </style>

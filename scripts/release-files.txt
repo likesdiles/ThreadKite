@@ -144,6 +144,8 @@ docs/screens/android-sound-050.png
 docs/screens/android-usage.png
 docs/screens/android-viewer.png
 docs/screens/android-zoom.png
+docs/screens/antigravity-desktop.png
+docs/screens/antigravity-mobile.png
 docs/screens/antigravity-review.png
 docs/screens/antigravity.png
 docs/screens/approval.png
