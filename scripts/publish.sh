@@ -24,7 +24,12 @@ if [[ "$(latest)" != "$tag" ]]; then
   draft=$(gh api "repos/$repo/releases" --jq ".[] | select(.tag_name==\"$tag\" and .draft) | .id")
   if [[ -z "$draft" ]]; then
     gh release create "$tag" --repo "$repo" --verify-tag --draft --title "ThreadKite $tag" --notes-file "$RUNNER_TEMP/notes.md"
-    draft=$(gh api "repos/$repo/releases" --jq ".[] | select(.tag_name==\"$tag\" and .draft) | .id")
+    # The releases list may briefly lag a successful draft creation.
+    for attempt in {1..10}; do
+      draft=$(gh api "repos/$repo/releases" --jq ".[] | select(.tag_name==\"$tag\" and .draft) | .id")
+      [[ -n "$draft" ]] && break
+      sleep 2
+    done
   fi
   [[ "$draft" =~ ^[0-9]+$ ]]
   gh release upload "$tag" --repo "$repo" --clobber packages/*

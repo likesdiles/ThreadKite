@@ -58,6 +58,7 @@ type Workspace struct {
 	group                     []*Workspace
 	groupVersion              uint64
 	rescan                    chan struct{}
+	unfiledHistory            projectlessHistory
 }
 
 func (w *Workspace) Start() {
@@ -247,7 +248,7 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 	args := M{"limit": 100, "sortKey": "updated_at", "modelProviders": []string{}, "sourceKinds": []string{"cli", "vscode", "appServer", "unknown", "exec"}}
 	byRoot := map[string]*Workspace{}
 	var loose *Workspace
-	var permitted map[string]bool
+	projectless := catalog == nil && w.Projectless != nil
 	if catalog != nil {
 		var roots []string
 		for _, project := range w.projects() {
@@ -269,28 +270,18 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 		}
 		// A db-only lookup can omit older rollouts, including pinned ones.
 		args["cwd"] = roots
-	} else if w.Projectless != nil {
-		ids := w.Projectless()
-		if len(ids) == 0 {
-			return []Summary{}, nil
+	} else if !projectless {
+		if w.Only != "" {
+			args["includedThreadIds"] = []string{w.Only}
+		} else {
+			args["cwd"] = w.Root
 		}
-		permitted = make(map[string]bool, len(ids))
-		for _, id := range ids {
-			permitted[id] = true
-		}
-		args["includedThreadIds"] = ids
-	} else if w.Only != "" {
-		args["includedThreadIds"] = []string{w.Only}
-	} else {
-		args["cwd"] = w.Root
 	}
 	projectFor := func(t threadRow) *Workspace {
 		project := w
-		if permitted != nil {
-			if permitted[t.ID] {
-				return w
-			}
-			return nil
+		if projectless {
+			// Membership was rechecked after the metadata reads.
+			return w
 		}
 		if catalog != nil {
 			project = byRoot[Root(t.Cwd)]
@@ -301,23 +292,17 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 		return project
 	}
 	var rows []threadRow
-	if permitted != nil {
-		// Keep ID filters bounded on large desktop histories. Never issue an
-		// unfiltered list request for an empty or unavailable index.
-		for batch := range slices.Chunk(args["includedThreadIds"].([]string), 100) {
-			args["includedThreadIds"] = batch
-			page, err := threadRows(ctx, w.Client.Call, args, projectFor)
-			if err != nil {
-				return nil, err
-			}
-			rows = append(rows, page...)
+	var err error
+	if projectless {
+		if w.Client == nil {
+			return nil, ErrStale
 		}
+		rows, err = w.projectlessRows(ctx, w.Client.Call, args)
 	} else {
-		var err error
 		rows, err = threadRows(ctx, w.Client.Call, args, projectFor)
-		if err != nil {
-			return nil, err
-		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	out := []Summary{}
 	for _, t := range rows {
@@ -331,13 +316,7 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 		if project.Lab && t.ID == project.Initial {
 			t.Name = "验证会话接续"
 		}
-		if t.Name == "" {
-			t.Name = string([]rune(t.Preview)[:min(len([]rune(t.Preview)), 60)])
-		}
-		t.Name = attachmentTitle(t.Name)
-		if t.Name == "" {
-			t.Name = "新会话"
-		}
+		t.Name = t.title()
 		project.mu.Lock()
 		s := project.sessions[t.ID]
 		project.mu.Unlock()
@@ -387,10 +366,33 @@ type threadRow struct {
 	Cwd, Preview string
 }
 
+func (t threadRow) title() string {
+	name := t.Name
+	if name == "" {
+		preview := []rune(t.Preview)
+		name = string(preview[:min(len(preview), 60)])
+	}
+	if name = attachmentTitle(name); name == "" {
+		return "新会话"
+	}
+	return name
+}
+
+type threadCall func(context.Context, string, M) (json.RawMessage, error)
+
+func readThreadRow(ctx context.Context, call threadCall, id string) (threadRow, bool) {
+	raw, err := call(ctx, "thread/read", M{"threadId": id, "includeTurns": false})
+	var current struct{ Thread threadRow }
+	if err != nil || json.Unmarshal(raw, &current) != nil || current.Thread.ID != id {
+		return threadRow{}, false
+	}
+	return current.Thread, true
+}
+
 // A moved conversation can still appear under its original rollout cwd.
 // Prefer the current index, then recover unindexed history only when a
 // metadata read confirms that the device can still open it.
-func threadRows(ctx context.Context, call func(context.Context, string, M) (json.RawMessage, error), args M, projectFor func(threadRow) *Workspace) ([]threadRow, error) {
+func threadRows(ctx context.Context, call threadCall, args M, projectFor func(threadRow) *Workspace) ([]threadRow, error) {
 	var rows []threadRow
 	seen := make(map[string]bool)
 	_, single := args["includedThreadIds"]
@@ -415,12 +417,11 @@ func threadRows(ctx context.Context, call func(context.Context, string, M) (json
 				}
 				seen[t.ID] = true
 				if !indexed {
-					raw, err := call(ctx, "thread/read", M{"threadId": t.ID, "includeTurns": false})
-					var current struct{ Thread threadRow }
-					if err != nil || json.Unmarshal(raw, &current) != nil || current.Thread.ID != t.ID || projectFor(current.Thread) == nil {
+					current, ok := readThreadRow(ctx, call, t.ID)
+					if !ok || projectFor(current) == nil {
 						continue
 					}
-					t = current.Thread
+					t = current
 				}
 				rows = append(rows, t)
 			}

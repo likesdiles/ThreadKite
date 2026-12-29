@@ -449,12 +449,14 @@ struct PanelCheck {
     first.edit()
     precondition(first.sites.first?.host == "desk.example.com")
     first.network.selectItem(at: first.firstSite)
+    precondition(first.projectless.state == .off)
+    first.projectless.performClick(nil)
     first.applySettings()
     let until = Date().addingTimeInterval(5)
     while requests.isEmpty && Date() < until { drain() }
     guard let saved = owner.loadSettings(), saved.valid, saved.projects.count == 5,
       saved.relay, saved.preview == "view.example.com", saved.terminal == false,
-      saved.ownerManifest == nil, requests == [true]
+      saved.ownerManifest == nil, saved.projectless == true, saved.command("start").contains("-projectless"), requests == [true]
     else {
       print("Panel save failed", first.notice.stringValue)
       exit(14)

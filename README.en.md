@@ -19,7 +19,13 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 [Web workspace](#web-workspace) · [Accounts and API gateways](#accounts-and-api-gateways) · [Windows](#windows-10-and-11) · [macOS](#macos) · [Linux](#linux) · [Pair a device](#pair-a-device) · [Android](#android-and-notifications)
 
-## New in 0.11.0
+## New in 0.11.1
+
+- Mac and Windows recover older projectless chats omitted by the Codex list. Only IDs in the authorized index are checked. Archive status stays unchanged and the combined view removes duplicates.
+- Windows can discover preview services started by your account in the shared project or its subdirectories. Choose a port to create a preview. Manual ports remain available.
+- If projectless sync is already enabled, refresh the phone page after upgrading. Existing pairings are preserved.
+
+### Highlights from 0.11.0
 
 - **Copy a pairing link on Windows.** Choose **配对手机 → 复制配对链接** and open it on your phone. The QR code and link share one five-minute invitation. Keep the dialog open until pairing completes.
 - **Keep notification channels on the host.** Mac and Windows store settings, enabled status and the latest 20 receipts per site. Upgrading migrates channels in the current pairing scope. Changing projects or revoking a device leaves delivery active. A paired owner can pause or delete the channel.
@@ -32,7 +38,7 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 - **Private sites for friends.** An administrator can create a site on a Linux server and send its owner a single `.threadline` file. Each site has its own hostname and relay key. Only one computer can connect per site. See the [server setup guide (Chinese)](docs/sites.md).
 - **Same setup on Mac and Windows.** Choose projects, import a site, pair a phone, check connectivity and revoke individual devices or all pairings. Both panels support Web Push contact settings and explicit preview ports for a single project.
-- **Windows installer.** [Download ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe) for x64 or ARM64. Updates preserve projects and pairings. macOS uses a menu bar app. Windows uses the system tray and supports optional PowerShell access.
+- **Windows installer.** [Download ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe) for x64 or ARM64. Updates preserve projects and pairings. macOS uses a menu bar app. Windows uses the system tray and supports optional PowerShell access.
 - **Web and Android.** Continue Gemini sessions through Antigravity with project and device permissions. Android 0.6.1 adds approval and result notifications.
 
 ### Received a `.threadline` file?
@@ -74,7 +80,7 @@ The administrator can suspend or resume a relay, reissue the configuration to in
 
 ### Troubleshoot website previews
 
-If a port is missing, first open `http://127.0.0.1:PORT` on the host. On Windows, enter the allowed port in the host settings and save. On macOS and Linux, automatic discovery checks the process owner and its working directory. Start the development server under your account from the shared project or a subdirectory, then choose **刷新端口** (Refresh ports). A service started elsewhere can be missing even if its source is in the project. Mac multi-project mode does not accept manual `-ports`.
+If a port is missing, first open `http://127.0.0.1:PORT` on the host. Windows, macOS and Linux check the process owner and working directory. Windows checks local fixed drives. If the process cannot be verified, enter the allowed port in the host settings and save. Start the development server under your account from the shared project or a subdirectory, then choose **刷新端口** (Refresh ports). A service started elsewhere can be missing even if its source is in the project. Mac multi-project mode does not accept manual `-ports`.
 
 If the port appears but the site blocks embedding with `frame-ancestors 'none'`, try **新窗口打开** (Open in new window) in the private preview. Keep admin pages protected and avoid creating public links to them.
 
@@ -84,7 +90,7 @@ Mac and Windows first check the project tables in `state_5.sqlite`. If those tab
 
 ### Projectless conversations and permissions
 
-Keep at least one fixed project on the host. CLI users can add `-projectless` to the project host command. Only paired owners see existing and new conversations listed in Codex’s local `projectless-thread-ids` setting. A missing or unreadable index yields an empty group. Disabling the option withdraws this group while preserving independent folder grants.
+Keep at least one fixed project on the host. CLI users can add `-projectless` to the project host command. Only paired owners see existing and new conversations listed in Codex’s local `projectless-thread-ids` setting. When the Codex list omits older chats, Mac and Windows retrieve metadata in batches for those indexed IDs only. This leaves archive status unchanged and does not load conversation turns. A missing or unreadable index yields an empty group. Disabling the option withdraws this group while preserving independent folder grants.
 
 ThreadKite matches conversation IDs without sharing their working directories. The group has no file browser, uploads, Git, terminal or port previews. The original account, shared service and writer-lock rules still apply. Codex can execute instructions with the original conversation’s permissions.
 
@@ -123,16 +129,16 @@ Opt into **per-call review** to inspect arguments and approve or deny a tool bef
 
 ## Downloads
 
-Choose the download for the computer that runs Codex. The links below cover [ThreadKite 0.11.0 and Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.0). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
+Choose the download for the computer that runs Codex. The links below cover [ThreadKite 0.11.1 and Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.1). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
 
 | Device | Download | What runs there |
 | --- | --- | --- |
-| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe.sha256) | Tray app, automatic x64 / ARM64 selection |
-| Windows ZIP | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-windows-arm64.zip) | Portable GUI or CLI with a scheduled task |
-| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
-| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
+| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) | Tray app, automatic x64 / ARM64 selection |
+| Windows ZIP | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-arm64.zip) | Portable GUI or CLI with a scheduled task |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
 | Desktop, iPhone, iPad or Android browser | Open your pairing link | Responsive web workspace served by the host |
-| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-android-0.6.1.apk) | Web workspace plus native notifications, file handling and app lock |
+| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-android-0.6.1.apk) | Web workspace plus native notifications, file handling and app lock |
 
 Download the matching `.sha256` file. On Windows compare the result of `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256` with the checksum, substituting your filename. On macOS use `shasum -a 256 -c threadkite-darwin-arm64.tar.gz.sha256`. On Linux use `sha256sum -c` with your checksum file.
 

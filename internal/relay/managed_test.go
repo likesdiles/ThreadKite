@@ -130,7 +130,12 @@ func TestManagedIsolation(t *testing.T) {
 	}}
 	start := func(host, key string) chan error {
 		done := make(chan error, 1)
-		ready := make(chan bool, 2)
+		m.mu.RLock()
+		hub := m.hubs[host]
+		m.mu.RUnlock()
+		if hub == nil {
+			t.Fatal("missing managed hub")
+		}
 		go func() {
 			done <- connect(ctx, "https://"+host, key, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Host != host || r.Header.Get("Authorization")+r.Header.Get("Cookie")+r.Header.Get(InventoryHeader) != "" {
@@ -139,16 +144,29 @@ func TestManagedIsolation(t *testing.T) {
 				}
 				w.Header().Set("Set-Cookie", "shared=yes; Domain=friends.example.org")
 				io.WriteString(w, host)
-			}), d, func(up bool) { ready <- up })
+			}), d, nil)
 		}()
-		select {
-		case <-ready:
-		case err := <-done:
-			t.Fatal(err)
-		case <-time.After(4 * time.Second):
-			t.Fatal("agent timeout")
+		// The client can finish the WebSocket handshake before the hub
+		// registers the session. Wait for the same state ServeHTTP reads.
+		timeout := time.NewTimer(4 * time.Second)
+		defer timeout.Stop()
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			hub.mu.RLock()
+			online := hub.active != nil
+			hub.mu.RUnlock()
+			if online {
+				return done
+			}
+			select {
+			case err := <-done:
+				t.Fatal(err)
+			case <-timeout.C:
+				t.Fatal("agent timeout")
+			case <-tick.C:
+			}
 		}
-		return done
 	}
 	check := func(host, url, key, origin string, code int) {
 		t.Helper()

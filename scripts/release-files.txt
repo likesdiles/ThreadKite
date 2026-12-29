@@ -259,6 +259,8 @@ internal/codex/notices_test.go
 internal/codex/overview.go
 internal/codex/overview_test.go
 internal/codex/permissions.go
+internal/codex/projectless.go
+internal/codex/projectless_test.go
 internal/codex/provider.go
 internal/codex/proxy.go
 internal/codex/proxy_test.go
@@ -314,6 +316,7 @@ internal/platform/private_windows.go
 internal/preview/asset-worker.js
 internal/preview/discovery.go
 internal/preview/discovery_test.go
+internal/preview/discovery_windows.go
 internal/preview/fast.go
 internal/preview/fast_test.go
 internal/preview/pick.js
