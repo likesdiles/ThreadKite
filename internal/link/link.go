@@ -7,6 +7,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -31,9 +32,10 @@ type Device struct {
 	Issued int64  `json:"issued"`
 }
 type Store struct {
-	db     *sql.DB
-	scope  string
-	paired chan struct{}
+	db           *sql.DB
+	scope        string
+	channelScope string
+	paired       chan struct{}
 }
 
 func Random(n int) string {
@@ -118,8 +120,27 @@ func Open(path, scope string) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	return &Store{db: db, scope: scope, paired: make(chan struct{}, 1)}, nil
+	return &Store{db: db, scope: scope, channelScope: scope, paired: make(chan struct{}, 1)}, nil
 }
+
+// UseHostChannels binds a desktop's private database to one site for notifications.
+// Call before starting any workers. Only the current pairing scope is evidence
+// of legacy ownership. Other scopes can belong to unrelated sites.
+func (s *Store) UseHostChannels(site string) error {
+	if site == "" {
+		return Denied
+	}
+	digest := sha256.Sum256([]byte(site))
+	key := "host:" + hex.EncodeToString(digest[:])
+	_, err := s.db.Exec(`UPDATE channels SET scope=?,device=''
+ WHERE scope=? AND EXISTS (SELECT 1 FROM devices d WHERE d.id=channels.device
+ AND d.scope=channels.scope AND d.role='owner' AND d.invite=0)`, key, s.scope)
+	if err == nil {
+		s.channelScope = key
+	}
+	return err
+}
+
 func (s *Store) Close() {
 	if s == nil || s.db == nil {
 		return
@@ -147,6 +168,17 @@ func (s *Store) Invite(user, role string) (string, error) {
 	id, secret := Random(16), Random(32)
 	_, e := s.db.Exec("INSERT INTO devices(id,scope,user,role,name,secret,issued,invite) VALUES(?,?,?,?,?,?,unixepoch(),1)", id, s.scope, user, role, "", secret)
 	return id + "." + secret, e
+}
+
+// PendingOwnerInvite returns only an unclaimed, unexpired invitation in this scope.
+// The desktop uses it locally to copy the same invitation shown in the QR code.
+func (s *Store) PendingOwnerInvite(id string) (string, error) {
+	var secret string
+	if err := s.db.QueryRow(`SELECT secret FROM devices WHERE id=? AND scope=? AND role='owner'
+ AND invite=1 AND issued>=unixepoch()-300`, id, s.scope).Scan(&secret); err != nil {
+		return "", Denied
+	}
+	return id + "." + secret, nil
 }
 
 // CancelInvite is idempotent. A claim that wins the race with closing a

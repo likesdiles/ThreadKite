@@ -26,7 +26,8 @@ import (
 // unrelated desktop state (history, prompts or account data) to the panel.
 type projectIndex struct {
 	Local map[string]struct {
-		Roots []string `json:"rootPaths"`
+		Roots   []string `json:"rootPaths"`
+		Created int64    `json:"createdAt,omitempty"`
 	} `json:"local-projects"`
 	Order  []string `json:"project-order"`
 	Legacy []string `json:"electron-saved-workspace-roots"`
@@ -93,56 +94,130 @@ func projectlessIDs() []string {
 	return slices.Compact(ids)
 }
 
-// Pin the format at opt-in. Switching from the legacy file to a populated
-// database must not silently share projects missing from the old baseline.
-func projectSource() (string, error) {
-	file := indexFile("state_5.sqlite")
-	if _, err := os.Lstat(file); os.IsNotExist(err) {
-		return indexPath(), nil
-	}
-	db, err := indexDatabase(file)
-	if err != nil {
-		return "", errIndex
-	}
-	defer db.Close()
-	var n int
-	if db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('projects','project_roots')").Scan(&n) != nil {
-		return "", errIndex
-	}
-	if n == 0 {
-		return indexPath(), nil
-	}
-	if n != 2 {
-		return "", errIndex
-	}
-	return file, nil
+// A source is authoritative even if its project list is empty. Fall back
+// only for an absent schema, never after a read failure or partial migration.
+type indexedRoot struct {
+	path    string
+	created int64
 }
 
-func projectPaths(file string) ([]string, error) {
-	if file == indexFile("state_5.sqlite") {
+func desktopProjects() (string, []indexedRoot, error) {
+	for _, name := range []string{"state_5.sqlite", ".codex-global-state.sqlite"} {
+		file := indexFile(name)
+		if _, err := os.Lstat(file); os.IsNotExist(err) {
+			continue
+		}
 		db, err := indexDatabase(file)
 		if err != nil {
-			return nil, errIndex
+			return "", nil, errIndex
 		}
-		defer db.Close()
-		rows, err := db.Query("SELECT r.path, typeof(r.path) FROM projects p JOIN project_roots r ON r.project_id=p.id ORDER BY p.position,p.id,r.position LIMIT 1025")
+		var roots []indexedRoot
+		var present bool
+		if name == "state_5.sqlite" {
+			roots, present, err = serverProjects(db)
+		} else {
+			roots, present, err = globalProjects(db)
+		}
+		db.Close()
 		if err != nil {
-			return nil, errIndex
+			return "", nil, errIndex
 		}
-		defer rows.Close()
-		var paths []string
-		for rows.Next() {
-			var path, kind string
-			if rows.Scan(&path, &kind) != nil || kind != "text" || strings.IndexByte(path, 0) >= 0 || len(paths) >= 1024 {
-				return nil, errIndex
-			}
-			paths = append(paths, path)
+		if present {
+			return file, roots, nil
 		}
-		if rows.Err() != nil {
-			return nil, errIndex
-		}
-		return paths, nil
 	}
+	file := indexPath()
+	roots, err := legacyProjects(file)
+	return file, roots, err
+}
+
+func serverProjects(db *sql.DB) ([]indexedRoot, bool, error) {
+	var n int
+	if db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('projects','project_roots')").Scan(&n) != nil {
+		return nil, false, errIndex
+	}
+	if n == 0 {
+		return nil, false, nil
+	}
+	if n != 2 {
+		return nil, false, errIndex
+	}
+	var dated bool
+	if db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='created_at_ms')").Scan(&dated) != nil {
+		return nil, false, errIndex
+	}
+	created := "0"
+	if dated {
+		created = "p.created_at_ms"
+	}
+	rows, err := db.Query("SELECT r.path, typeof(r.path), " + created + " FROM projects p JOIN project_roots r ON r.project_id=p.id ORDER BY p.position,p.id,r.position LIMIT 1025")
+	if err != nil {
+		return nil, false, errIndex
+	}
+	defer rows.Close()
+	var paths []indexedRoot
+	for rows.Next() {
+		var entry indexedRoot
+		var kind string
+		if rows.Scan(&entry.path, &kind, &entry.created) != nil || kind != "text" || strings.IndexByte(entry.path, 0) >= 0 || len(paths) >= 1024 {
+			return nil, false, errIndex
+		}
+		paths = append(paths, entry)
+	}
+	return paths, true, rows.Err()
+}
+
+// Settings also contains unrelated prompts and account data. Read just
+// the project catalog and its display order, in one SQLite snapshot.
+func globalProjects(db *sql.DB) ([]indexedRoot, bool, error) {
+	var exists bool
+	if db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='settings')").Scan(&exists) != nil {
+		return nil, false, errIndex
+	}
+	if !exists {
+		return nil, false, nil
+	}
+	rows, err := db.Query(`SELECT key, CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=33554432 THEN value END FROM settings WHERE scope='global' AND key IN ('local-projects','project-order','electron-saved-workspace-roots')`)
+	if err != nil {
+		return nil, false, errIndex
+	}
+	defer rows.Close()
+	var index projectIndex
+	for rows.Next() {
+		var key string
+		var data []byte
+		if rows.Scan(&key, &data) != nil {
+			return nil, false, errIndex
+		}
+		switch key {
+		case "local-projects":
+			if json.Unmarshal(data, &index.Local) != nil || index.Local == nil {
+				return nil, false, errIndex
+			}
+		case "project-order":
+			if json.Unmarshal(data, &index.Order) != nil {
+				return nil, false, errIndex
+			}
+		case "electron-saved-workspace-roots":
+			if json.Unmarshal(data, &index.Legacy) != nil || index.Legacy == nil {
+				return nil, false, errIndex
+			}
+		}
+	}
+	if rows.Err() != nil {
+		return nil, false, errIndex
+	}
+	if index.Local == nil && index.Legacy == nil {
+		return nil, false, nil
+	}
+	if index.Local != nil {
+		index.Legacy = nil
+	}
+	paths, e := index.entries()
+	return paths, true, e
+}
+
+func legacyProjects(file string) ([]indexedRoot, error) {
 	if !localVolume(file) {
 		return nil, errIndex
 	}
@@ -165,20 +240,29 @@ func projectPaths(file string) ([]string, error) {
 	if err != nil || len(data) > maxSize || json.Unmarshal(data, &index) != nil || (index.Local == nil && index.Legacy == nil) {
 		return nil, errIndex
 	}
+	return index.entries()
+}
+
+func (index projectIndex) entries() ([]indexedRoot, error) {
 	ids := make([]string, 0, len(index.Local))
 	for id := range index.Local {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	var paths []string
+	var paths []indexedRoot
 	seen := map[string]bool{}
 	for _, id := range append(index.Order, ids...) {
 		if !seen[id] {
-			paths = append(paths, index.Local[id].Roots...)
+			entry := index.Local[id]
+			for _, path := range entry.Roots {
+				paths = append(paths, indexedRoot{path, entry.Created})
+			}
 			seen[id] = true
 		}
 	}
-	paths = append(paths, index.Legacy...)
+	for _, path := range index.Legacy {
+		paths = append(paths, indexedRoot{path, 0})
+	}
 	if len(paths) > 1024 {
 		return nil, errIndex
 	}
@@ -190,29 +274,21 @@ func pathKey(path string) string { return projectID(strings.ToLower(filepath.Cle
 // Keep the entire original index, including temporarily unavailable folders,
 // out of future shares. Persist only path fingerprints in the private profile.
 func (p *profile) enableSync(before profile) error {
-	source, err := projectSource()
+	source, paths, err := desktopProjects()
 	if err != nil {
 		return err
 	}
-	var keys []string
-	if before.Sync && before.Index == indexPath() && source != before.Index {
-		// A schema upgrade requires a fresh exclusion baseline.
-		before.Sync = false
-	}
+	keys := make([]string, 0, len(paths))
 	if before.Sync {
-		if before.Index != source || before.Excluded == nil {
-			return errIndex
-		}
-		keys = slices.Clone(before.Excluded)
-	} else {
-		p.Index = source
-		paths, err := projectPaths(p.Index)
-		if err != nil {
+		if err := before.upgradeIndex(source, paths); err != nil {
 			return err
 		}
-		keys = make([]string, 0, len(paths))
-		for _, path := range paths {
-			keys = append(keys, pathKey(path))
+		keys = slices.Clone(before.Excluded)
+		p.SyncSince = before.SyncSince
+	} else {
+		p.SyncSince = time.Now().UnixMilli()
+		for _, entry := range paths {
+			keys = append(keys, pathKey(entry.path))
 		}
 	}
 	for _, path := range before.settings().Folders {
@@ -223,17 +299,54 @@ func (p *profile) enableSync(before profile) error {
 	return nil
 }
 
+// An old JSON baseline may not include every pre-existing SQLite folder.
+// Keep its fingerprints (including removed manual folders). On an upgrade,
+// admit only provably newer roots or roots already eligible in that baseline.
+// A different CODEX_HOME or a downgrade cannot inherit the authorization.
+func (p *profile) upgradeIndex(file string, paths []indexedRoot) error {
+	if p.Excluded == nil {
+		return errIndex
+	}
+	if p.Index == file {
+		return nil
+	}
+	global, server := indexFile(".codex-global-state.sqlite"), indexFile("state_5.sqlite")
+	if !(p.Index == indexPath() && (file == global || file == server) || p.Index == global && file == server) {
+		return errIndex
+	}
+	existing := map[string]bool{}
+	if p.Index == indexPath() {
+		if old, err := legacyProjects(p.Index); err == nil {
+			for _, item := range old {
+				existing[pathKey(item.path)] = true
+			}
+		}
+	}
+	keys := slices.Clone(p.Excluded)
+	for _, entry := range paths {
+		key := pathKey(entry.path)
+		if !existing[key] && (p.SyncSince <= 0 || entry.created <= p.SyncSince) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	p.Index, p.Excluded = file, slices.Compact(keys)
+	return nil
+}
+
 func (p profile) suggestions() ([]string, error) {
-	file, err := projectSource()
+	return p.discoverFolders()
+}
+
+// Remember an upgraded source in the running host. If it later disappears,
+// a stale JSON backup cannot silently re-authorize folders.
+func (p *profile) discoverFolders() ([]string, error) {
+	file, paths, err := desktopProjects()
 	if err != nil {
 		return nil, errIndex
 	}
-	if p.Sync && (file != p.Index || p.Excluded == nil) {
+	if p.Sync && p.upgradeIndex(file, paths) != nil {
 		return nil, errIndex
-	}
-	paths, err := projectPaths(file)
-	if err != nil {
-		return nil, err
 	}
 	ignored := map[string]bool{}
 	for _, k := range p.Excluded {
@@ -247,13 +360,13 @@ func (p profile) suggestions() ([]string, error) {
 		return nil, errIndex
 	}
 	out := []string{}
-	for _, path := range paths {
+	for _, entry := range paths {
 		// The manual picker must show the whole bounded index even when the
 		// user only wants a folder after the first 256 entries.
 		if p.Sync && len(out)+len(p.Extra)+1 >= 256 {
 			break
 		}
-		path = filepath.FromSlash(path)
+		path := filepath.FromSlash(entry.path)
 		// The Windows chooser can offer an extended drive path under its
 		// ordinary name for explicit review. Do not broaden automatic grants
 		// or reinterpret the fingerprints in an existing sync profile.
@@ -286,8 +399,8 @@ func (p profile) suggestions() ([]string, error) {
 
 // Revoke dynamic access on a missing, unreadable or replaced index. Manual
 // folders stay available. A change never affects the primary pairing scope.
-func (p profile) syncFolders(app *bridge.App, r *Ready) bool {
-	paths, err := p.suggestions()
+func (p *profile) syncFolders(app *bridge.App, r *Ready) bool {
+	paths, err := p.discoverFolders()
 	if slices.Equal(paths, r.Synced) && r.SyncIssue == (err != nil) {
 		return false
 	}

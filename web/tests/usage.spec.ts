@@ -242,6 +242,8 @@ test('下载断线后只重读版本块并从已确认的位置继续', async ({
     await btn('继续下载').click()
     const file = readFileSync(await (await wait).path())
     expect(file.length).toBe(3 * 1024 * 1024 + 37)
+    // Let in-flight fixture requests finish before the host shuts down.
+    await page.unrouteAll({ behavior: 'wait' })
     expect(chunks).toBe(5) // 1 preflight + blocks 3..6, final short block is separate
   })
 })

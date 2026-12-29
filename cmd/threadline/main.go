@@ -118,6 +118,7 @@ func run() error {
 	printSocket := flag.Bool("print-socket", false, "print the socket of this running project agent for codex --remote")
 	inviteOnly := flag.Bool("invite-only", false, "print a fresh enrollment for an existing service with the same scope")
 	requireRunning := flag.Bool("require-running", false, "only pair against the registered shared project endpoint")
+	hostChannels := flag.Bool("host-channels", false, "persist desktop notification channels per site in the host database")
 	quiet := flag.Bool("quiet", false, "start without printing or creating an enrollment")
 	energyPath := flag.String("energy-policy", "", "local macOS idle sleep policy file (managed menu)")
 	owners := flag.Bool("list-owners", false, "list paired owner devices in the local project scope")
@@ -645,6 +646,15 @@ func run() error {
 			return e
 		}
 		defer cleanup()
+	}
+	if !*lab && *thread == "" && (*hostChannels || managed.Managed) {
+		site := *origin
+		if *localNet {
+			site = "lan"
+		}
+		if err := db.UseHostChannels(site); err != nil {
+			return err
+		}
 	}
 	push, e := db.Notifications(contact, hook)
 	if e != nil {

@@ -54,6 +54,7 @@ interface Desktop {
   Enable(enabled: boolean): Promise<void>
   Login(enabled: boolean): Promise<void>
   Pair(): Promise<Pairing>
+  CopyPairLink(id: string): Promise<void>
   CancelPair(id: string): Promise<void>
   ExportCertificate(): Promise<void>
   Revoke(id: string): Promise<void>

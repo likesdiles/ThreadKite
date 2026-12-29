@@ -105,12 +105,12 @@ type deferredRequest struct {
 func (n *Notifier) deferredRequests() ([]deferredRequest, error) {
 	rows, err := n.Store.db.Query(`SELECT q.channel,q.version,q.seq,q.created,q.due,e.project,e.thread,e.kind,e.restricted
  FROM channel_pending q JOIN channels c ON q.channel=c.id AND q.version=c.version
- JOIN feed_head h ON h.scope=c.scope AND h.epoch=q.epoch
+ JOIN feed_head h ON h.scope=? AND h.epoch=q.epoch
  JOIN feed_event e ON e.scope=h.scope AND e.seq=q.seq
  WHERE c.scope=? AND e.kind IN ('approval','question') AND NOT EXISTS
  (SELECT 1 FROM feed_event newer WHERE newer.scope=h.scope AND newer.seq>q.seq
  AND newer.thread=e.thread AND newer.project=e.project AND newer.kind IN ('clear','failed','done'))
- ORDER BY q.created LIMIT 384`, n.Store.scope)
+ ORDER BY q.created LIMIT 384`, n.Store.scope, n.Store.channelScope)
 	if err != nil {
 		return nil, err
 	}

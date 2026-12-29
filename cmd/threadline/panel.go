@@ -79,6 +79,11 @@ func loadProfile(base string) (profile, error) {
 	if e != nil || json.Unmarshal(data, &p) != nil {
 		return profile{}, errors.New("无法读取已有配置")
 	}
+	// v0.10 did not persist the opt-in date. Its last settings write is a
+	// conservative lower bound for discovering newly created projects.
+	if p.Sync && p.SyncSince == 0 {
+		p.SyncSince = info.ModTime().UnixMilli()
+	}
 	return p, nil
 }
 func storeProfile(base string, p profile) error {

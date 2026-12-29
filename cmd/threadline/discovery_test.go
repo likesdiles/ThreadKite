@@ -232,3 +232,89 @@ func TestDesktopCodexSQLiteIndexes(t *testing.T) {
 		t.Fatal("accepted incomplete schema")
 	}
 }
+
+func TestDesktopGlobalSQLiteMigration(t *testing.T) {
+	home := codex.Root(t.TempDir())
+	t.Setenv("CODEX_HOME", home)
+	roots := make([]string, 8)
+	for i := range roots {
+		roots[i] = filepath.Join(home, fmt.Sprintf("project-%d", i))
+		if err := os.Mkdir(roots[i], 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	encode := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if err := os.WriteFile(indexPath(), []byte(encode(projectIndex{Legacy: roots[:2]})), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := profile{Managed: true, Socket: "stdio", Project: roots[0], Extra: []string{roots[3]}}
+	if err := p.enableSync(profile{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (profile{}).suggestions(); err != nil || !slices.Equal(got, roots[:2]) {
+		t.Fatal(got, err)
+	}
+	p.SyncSince = 0 // v0.10 profile without an opt-in timestamp
+	p.Excluded = append(p.Excluded, pathKey(roots[4]))
+	base := filepath.Join(home, "private")
+	if err := storeProfile(base, p); err != nil {
+		t.Fatal(err)
+	}
+	p, err := loadProfile(base)
+	if err != nil || p.SyncSince <= 0 {
+		t.Fatal("legacy timestamp", err)
+	}
+	file := indexFile(".codex-global-state.sqlite")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(query string, args ...any) {
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("PRAGMA journal_mode=WAL")
+	exec("CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key)) WITHOUT ROWID")
+	exec("INSERT INTO settings VALUES ('other','local-projects','invalid'),('global','unrelated','invalid')")
+	local := map[string]any{}
+	for i, root := range roots[:7] {
+		created := p.SyncSince + 1
+		if i == 2 {
+			created = p.SyncSince - 1
+		}
+		local[fmt.Sprint(i)] = map[string]any{"rootPaths": []string{root}, "createdAt": created}
+	}
+	exec("INSERT INTO settings VALUES ('global','local-projects',?),('global','project-order',?)", encode(local), encode([]string{"6", "5", "5", "unknown"}))
+	if got, err := (profile{}).suggestions(); err != nil || len(got) != 7 || !slices.Equal(got[:2], []string{roots[6], roots[5]}) {
+		t.Fatal("7 choices", got, err)
+	}
+	if got, e := p.discoverFolders(); e != nil || !slices.Equal(got, []string{roots[6], roots[5]}) || p.Index != file || !slices.Contains(p.Excluded, pathKey(roots[4])) || !slices.Equal(p.Extra, []string{roots[3]}) {
+		t.Fatal("migration", got, e)
+	}
+	local["7"] = map[string]any{"rootPaths": []string{roots[7]}}
+	delete(local, "6")
+	exec("UPDATE settings SET value=? WHERE scope='global' AND key='local-projects'", encode(local))
+	if got, e := p.discoverFolders(); e != nil || !slices.Equal(got, []string{roots[5], roots[7]}) {
+		t.Fatal("live update", got, e)
+	}
+	exec("UPDATE settings SET value='{}' WHERE scope='global' AND key='local-projects'")
+	if got, e := p.discoverFolders(); e != nil || len(got) != 0 {
+		t.Fatal("empty index", got, e)
+	}
+	exec("UPDATE settings SET value='invalid' WHERE scope='global' AND key='local-projects'")
+	if _, e := p.discoverFolders(); e == nil {
+		t.Fatal("malformed index used old JSON")
+	}
+	exec("DELETE FROM settings")
+	if _, e := p.discoverFolders(); e == nil {
+		t.Fatal("automatic downgrade")
+	}
+}

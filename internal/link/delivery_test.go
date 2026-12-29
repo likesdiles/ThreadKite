@@ -64,6 +64,9 @@ func TestLateWorkspaceAndSeparateCompletion(t *testing.T) {
 
 func TestDeferredQuestionSurvivesCompletion(t *testing.T) {
 	n, c := channelFixture(t)
+	if err := n.Store.UseHostChannels("lan"); err != nil {
+		t.Fatal(err)
+	}
 	w := n.channels.workers[c.ID]
 	w.running = true
 	w.fallback = true

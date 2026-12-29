@@ -111,6 +111,7 @@ interface Receipt {
 }
 interface ChannelResponse {
   channels: Channel[]
+  hostChannels?: boolean
   receipts?: Receipt[]
   issue?: string
   testResult?: string
@@ -153,6 +154,7 @@ function describe(code: string) {
   return messages[code] || '未能确认发送结果'
 }
 const list = ref<Channel[]>([])
+const hostChannels = ref(false)
 const historyId = ref('')
 const receipts = ref<Receipt[]>([])
 const historyIssue = ref('')
@@ -169,6 +171,7 @@ function stopPolling() {
 }
 function applyResponse(res: ChannelResponse) {
   list.value = res.channels
+  hostChannels.value = !!res.hostChannels
   if (!list.value.some((c) => c.id === historyId.value)) historyId.value = ''
   receipts.value = res.receipts || []
   historyIssue.value = ''
@@ -477,7 +480,9 @@ onUnmounted(() => {
         机主手机可接收时，审批等 1 分钟，提问等 2 分钟。处理后取消补发。手机离线、任务失败或结束时按所选事件直接发送。
       </p>
       <p class="note">
-        适用于这台电脑上的全部授权项目。凭据保存在电脑，撤销创建渠道的设备时一同删除。
+        适用于这台电脑上的全部授权项目。凭据保存在电脑。
+        <template v-if="hostChannels">撤销配对后渠道仍会发送通知。要停止发送，请暂停或删除渠道。</template>
+        <template v-else>撤销创建渠道的设备时会一同删除渠道。</template>
       </p>
       <div class="actions">
         <button type="button" :disabled="!!busy" @click="reset">取消</button>

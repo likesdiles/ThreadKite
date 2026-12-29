@@ -556,6 +556,24 @@ func (d *Desktop) cancelPairLocked(id string) error {
 	return nil
 }
 
+func (d *Desktop) CopyPairLink(id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if id == "" || id != d.pendingPair {
+		return link.Denied
+	}
+	db, err := d.readyDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	token, err := db.PendingOwnerInvite(id)
+	if err != nil {
+		return err
+	}
+	return ui.ClipboardSetText(d.ctx, d.host.snapshot().Origin+"/#"+token)
+}
+
 func (d *Desktop) Pair() (Pairing, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
