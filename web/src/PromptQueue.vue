@@ -4,6 +4,7 @@ import { ArrowUpToLine, ChevronDown, ListOrdered, Pencil, X } from '@lucide/vue'
 import type { Prompt, QueueKind } from './thread'
 const props = defineProps<{
   items: Prompt[]
+  desktop?: boolean
   native: boolean
   more: boolean
   disabled: boolean
@@ -23,9 +24,10 @@ async function save(item: Prompt) {
 <template>
   <details class="prompt-list">
     <summary>
-      <ListOrdered />{{ native ? 'Codex 原生队列' : '代理队列' }} ·
+      <ListOrdered />{{ desktop ? '消息队列' : native ? 'Codex 原生队列' : '代理队列' }} ·
       {{ items.some((p) => p.paused) ? '已暂停' : items.length + (more ? '+' : '') + ' 条' }}
-      <span>{{ items[0].text }}</span><ChevronDown />
+      <span>{{ items[0].text }}</span
+      ><ChevronDown />
     </summary>
     <div class="prompt-body">
       <small v-if="native"
@@ -33,6 +35,7 @@ async function save(item: Prompt) {
           more ? '这里只显示前 8 条，完整队列请在电脑上管理。' : ''
         }}</small
       >
+      <small v-else-if="desktop">本轮正常结束后依次发送，沿用桌面模型。主机重启会清空队列。</small>
       <small v-else>当前 Codex 版本不支持原生队列。重启手机代理会清空待发消息。</small>
       <div v-for="(item, i) in items" :key="item.key" class="queued">
         <template v-if="editing === item.key">
@@ -47,7 +50,9 @@ async function save(item: Prompt) {
             item.origin === 'phone' ? '此设备' : '电脑端'
           }}</small>
           <p>{{ item.text }}</p>
-          <small v-if="item.locked">请在电脑上管理此消息。</small>
+          <small v-if="item.locked">{{
+            desktop ? '正在发送，请稍候。' : '请在电脑上管理此消息。'
+          }}</small>
           <small v-else-if="item.paused && !native"
             >{{
               item.uncertain ? '发送结果不明，请先检查会话。' : '上一轮未正常结束或会话已变化。'

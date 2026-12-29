@@ -31,8 +31,9 @@ type Device struct {
 	Issued int64  `json:"issued"`
 }
 type Store struct {
-	db    *sql.DB
-	scope string
+	db     *sql.DB
+	scope  string
+	paired chan struct{}
 }
 
 func Random(n int) string {
@@ -117,7 +118,7 @@ func Open(path, scope string) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	return &Store{db, scope}, nil
+	return &Store{db: db, scope: scope, paired: make(chan struct{}, 1)}, nil
 }
 func (s *Store) Close() {
 	if s == nil || s.db == nil {
@@ -147,6 +148,17 @@ func (s *Store) Invite(user, role string) (string, error) {
 	_, e := s.db.Exec("INSERT INTO devices(id,scope,user,role,name,secret,issued,invite) VALUES(?,?,?,?,?,?,unixepoch(),1)", id, s.scope, user, role, "", secret)
 	return id + "." + secret, e
 }
+
+// CancelInvite is idempotent. A claim that wins the race with closing a
+// pairing window must never be turned into a device revocation.
+func (s *Store) CancelInvite(id string) error {
+	_, err := s.db.Exec("DELETE FROM devices WHERE id=? AND scope=? AND invite=1", id, s.scope)
+	return err
+}
+
+// Paired coalesces local claims. Consumers refresh the scoped device list.
+func (s *Store) Paired() <-chan struct{} { return s.paired }
+
 func (s *Store) claim(d Device, name string) (any, error) {
 	if name == "" || len(name) > 128 {
 		return nil, Denied
@@ -159,6 +171,10 @@ func (s *Store) claim(d Device, name string) (any, error) {
 	}
 	if n, _ := r.RowsAffected(); n != 1 {
 		return nil, Denied
+	}
+	select {
+	case s.paired <- struct{}{}:
+	default:
 	}
 	return map[string]string{"token": d.ID + "." + key, "role": d.Role}, nil
 }

@@ -21,15 +21,25 @@ import (
 // into this struct: Device, Root and Send are trusted host-side selections.
 type Request struct {
 	Device, Root, Thread       string
-	Action, Ticket             string
-	Send, Start                bool
+	Action, Ticket, AfterTurn  string
+	Send, Start, Workspace     bool
 	Text, Model, Stamp, Cursor string
 	Revision                   uint64
 }
 
+func validSupplement(text string) bool {
+	return len(text) <= 16384 && strings.TrimSpace(text) != "" && !strings.ContainsRune(text, 0) && utf8.ValidString(text)
+}
+
 func (q Request) Valid() bool {
+	if q.Workspace && !q.Start {
+		return false
+	}
 	if !deviceID.MatchString(q.Device) || (!q.Start && !uuid.MatchString(q.Thread)) || (q.Start && (!q.Send || q.Thread != "" || q.Revision != 0 || q.Stamp != "")) {
 		return false
+	}
+	if q.Action == "steer" {
+		return !q.Start && q.Send && deviceID.MatchString(q.Ticket) && validSupplement(q.Text) && q.Model == "" && q.Cursor == "" && q.Stamp == "" && q.Revision == 0
 	}
 	if q.Action != "" || q.Ticket != "" {
 		return !q.Start && q.Send && deviceID.MatchString(q.Ticket) && (q.Action == "approve" || q.Action == "deny" || q.Action == "stop") &&
@@ -67,7 +77,7 @@ func (l Local) Do(ctx context.Context, q Request) (Snapshot, error) {
 	}
 	var initial Grant
 	if q.Start {
-		if a, ok := l.access(q); !ok || !a.CanStart() || l.individual() == nil {
+		if a, ok := l.access(q); !ok || !a.CanStart() || (q.Workspace && !a.Discover()) || l.individual() == nil {
 			return Snapshot{}, NotSubmitted{}
 		}
 	} else if g, ok := l.grant(q); !ok {
@@ -78,7 +88,11 @@ func (l Local) Do(ctx context.Context, q Request) (Snapshot, error) {
 	} else {
 		initial = g
 	}
-	c, err := l.dial(ctx)
+	key := ""
+	if q.Workspace {
+		key = workspaceID(q.Root)
+	}
+	c, err := l.dialAt(ctx, key)
 	if err != nil {
 		if q.Send {
 			return Snapshot{}, NotSubmitted{}
@@ -101,16 +115,16 @@ func (l Local) Do(ctx context.Context, q Request) (Snapshot, error) {
 			return Snapshot{}, unavailable
 		}
 		g, ok := l.grant(Request{Device: q.Device, Root: q.Root, Thread: res.Created})
-		if !ok || !g.dedicated {
+		if !ok || g.dedicated == q.Workspace || (q.Workspace && !g.registered) {
 			return Snapshot{}, unavailable
 		}
 		return Snapshot{Created: res.Created}, nil
 	}
 	g, ok := l.grant(q)
-	if !ok || g != initial {
+	if !ok || !initial.stillValid(g) {
 		return Snapshot{}, unavailable
 	}
-	if res.Snapshot != nil && g.reviewKey == "" {
+	if res.Snapshot != nil && g.controller() == "" {
 		res.Snapshot.Control = nil
 	}
 	if q.Send && res.Accepted {
@@ -124,6 +138,7 @@ func (l Local) Do(ctx context.Context, q Request) (Snapshot, error) {
 
 type executor func(context.Context, ...string) ([]byte, error)
 type server struct {
+	workspace          string
 	local              Local
 	run                executor
 	writable, canStart bool
@@ -164,12 +179,19 @@ func (s *server) matches(ctx context.Context, q Request, dedicated bool) bool {
 	if len(m.Workspaces) != 1 {
 		return false
 	}
-	u, e := url.Parse(m.Workspaces[0].WorkspaceFolderAbsoluteURI)
-	return e == nil && u.Scheme == "file" && u.Host == "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && workspacePath(u.Path) == q.Root
+	return q.Root != "" && folderURI(m.Workspaces[0].WorkspaceFolderAbsoluteURI) == q.Root
+}
+
+func folderURI(raw string) string {
+	u, e := url.Parse(raw)
+	if e != nil || u.Scheme != "file" || u.Host != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return workspacePath(u.Path)
 }
 
 func (s *server) handle(ctx context.Context, q Request) response {
-	if !q.Valid() {
+	if !q.Valid() || q.Workspace != (s.workspace != "") || (q.Workspace && q.Root != s.workspace) {
 		return response{}
 	}
 	if q.Start {
@@ -181,7 +203,14 @@ func (s *server) handle(ctx context.Context, q Request) response {
 	}
 	if q.Action != "" {
 		g, still := s.local.grant(q)
-		if !still || !s.writable || g != original || ctx.Err() != nil || !s.reviews.decide(g, q.Action, q.Ticket) {
+		if !still || !s.writable || g != original || ctx.Err() != nil {
+			return response{Refused: true}
+		}
+		if q.Action == "steer" {
+			ok := s.reviews.steer(g, q.Ticket, q.Text)
+			return response{Accepted: ok, Refused: !ok}
+		}
+		if !s.reviews.decide(g, q.Action, q.Ticket) {
 			return response{Refused: true}
 		}
 		return response{Accepted: true}
@@ -195,7 +224,13 @@ func (s *server) handle(ctx context.Context, q Request) response {
 	if ctx.Err() != nil {
 		return response{Refused: q.Send}
 	}
-	snap, err := s.local.page(q.Thread, q.Cursor)
+	var snap Snapshot
+	var err error
+	if original.indexed {
+		snap, err = s.local.indexedPage(ctx, original, q.Cursor)
+	} else {
+		snap, err = s.local.page(q.Thread, q.Cursor)
+	}
 	g, ok := s.local.grant(q)
 	if err != nil || !ok || g != original || ctx.Err() != nil {
 		return response{Refused: q.Send}
@@ -214,6 +249,10 @@ func (s *server) handle(ctx context.Context, q Request) response {
 	control, waiting := s.reviews.status(g)
 	if snap.Writable {
 		snap.Control = control
+		snap.CompletedTurn = s.reviews.completion(g)
+		if control != nil && snap.State == "reply" {
+			snap.State = "running"
+		}
 	}
 	if waiting {
 		snap.State = "tool"
@@ -223,6 +262,9 @@ func (s *server) handle(ctx context.Context, q Request) response {
 	}
 	if !snap.Writable {
 		return response{Refused: true}
+	}
+	if q.AfterTurn != "" && (snap.CompletedTurn != q.AfterTurn || snap.State != "done" || control != nil) {
+		return response{Changed: true}
 	}
 	if q.Revision != snap.Revision || q.Stamp != snap.Stamp {
 		return response{Changed: true}
@@ -283,6 +325,9 @@ func (s *server) serve(ctx context.Context, l net.Listener) error {
 				return
 			}
 			if wire.Hook != nil {
+				if s.workspace != "" {
+					return
+				}
 				if wire.Hook.Event == "PreToolUse" {
 					select {
 					case hookSlots <- struct{}{}:
@@ -311,7 +356,19 @@ func (b *capped) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-func (l Local) Sidecar(ctx context.Context) error {
+func (l Local) Sidecar(ctx context.Context) error { return l.Worker(ctx, "") }
+func (l Local) Worker(ctx context.Context, key string) error {
+	root := ""
+	if key != "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		root = l.workerRoot(key, exe)
+		if root == "" {
+			return unavailable
+		}
+	}
 	if !l.ready() {
 		return unavailable
 	}
@@ -334,20 +391,19 @@ func (l Local) Sidecar(ctx context.Context) error {
 	if err != nil || !bytes.Contains(help, []byte("get-conversation-metadata")) {
 		return unavailable
 	}
-	ln, err := l.listen()
+	ln, err := l.listenAt(key)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	s := server{local: l, run: run, writable: bytes.Contains(help, []byte("--as-user")), canStart: bytes.Contains(help, []byte("new-conversation"))}
+	s := server{workspace: root, local: l, run: run, writable: bytes.Contains(help, []byte("--as-user")), canStart: bytes.Contains(help, []byte("new-conversation"))}
 	return s.serve(ctx, ln)
 }
 
-// new-conversation always creates a thread in the Sidecar's dedicated project.
-// Store the UUID only for the owner that requested it, never for other devices.
+// Workspace workers also verify the exact single folder on the creation receipt.
 func (s *server) start(ctx context.Context, q Request) response {
 	a, ok := s.local.access(q)
-	if !s.canStart || !s.writable || !ok || !a.CanStart() || ctx.Err() != nil ||
+	if !s.canStart || !s.writable || !ok || !a.CanStart() || (q.Workspace && (!a.Discover() || !s.local.ValidateProject(q.Root))) || ctx.Err() != nil ||
 		!private(s.local.records(a), true) || s.local.individual() == nil {
 		return response{Refused: true}
 	}
@@ -375,7 +431,10 @@ func (s *server) start(ctx context.Context, q Request) response {
 	if current, ok := s.local.access(q); !ok || current != a {
 		return response{}
 	}
-	if err := s.local.remember(a, created.ConversationID, true); err != nil {
+	if q.Workspace && !s.matches(ctx, Request{Thread: created.ConversationID, Root: q.Root}, false) {
+		return response{}
+	}
+	if err := s.local.remember(a, created.ConversationID, !q.Workspace); err != nil {
 		return response{}
 	}
 	return response{Created: created.ConversationID}

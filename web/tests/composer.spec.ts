@@ -160,10 +160,21 @@ test('composer @file autocomplete, /command palette, and operator boundaries', a
     await expect(editor).toHaveValue('')
 
     // 10. Mobile viewport: quick-insert @ and / buttons work without clipping
-    await page.setViewportSize({ width: 375, height: 667 })
+    for (const width of [320, 360, 375]) {
+      await page.setViewportSize({ width, height: 667 })
+      await expect(button('更多输入工具')).toBeVisible()
+      await expect(button('发送')).toBeInViewport({ ratio: 1 })
+      expect(await page.locator('form .bar').evaluate(bar =>
+        bar.scrollWidth <= bar.clientWidth && bar.querySelector('.model-name')!.clientWidth > 32,
+      )).toBe(true)
+    }
+    await button('更多输入工具').click()
+    await expect(button('添加文件')).toBeVisible()
+    await expect(button('网页预览')).toBeVisible()
     await expect(button('引用项目文件')).toBeVisible()
     await expect(button('快捷命令')).toBeVisible()
     await button('引用项目文件').click()
+    await expect(page.getByRole('dialog', { name: '输入工具' })).toHaveCount(0)
     await expect(fileMenu).toBeVisible()
     await expect(fileMenu.getByRole('option', { name: /ComposerMenu\.vue/ })).toBeVisible()
     if (process.env.CAPTURE_SCREENSHOTS === '1') {

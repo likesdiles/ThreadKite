@@ -66,7 +66,7 @@ def wait_for_system_ui(nodes):
     return False
 
 
-def locate(text, click=False, scroll=False, timeout=45, legacy=False):
+def locate(text, click=False, scroll=False, timeout=45, legacy=False, alternate=None):
     deadline = time.monotonic() + timeout
     packages = set()
     while time.monotonic() < deadline:
@@ -80,15 +80,18 @@ def locate(text, click=False, scroll=False, timeout=45, legacy=False):
             if text == "INPUT":
                 if n is not field:
                     continue
-            elif (n.get("text") or n.get("content-desc") or "").casefold() != text.casefold():
-                continue
+            else:
+                label = n.get("text") or n.get("content-desc") or ""
+                if label.casefold() != text.casefold() and label != alternate:
+                    continue
             l, t, r, b = map(int, re.findall(r"\d+", n.get("bounds")))
             if b-t < 12 or r-l < 12:
                 continue
             if click:
                 tap_node(n)
-            print("Verified", text, flush=True)
-            return
+            found = text if text == "INPUT" else label
+            print("Verified", found, flush=True)
+            return found
         if scroll:
             sh("input", "swipe", str(width//2), str(height*8//10), str(width//2), str(height*4//10), "500")
     raise RuntimeError("Missing control " + text + " in " + str(sorted(packages)))
@@ -333,7 +336,9 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
             raise RuntimeError("Approval preview used the wrong channel")
         sh("input", "keyevent", "BACK")
         tap("打开会话")
-        tap("添加文件")
+        # Compact WebView puts attachments in the composer tools dialog.
+        if locate("添加文件", click=True, alternate="更多输入工具") == "更多输入工具":
+            tap("添加文件")
         tap("attachment.txt")
         locate("移除 attachment.txt")
         for mode in ("yes", "no"):
@@ -347,6 +352,9 @@ with tempfile.TemporaryDirectory(prefix="tl-usage-", dir="/tmp") as temp:
         if not any(":task:history " in row and "channel=results.v2 " in row
                    for row in sh("dumpsys", "notification").splitlines()):
             raise RuntimeError("Task completion used the wrong channel")
+        # The fixture emits on transitions only. Leave the notice scenario
+        # before outage() requests a second, distinct event for replay.
+        scenario.write_text("history-native")
         tap("点按返回对应会话")
         locate("移除 attachment.txt")
         tap("连接详情")

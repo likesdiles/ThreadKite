@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ type hookInput struct {
 	HookEventName, ConversationID, RootConversationID, TerminationReason string
 	WorkspacePaths                                                       []string
 	TranscriptPath, LastUserInput                                        string
-	FullyIdle                                                            bool
+	FullyIdle                                                            *bool
 	InvocationNum                                                        *int
 	ToolCall                                                             struct {
 		ID, Name string
@@ -28,20 +29,28 @@ type hookInput struct {
 	}
 }
 
+type injectedStep struct {
+	UserMessage string `json:"userMessage"`
+}
 type hookOutput struct {
-	Decision            string `json:"decision,omitempty"`
-	TerminationBehavior string `json:"terminationBehavior,omitempty"`
-	Reason              string `json:"reason,omitempty"`
+	InjectSteps         *[1]injectedStep `json:"injectSteps,omitempty"`
+	Decision            string           `json:"decision,omitempty"`
+	TerminationBehavior string           `json:"terminationBehavior,omitempty"`
+	Reason              string           `json:"reason,omitempty"`
 }
 type hookFrame struct {
-	Event, Root, Thread string
-	Invocation          *int
-	Call, Tool, Args    string
-	NativeOnly          bool
-	Owners              map[string]string // device -> local grant generation
+	Event, Root, Thread   string
+	Invocation            *int
+	Call, Tool, Args      string
+	NativeOnly            bool
+	Completed, Background bool
+	UserStep              string
+	TaskResume            bool
+	Owners                map[string]string // device -> local grant generation
 }
 type hookReply struct {
 	Decision string
+	Text     string
 	Device   string
 }
 
@@ -51,18 +60,41 @@ type Proposal struct {
 	Args    string `json:"args"`
 	Expires int64  `json:"expires"`
 }
+
+// QueueID may survive a background task, while each model turn gets a
+// fresh ticket for stop and steer. Older sidecars only provide Turn.
+func (c Control) QueueID() string {
+	if c.QueueTurn != "" {
+		return c.QueueTurn
+	}
+	return c.Turn
+}
+
 type Control struct {
-	Turn     string     `json:"turn"`
-	Stopping bool       `json:"stopping,omitempty"`
-	Pending  []Proposal `json:"pending,omitempty"`
+	QueueTurn  string     `json:"queueTurn,omitempty"`
+	Background bool       `json:"background,omitempty"`
+	Steering   bool       `json:"steering,omitempty"`
+	Turn       string     `json:"turn"`
+	Stopping   bool       `json:"stopping,omitempty"`
+	Pending    []Proposal `json:"pending,omitempty"`
 }
 
 const reviewWait = 50 * time.Second
 const turnLimit = 30 * time.Minute
 
 func (l Local) appTranscript(h hookInput) bool {
-	transcript := filepath.Join(".gemini/antigravity/brain", h.ConversationID, ".system_generated/logs/transcript.jsonl")
-	return h.TranscriptPath == filepath.Join(l.Home, transcript) || h.TranscriptPath == filepath.Join("~", transcript)
+	// App 2.43 supplies the full-log path in hooks. This is only an
+	// origin check. Never open a path supplied by the event.
+	if !uuid.MatchString(h.ConversationID) {
+		return false
+	}
+	for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+		path := filepath.Join(".gemini/antigravity/brain", h.ConversationID, ".system_generated/logs", name)
+		if h.TranscriptPath == filepath.Join(l.Home, path) || h.TranscriptPath == filepath.Join("~", path) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l Local) consult(h hookInput, owners map[string]string) hookOutput {
@@ -83,6 +115,18 @@ func (l Local) consult(h hookInput, owners map[string]string) hookOutput {
 		return empty
 	}
 	frame := hookFrame{Event: h.HookEventName, Root: h.WorkspacePaths[0], Thread: h.ConversationID, Invocation: h.InvocationNum, Owners: owners}
+	if frame.Event == "Stop" && h.FullyIdle != nil && (h.TerminationReason == "NO_TOOL_CALL" || h.TerminationReason == "TERMINAL_STEP_TYPE") {
+		frame.Completed = *h.FullyIdle
+		frame.Background = !*h.FullyIdle
+	}
+	// Only link an explicit non-idle stop to a system task result with the
+	// same user step. A missing or truncated log cannot prove continuity.
+	if frame.Background || (frame.Event == "PreInvocation" && h.InvocationNum != nil && *h.InvocationNum == 0) {
+		if snap, err := l.snapshot(frame.Thread); err == nil {
+			frame.UserStep = snap.userStep
+			frame.TaskResume = snap.taskResume
+		}
+	}
 	if isTool {
 		c := h.ToolCall
 		if c.ID == "" || len(c.ID) > 512 || c.Name == "" || len(c.Name) > 200 || len(c.Args) == 0 || len(c.Args) > 8192 || c.Args[0] != '{' {
@@ -103,10 +147,13 @@ func (l Local) consult(h hookInput, owners map[string]string) hookOutput {
 	conn.SetDeadline(deadline)
 	var reply hookReply
 	if json.NewEncoder(conn).Encode(struct{ Hook *hookFrame }{&frame}) != nil ||
-		json.NewDecoder(io.LimitReader(conn, 1024)).Decode(&reply) != nil {
+		json.NewDecoder(io.LimitReader(conn, 112<<10)).Decode(&reply) != nil {
 		return fail
 	}
-	if reply.Decision == "terminate" && (frame.Event == "PreInvocation" || frame.Event == "PostInvocation") && l.liveReviewer(frame, reply.Device) {
+	if reply.Decision == "steer" && frame.Event == "PreInvocation" && validSupplement(reply.Text) && l.liveController(frame, reply.Device) {
+		return hookOutput{InjectSteps: &[1]injectedStep{{UserMessage: reply.Text}}}
+	}
+	if reply.Decision == "terminate" && (frame.Event == "PreInvocation" || frame.Event == "PostInvocation") && l.liveController(frame, reply.Device) {
 		return hookOutput{TerminationBehavior: "terminate"}
 	}
 	if !isTool {
@@ -128,17 +175,20 @@ func (l Local) consult(h hookInput, owners map[string]string) hookOutput {
 }
 
 type reviewQueue struct {
-	mu    sync.Mutex
-	turns map[string]*liveTurn // one active generation per App conversation
+	mu        sync.Mutex
+	completed map[string]*liveTurn
+	turns     map[string]*liveTurn // one active generation per App conversation
 }
 type liveTurn struct {
-	root, id   string
-	invocation int
-	owners     map[string]string
-	until      time.Time
-	stopping   string // device requesting the stop
-	waiting    map[string]*waitingCall
-	seen       map[string]bool
+	root, id                  string
+	queueTurn, backgroundUser string
+	invocation                int
+	owners                    map[string]string
+	until                     time.Time
+	supplement                hookReply
+	stopping                  string // device requesting the stop
+	waiting                   map[string]*waitingCall
+	seen                      map[string]bool
 }
 type waitingCall struct {
 	proposal Proposal
@@ -153,7 +203,7 @@ func randomTicket() string {
 }
 
 func (t *liveTurn) owns(g Grant) bool {
-	return t != nil && g.reviewKey != "" && g.Root == t.root && t.owners[g.Device] == g.reviewKey && time.Now().Before(t.until)
+	return t != nil && g.controller() != "" && g.Root == t.root && t.owners[g.Device] == g.controller() && time.Now().Before(t.until)
 }
 func (t *liveTurn) rejectPending() {
 	for id, p := range t.waiting {
@@ -173,9 +223,9 @@ func (b *reviewQueue) status(g Grant) (*Control, bool) {
 	if !t.owns(g) {
 		return nil, busy
 	}
-	out := &Control{Turn: t.id, Stopping: t.stopping != ""}
+	out := &Control{Turn: t.id, QueueTurn: t.queueTurn, Background: t.backgroundUser != "", Stopping: t.stopping != "", Steering: t.supplement.Device == g.Device}
 	for _, p := range t.waiting {
-		if p.owners[g.Device] == g.reviewKey && p.proposal.Expires > time.Now().UnixMilli() {
+		if g.reviewKey != "" && p.owners[g.Device] == g.reviewKey && p.proposal.Expires > time.Now().UnixMilli() {
 			out.Pending = append(out.Pending, p.proposal)
 		}
 	}
@@ -189,7 +239,7 @@ func (b *reviewQueue) decide(g Grant, action, ticket string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t := b.turns[g.Thread]
-	if !t.owns(g) || t.stopping != "" {
+	if !t.owns(g) || t.backgroundUser != "" || t.stopping != "" {
 		return false
 	}
 	if action == "stop" {
@@ -201,7 +251,7 @@ func (b *reviewQueue) decide(g Grant, action, ticket string) bool {
 		return true
 	}
 	p := t.waiting[ticket]
-	if p == nil || p.owners[g.Device] != g.reviewKey || p.proposal.Expires <= time.Now().UnixMilli() || (action != "approve" && action != "deny") {
+	if g.reviewKey == "" || p == nil || p.owners[g.Device] != g.reviewKey || p.proposal.Expires <= time.Now().UnixMilli() || (action != "approve" && action != "deny") {
 		return false
 	}
 	decision := "deny"
@@ -211,6 +261,32 @@ func (b *reviewQueue) decide(g Grant, action, ticket string) bool {
 	delete(t.waiting, ticket)
 	p.result <- hookReply{Decision: decision, Device: g.Device}
 	return true
+}
+
+func (l Local) liveController(f hookFrame, device string) bool {
+	g, ok := l.grant(Request{Root: f.Root, Thread: f.Thread, Device: device, Send: true})
+	return ok && g.controller() != "" && f.Owners[device] == g.controller()
+}
+
+func (b *reviewQueue) steer(g Grant, ticket, text string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.turns[g.Thread]
+	if !validSupplement(text) || !t.owns(g) || t.backgroundUser != "" || t.id != ticket || t.stopping != "" || t.supplement.Device != "" {
+		return false
+	}
+	t.supplement = hookReply{Decision: "steer", Device: g.Device, Text: text}
+	return true
+}
+
+// A normal idle Stop is the only event that releases a queued follow-up.
+func (b *reviewQueue) completion(g Grant) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if t := b.completed[g.Thread]; t.owns(g) {
+		return t.id
+	}
+	return ""
 }
 
 func (l Local) liveReviewer(f hookFrame, device string) bool {
@@ -232,8 +308,14 @@ func (b *reviewQueue) hook(ctx context.Context, l Local, f hookFrame) hookReply 
 	defer b.mu.Unlock()
 	if b.turns == nil {
 		b.turns = make(map[string]*liveTurn)
+		b.completed = make(map[string]*liveTurn)
 	}
 	now := time.Now()
+	for id, t := range b.completed {
+		if !now.Before(t.until) {
+			delete(b.completed, id)
+		}
+	}
 	for id, t := range b.turns {
 		if !now.Before(t.until) {
 			t.rejectPending()
@@ -252,6 +334,21 @@ func (b *reviewQueue) hook(ctx context.Context, l Local, f hookFrame) hookReply 
 	}
 	switch f.Event {
 	case "Stop", "SessionStart":
+		delete(b.completed, f.Thread)
+		if f.Event == "Stop" && t != nil && t.stopping == "" && t.supplement.Device == "" && len(t.waiting) == 0 && maps.Equal(t.owners, f.Owners) {
+			queue := t.queueTurn
+			if queue == "" {
+				queue = t.id
+			}
+			if f.Background && f.UserStep != "" && t.backgroundUser == "" {
+				// No decisions, supplements or tool IDs cross this boundary.
+				b.turns[f.Thread] = &liveTurn{root: t.root, id: randomTicket(), queueTurn: queue, backgroundUser: f.UserStep, owners: t.owners, until: now.Add(turnLimit)}
+				return hookReply{}
+			}
+			if f.Completed && t.backgroundUser == "" {
+				b.completed[f.Thread] = &liveTurn{root: t.root, id: queue, owners: t.owners, until: now.Add(time.Minute)}
+			}
+		}
 		closeTurn()
 		return hookReply{}
 	case "PreInvocation", "PostInvocation":
@@ -259,25 +356,37 @@ func (b *reviewQueue) hook(ctx context.Context, l Local, f hookFrame) hookReply 
 			closeTurn()
 			return hookReply{}
 		}
+		delete(b.completed, f.Thread)
 		n := *f.Invocation
-		if f.Event == "PreInvocation" && (t == nil || n == 0 || n != t.invocation+1) {
+		if f.Event == "PreInvocation" && (t == nil || t.backgroundUser != "" || n == 0 || n != t.invocation+1) {
+			queue := ""
+			if n == 0 && t != nil && t.backgroundUser != "" && f.TaskResume && t.backgroundUser == f.UserStep && maps.Equal(t.owners, f.Owners) {
+				queue = t.queueTurn
+			}
 			closeTurn()
-			t = &liveTurn{root: f.Root, id: randomTicket(), owners: f.Owners, waiting: map[string]*waitingCall{}, seen: map[string]bool{}}
+			t = &liveTurn{root: f.Root, id: randomTicket(), queueTurn: queue, owners: f.Owners, waiting: map[string]*waitingCall{}, seen: map[string]bool{}}
 			b.turns[f.Thread] = t
-		} else if t == nil || (f.Event == "PostInvocation" && t.invocation != n) {
+		} else if t == nil || t.backgroundUser != "" || (f.Event == "PostInvocation" && t.invocation != n) {
 			return hookReply{}
 		}
 		t.until, t.invocation = now.Add(turnLimit), n
 		if d := t.stopping; d != "" {
-			if f.Owners[d] == t.owners[d] && l.liveReviewer(f, d) {
+			if f.Owners[d] == t.owners[d] && l.liveController(f, d) {
 				closeTurn()
 				return hookReply{Decision: "terminate", Device: d}
 			}
 			t.stopping = ""
 		}
+		if f.Event == "PreInvocation" && t.supplement.Device != "" {
+			reply := t.supplement
+			t.supplement = hookReply{}
+			if f.Owners[reply.Device] == t.owners[reply.Device] && l.liveController(f, reply.Device) {
+				return reply
+			}
+		}
 		return hookReply{}
 	case "PreToolUse":
-		if t == nil || t.stopping != "" {
+		if t == nil || t.backgroundUser != "" || t.stopping != "" {
 			return refuse
 		}
 		if f.NativeOnly {

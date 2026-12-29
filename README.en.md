@@ -79,9 +79,9 @@ The left image shows sample ChatGPT limits. The right image shows a custom provi
 
 ## Antigravity App and Gemini (source preview)
 
-Open **Antigravity** in the Windows control panel or **Antigravity App…** in the Mac control panel. Select the project and paired owner device, confirm access and enable ThreadKite under **Automations** in Antigravity App. Access is off by default, even for paired devices. You can also share a single conversation.
+Open **Antigravity** in the Windows control panel or **Antigravity App…** in the Mac control panel. Select a paired owner. The default scope follows all current and future shared Codex projects. You can also choose one project. Confirm access and enable ThreadKite under **Automations** in Antigravity App. Access is off by default, even for paired devices. You can also share a single conversation.
 
-The Web workspace and Android WebView can discover Gemini conversations as you open or resume them in a shared project. Browse earlier messages, choose a model for one turn, attach files or images, follow tool progress and receive completion alerts. Gemini reads uploaded files by path on the host. The workspace keeps drafts separate and checks receipts after a disconnect. With a separate permission you can start a conversation in the automation’s dedicated project without mounting your folder.
+When discovery follows Codex, the Web workspace and Android WebView automatically list existing Gemini main conversations in shared projects. You do not need to resume them on the desktop. Older conversations with only search data are read-only and may be incomplete. Browse earlier messages, choose a model for one turn, attach files or images, follow tool progress and receive completion alerts. Gemini reads uploaded files by path on the host. The workspace keeps drafts separate and checks receipts after a disconnect. Use the shared list to search, filter and pin conversations. Project hooks support follow-up queues, text supplements and stopping at an invocation boundary. A dedicated folder automation lets you start a conversation with that folder mounted.
 
 Opt into **per-call review** to inspect arguments and approve or deny a tool before it runs. You can also request a stop before the next model call or when the current call returns. **Main conversations started on the host also wait for review.** A working hook denies the call after about 50 seconds without an answer. Existing permissions stay unchanged. Use the desktop to respond to a native prompt that has already appeared or to interrupt generation immediately.
 
@@ -107,11 +107,20 @@ These desktop builds are previews. The Mac app is ad hoc signed and has no Apple
 
 ### Windows 10 and 11
 
-Install and sign in to Codex CLI under your regular Windows account.
+**Use `ThreadKite-Setup.exe` for Windows 10 or 11.** One installer selects x64 or ARM64, installs for the current user and adds a Start menu shortcut.
 
-**Desktop client (source preview).** The unified client is available in the source tree. The 0.9.0 downloads above contain the script-based host. The Android 0.6.1 development build adds native Antigravity approval and result notifications.
+1. Verify the source and SHA-256, open the installer and select **安装并打开** (Install and open). If prompted, allow WebView2 to download. Sign in to Codex. If the CLI is missing, open the official guide from the panel and choose **重新检测** (Check again) after installation.
+2. Choose **从 Codex 选择** (Select from Codex) or **添加文件夹** (Add folder). Only the primary project is available to authorized collaborators. Additional projects are owner-only.
+3. On the same LAN, select **一键启用并配对** (Enable and pair) and confirm the folders. Export the public certificate, verify its fingerprint and trust it on the phone before scanning. The panel shows the paired device name.
 
-**Download a preview build.** Sign in to GitHub and open [Actions](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml). Choose a successful run for a commit you trust in this repository. Download `release` under Artifacts and extract it. Find the ZIP ending in `windows-amd64.zip` (x64) or `windows-arm64.zip`, verify its matching `.sha256` file, then extract that ZIP. These temporary builds expire and do not carry an Authenticode signature.
+**Preview downloads.** The 0.9.0 release above still uses the CLI installer. Sign in to GitHub, choose a successful [Actions build](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml) containing the new setup from a commit you trust and extract `ThreadKite-Windows-Setup`. Use `ThreadKite-Setup.exe` and its `.sha256` file. Preview builds have no Authenticode signature.
+
+Reopen the panel via the tray or Start menu. Right-click the tray icon to pair another phone. Closing an unused code cancels the invitation. For remote access import a private station file for an existing relay under **连接与网络** (Network). See [operations](docs/operations.en.md) for host setup and [Antigravity](docs/antigravity.md) for Gemini sessions.
+
+<details>
+<summary>Portable app and source builds</summary>
+
+For portable use, extract the ZIP for your CPU to a stable directory and open `ThreadKite.exe`. The GUI includes the background host and mobile web app.
 
 **Build directly on Windows.** Install Go 1.26, Node.js 24 and Microsoft Edge WebView2 Runtime. Open a regular PowerShell window at the repository root. Run each command after the previous one succeeds.
 
@@ -123,19 +132,17 @@ go build -tags 'webui,desktop,production' -trimpath -ldflags '-s -w -H windowsgu
 Start-Process .\.local\ThreadKite.exe
 ```
 
-These commands build the desktop executable for your CPU. To build ZIP archives on macOS or Linux, run `npm --prefix web ci --ignore-scripts` and `make portable` at the repository root, then choose the Windows ZIP for your CPU in `.local/packages/`.
+On macOS or Linux, run `npm --prefix web ci --ignore-scripts`. Install NSIS 3.09 or later and run `make windows-setup` for `.local/windows/ThreadKite-Setup.exe` and its SHA-256 file. Use `make windows` for portable previews or `make portable` for full archives with legacy CLI tools.
 
-Extract the new x64 or ARM64 archive to a stable location and open `ThreadKite.exe`. The panel uses Microsoft Edge WebView2. Choose **从 Codex 选择** (Select from Codex) to review local projects from the Codex desktop index or **添加文件夹** (Add folder) for manual selection. Only owner devices see the folders beyond the primary project. Choose LAN or import a private station file and specify any allowed preview ports.
+</details>
 
-Select **保存并启动** (Save and start). If a previous installation exists, **接管并启动** (Take over and start) asks before disabling the old task. Keep the primary project, endpoint, port list, sharing mode and terminal permissions unchanged to retain pairing scope. Click **配对手机** (Pair phone). On a LAN, export the public certificate and verify its fingerprint first. Close the window to keep running in the tray. Exit to stop access. The **Antigravity** tab manages per-device permissions.
-
-Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Add an automatic project to the fixed list before granting Antigravity access in the Windows panel.
+Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
 
 **任务防休眠** (Prevent idle sleep) can be off, limited to AC power or enabled on battery as well. It applies while attached Codex tasks run or await approval. It does not override lid closure or manual sleep. During a relay outage, pairing pauses until the connection recovers.
 
 ![Windows project and pairing panel with sample data](docs/screens/windows-control.png)
 
-The **Codex 与终端** (Codex and terminal) tab has two independent options. Both default to off. Changing either option and saving requires fresh pairing, even if you return to an earlier setting. Reauthorize Antigravity for the new device if needed.
+The **Codex** tab has two independent options. Both default to off. Changing either option and saving requires fresh pairing, even if you return to an earlier setting. Reauthorize Antigravity for the new device if needed.
 
 - **连接 Codex 共享服务** (Connect to the shared Codex service). Save, then choose **打开共享 CLI** (Open shared CLI). The phone and computer can continue the same conversation, approve commands and interrupt the current turn. **打开共享桌面版** (Open shared desktop) is experimental and requires a compatible Microsoft Store build. Finish any work in independent windows and exit them yourself. Wait for **桌面版已连接** (Desktop connected). Existing independent tasks cannot be transferred while running.
 - **允许机主设备使用完整终端** (Allow full terminal access for owner devices). Requires ConPTY on Windows 10 version 1809 or later and Windows PowerShell. In the Web or Android workspace, open a project and choose **终端 → 启动本机终端** (Terminal → Start local terminal). The shell can access files outside the project with your Windows account permissions. Close it explicitly or let it expire after 10 minutes without input.
@@ -160,9 +167,9 @@ Run `.\install-windows.ps1 pair` for a new invitation or `.\install-windows.ps1 
 
 ### macOS
 
-Keep the extracted folder intact. Run `Install.command`, open ThreadKite from your user Applications folder and choose the projects to share. Select LAN or a configured relay, then enable pairing. The menu app can start at login and keep the computer awake during tasks.
+Keep the extracted folder intact. Run `Install.command`, open ThreadKite from your user Applications folder and choose the projects to share. Select LAN or a configured relay, then enable pairing. Click the menu bar icon to open the control panel. Right-click it for pairing, pause and connection diagnostics. Revoke individual devices under Device Management. General Settings includes login and sleep options.
 
-![Mac control panel with example projects, connection options and a pairing button](docs/screens/mac-control.png)
+![Mac control panel with example projects, sidebar navigation and a pairing button](docs/screens/mac-control.png)
 
 The official desktop integration uses an experimental shared interface. Check compatibility first. If an independent desktop process owns the thread, let the turn finish and save your work before following the prompt to reopen the shared desktop. See the [desktop integration guide in Chinese](docs/native.md).
 

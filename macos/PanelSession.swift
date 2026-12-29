@@ -12,11 +12,13 @@ struct MenuStatus: Codable, Equatable {
   var autoOpen: Bool
   var sharedLaunch: Bool
   var login: Bool
+  var launchMessage: String
+  var canStop: Bool
 }
 
 enum PanelEvent: Codable {
   case status(MenuStatus, refresh: Bool, show: Bool)
-  case pair, pause, desktop, sharedLaunch, contact, synced, close
+  case pair, pause, desktop, sharedLaunch, contact, synced, stopDaemon, close
   case apply(scope: Bool, login: Bool, autoOpen: Bool)
 }
 
@@ -125,7 +127,8 @@ extension MenuController {
       enabled: enabled, ready: ready && agent?.isRunning == true, syncIssue: syncIssue,
       message: state, autoOpen: defaults.bool(forKey: "autoOpen"),
       sharedLaunch: sharedLaunch,
-      login: (refresh ? nil : lastStatus?.login) ?? (SMAppService.mainApp.status == .enabled))
+      login: (refresh ? nil : lastStatus?.login) ?? (SMAppService.mainApp.status == .enabled),
+      launchMessage: launchStatus.rawValue, canStop: daemon?.isRunning == true && !guiRunning)
     guard refresh || show || status != lastStatus else { return }
     lastStatus = status
     windowPipe.send(.status(status, refresh: refresh, show: show))
@@ -138,6 +141,7 @@ extension MenuController {
     case .sharedLaunch: toggleSharedLaunch()
     case .contact: contact()
     case .synced: showSynced()
+    case .stopDaemon: stopDaemon()
     case .apply(let scope, let login, let autoOpen):
       if scope {
         guard let next = loadSettings(), next.valid else {
@@ -173,12 +177,16 @@ final class PanelSession: NSObject, NSApplicationDelegate {
     edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     edit.addItem(
       withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    edit.addItem(withTitle: "搜索项目", action: #selector(findProjects), keyEquivalent: "f").target = self
+    edit.addItem(withTitle: "通用设置", action: #selector(showSettings), keyEquivalent: ",").target = self
     NSApp.mainMenu = bar
     let pipe = PanelPipe(reader: .standardInput, writer: .standardOutput)
     owner.parentPipe = pipe
     pipe.onEnd = { NSApp.terminate(nil) }
     pipe.onEvent = { [weak self] event in self?.handle(event) }
   }
+  @objc private func findProjects() { owner.panel?.findProjects() }
+  @objc private func showSettings() { owner.panel?.showSettings() }
   private func handle(_ event: PanelEvent) {
     switch event {
     case .status(let status, let refresh, let show):

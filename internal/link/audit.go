@@ -17,7 +17,7 @@ type Entry struct {
 func (s *Store) record(device string, q Request, ok bool) {
 	op := q.Op
 	switch op {
-	case "antigravity.approve", "antigravity.deny", "antigravity.stop", "antigravity.start", "antigravity.send", "upload.begin", "upload.cancel", "channels.save", "channels.delete", "channels.test":
+	case "antigravity.steer", "antigravity.queue", "antigravity.approve", "antigravity.deny", "antigravity.stop", "antigravity.start", "antigravity.send", "upload.begin", "upload.cancel", "channels.save", "channels.delete", "channels.test":
 	case "file.download":
 		var part struct{ Offset int64 }
 		if json.Unmarshal(q.Body, &part) != nil || part.Offset != 0 {

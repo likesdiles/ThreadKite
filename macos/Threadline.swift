@@ -103,10 +103,11 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else {
       item.button?.title = "ThreadKite"
     }
-    item.button?.toolTip = "ThreadKite · 手机接续 Codex"
-    let menu = NSMenu()
-    menu.delegate = self
-    item.menu = menu
+    item.button?.target = self
+    item.button?.action = #selector(statusClick(_:))
+    item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    item.button?.setAccessibilityLabel("ThreadKite")
+    item.button?.toolTip = "点按打开 ThreadKite，右键显示快捷操作"
     defaults.register(defaults: ["enabled": true, "autoOpen": true])
     config = loadSettings()
     if config != nil {
@@ -151,45 +152,39 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if waitingForQuit || (enabled && sharedLaunch) { poll() }
   }
 
+  @objc private func statusClick(_ button: NSStatusBarButton) {
+    let event = NSApp.currentEvent
+    guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else {
+      configure()
+      return
+    }
+    let menu = NSMenu()
+    menuNeedsUpdate(menu)
+    button.highlight(true)
+    defer { button.highlight(false) }
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.height : 0), in: button)
+  }
+
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-    func add(_ name: String, _ action: Selector? = nil) {
+    func add(_ name: String, _ action: Selector? = nil, _ icon: String? = nil) {
       let entry = NSMenuItem(title: name, action: action, keyEquivalent: "")
       entry.target = self
+      if let icon { entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil) }
       menu.addItem(entry)
     }
-    add("打开 ThreadKite…", #selector(configure))
-    add(syncIssue ? "项目同步异常，请检查配置" : state)
-    if let cfg = config {
-      add(
-        "\(cfg.projects.count) 个固定项目"
-          + (cfg.ownerManifest == nil ? "" : "  ·  \(cfg.synced.count) 个自动同步")
-          + (cfg.relay ? "  ·  自托管" : "  ·  局域网"))
+    add("打开 ThreadKite…", #selector(configure), "macwindow")
+    if config != nil {
+      add(syncIssue ? "项目同步异常" : enabled ? state : "手机入口已暂停")
       menu.addItem(.separator())
-      if enabled { add("一键启用 Codex 共享…", #selector(openDesktop)) }
-      add("设置 Antigravity App…", #selector(configureGravity))
-      add(launchOption, #selector(toggleSharedLaunch))
-      if (enabled && sharedLaunch) || launchStatus == .cleanupFailed { add(launchStatus.rawValue) }
-      energyMenu(menu)
-      if ready && agent?.isRunning == true {
-        add("配对手机…", #selector(pair))
-        if !cfg.relay { add("显示局域网证书", #selector(certificate)) }
-        add("撤销全部已配对设备…", #selector(reset))
+      if ready && agent?.isRunning == true && enabled {
+        add("配对手机…", #selector(pair), "qrcode")
       }
-      add(enabled ? "暂停手机入口" : "恢复手机入口", #selector(toggle))
-      add(defaults.bool(forKey: "autoOpen") ? "✓ 启动时打开共享桌面" : "启动时打开共享桌面", #selector(autoOpen))
-      add("连接诊断…", #selector(diagnose))
-      if cfg.ownerManifest != nil { add("查看自动同步的项目…", #selector(showSynced)) }
-      add("设置通知联系人…", #selector(contact))
+      add(enabled ? "暂停手机入口" : "恢复手机入口", #selector(toggle), enabled ? "pause.circle" : "play.circle")
+      if enabled { add("一键启用 Codex 共享…", #selector(openDesktop), "terminal") }
+      add("连接诊断…", #selector(diagnose), "stethoscope")
     }
     menu.addItem(.separator())
-    let loginStatus = SMAppService.mainApp.status
-    add(
-      loginStatus == .enabled ? "关闭登录时启动" : loginStatus == .requiresApproval ? "允许登录启动…" : "登录时启动…",
-      #selector(login))
-    add("免服务器连接向导…", #selector(connectionGuide))
-    add("查看接入说明", #selector(manual))
-    if daemon?.isRunning == true && !guiRunning { add("停止本次启动的共享服务…", #selector(stopDaemon)) }
     add("退出 ThreadKite", #selector(quit))
   }
 
@@ -214,6 +209,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
       do {
         try Profile.save([LocalProject](), to: URL(fileURLWithPath: manifest))
         next.ownerManifest = nil
+        next.syncStartedAt = nil
         next.excluded = nil
         try Profile.save(next, to: Profile.file)
         config = next
@@ -511,10 +507,6 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     }
   }
-  @objc func autoOpen() {
-    defaults.set(!defaults.bool(forKey: "autoOpen"), forKey: "autoOpen")
-    publish(refresh: true)
-  }
   @objc func openDesktop() {
     if let parentPipe {
       parentPipe.send(.desktop)
@@ -550,6 +542,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = self.ask("入口尚未就绪", "请确认网络、授权目录和站点凭据，稍后再试。")
         return
       }
+      defer { self.panel?.reloadDetails() }
       let image = NSImageView(frame: NSRect(origin: .zero, size: qr.size))
       image.image = qr
       let hint = cfg.relay ? "请用手机浏览器打开自己的站点。" : "连接同一 Wi-Fi。首次使用请先点「显示证书」，在手机上安装并信任后再扫码。"
@@ -584,7 +577,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard let cfg = config, ask("撤销全部设备？", "包含未使用的邀请，已配对手机将需要重新扫码。", ["取消", "撤销全部"]) == 1 else {
       return
     }
-    read(cfg.command("reset")) { ok, _ in _ = self.ask(ok ? "已撤销" : "撤销未确认", "请核对设备状态。") }
+    read(cfg.command("reset")) { ok, _ in
+      self.panel?.reloadDetails()
+      _ = self.ask(ok ? "已撤销" : "撤销未确认", "请核对设备状态。")
+    }
   }
   @objc func diagnose() {
     guard let cfg = config else { return }
@@ -592,7 +588,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let status = cfg.ownerManifest == nil ? "自动同步未开启" : "新增项目仅对机主开放"
       _ = self.ask(
         ok ? (text.contains("独立窗口占用") ? "部分会话仅可查看" : "共享服务可用") : "请检查连接",
-        text + "\n\(cfg.projects.count) 个固定项目 · \(status)\n\(self.launchStatus.rawValue)\n任务期间防止自动睡眠 · \(EnergyPolicy.current.title)\n已打开的独立窗口需要在任务结束后完全退出并重开。")
+        text + "\n\(cfg.projects.count) 个固定项目 · \(status)\n\(self.lastStatus?.launchMessage ?? self.launchStatus.rawValue)\n任务期间防止自动睡眠 · \(EnergyPolicy.current.title)\n已打开的独立窗口需要在任务结束后完全退出并重开。")
     }
   }
   @objc func login() {
@@ -610,6 +606,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   @objc func manual() { NSWorkspace.shared.open(base.appendingPathComponent("native.md")) }
   @objc func stopDaemon() {
+    if let parentPipe { parentPipe.send(.stopDaemon); return }
     guard !guiRunning, let p = daemon, p.isRunning,
       ask("停止共享服务？", "其他正在使用它的客户端也会断开。请确认所有任务已经结束。", ["取消", "确认已结束并停止"]) == 1, !guiRunning
     else { return }

@@ -85,10 +85,6 @@ extension MenuController {
     return defaults.bool(forKey: SharedLaunch.preference)
   }
 
-  var launchOption: String {
-    sharedLaunch ? "✓ 重开 Codex 时自动连接" : "重开 Codex 时自动连接…"
-  }
-
   @objc func toggleSharedLaunch() {
     if let parentPipe { parentPipe.send(.sharedLaunch); return }
     if !sharedLaunch && ask(

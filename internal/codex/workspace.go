@@ -258,70 +258,56 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 	} else {
 		args["cwd"] = w.Root
 	}
+	projectFor := func(t threadRow) *Workspace {
+		project := w
+		if catalog != nil {
+			project = byRoot[Root(t.Cwd)]
+		}
+		if project == nil || !project.allowed(t.ID, t.Cwd) {
+			return nil
+		}
+		return project
+	}
+	rows, err := threadRows(ctx, w.Client.Call, args, projectFor)
+	if err != nil {
+		return nil, err
+	}
 	out := []Summary{}
-	seen := make(map[string]bool)
-	for {
-		raw, err := w.Client.Call(ctx, "thread/list", args)
-		if err != nil {
-			return nil, err
+	for _, t := range rows {
+		project := projectFor(t)
+		if project == nil {
+			continue
 		}
-		var res struct {
-			NextCursor *string
-			Data       []struct {
-				Summary
-				Cwd, Preview string
-			}
+		t.ProjectID = catalog[project]
+		t.Outcome = ""
+		t.Pending, t.Questions, t.Joined = 0, 0, false
+		if project.Lab && t.ID == project.Initial {
+			t.Name = "验证会话接续"
 		}
-		if err = json.Unmarshal(raw, &res); err != nil {
-			return nil, err
+		if t.Name == "" {
+			t.Name = string([]rune(t.Preview)[:min(len([]rune(t.Preview)), 60)])
 		}
-		for _, t := range res.Data {
-			project := w
-			if catalog != nil {
-				project = byRoot[Root(t.Cwd)]
-			}
-			if project == nil || seen[t.ID] || !project.allowed(t.ID, t.Cwd) {
-				continue
-			}
-			seen[t.ID] = true
-			t.ProjectID = catalog[project]
-			t.Outcome = ""
-			t.Pending, t.Questions, t.Joined = 0, 0, false
-			if project.Lab && t.ID == project.Initial {
-				t.Name = "验证会话接续"
-			}
-			if t.Name == "" {
-				t.Name = string([]rune(t.Preview)[:min(len([]rune(t.Preview)), 60)])
-			}
-			t.Name = attachmentTitle(t.Name)
-			if t.Name == "" {
-				t.Name = "新会话"
-			}
-			project.mu.Lock()
-			s := project.sessions[t.ID]
-			project.mu.Unlock()
-			if s != nil {
-				s.mu.Lock()
-				t.Joined = s.writable
-				t.Outcome = s.lastOutcome
-				if t.Joined {
-					t.Pending = len(s.approvals) + len(s.desktop)
-					if len(s.async.pending) > 0 {
-						t.Pending++
-						t.Questions = len(s.async.pending)
-					}
+		t.Name = attachmentTitle(t.Name)
+		if t.Name == "" {
+			t.Name = "新会话"
+		}
+		project.mu.Lock()
+		s := project.sessions[t.ID]
+		project.mu.Unlock()
+		if s != nil {
+			s.mu.Lock()
+			t.Joined = s.writable
+			t.Outcome = s.lastOutcome
+			if t.Joined {
+				t.Pending = len(s.approvals) + len(s.desktop)
+				if len(s.async.pending) > 0 {
+					t.Pending++
+					t.Questions = len(s.async.pending)
 				}
-				s.mu.Unlock()
 			}
-			out = append(out, t.Summary)
+			s.mu.Unlock()
 		}
-		if res.NextCursor == nil || *res.NextCursor == "" {
-			break
-		}
-		if args["cursor"] == *res.NextCursor {
-			return nil, ErrStale
-		}
-		args["cursor"] = *res.NextCursor
+		out = append(out, t.Summary)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Updated == out[j].Updated {
@@ -332,6 +318,64 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 	w.Client.externalStatus(ctx, out)
 	return out, nil
 }
+
+type threadRow struct {
+	Summary
+	Cwd, Preview string
+}
+
+// A moved conversation can still appear under its original rollout cwd.
+// Prefer the current index, then recover unindexed history only when a
+// metadata read confirms that the device can still open it.
+func threadRows(ctx context.Context, call func(context.Context, string, M) (json.RawMessage, error), args M, projectFor func(threadRow) *Workspace) ([]threadRow, error) {
+	var rows []threadRow
+	seen := make(map[string]bool)
+	_, single := args["includedThreadIds"]
+	for _, indexed := range []bool{true, false} {
+		delete(args, "cursor")
+		args["useStateDbOnly"] = indexed
+		for {
+			raw, err := call(ctx, "thread/list", args)
+			if err != nil {
+				return nil, err
+			}
+			var res struct {
+				NextCursor string
+				Data       []threadRow
+			}
+			if err = json.Unmarshal(raw, &res); err != nil {
+				return nil, err
+			}
+			for _, t := range res.Data {
+				if seen[t.ID] || projectFor(t) == nil {
+					continue
+				}
+				seen[t.ID] = true
+				if !indexed {
+					raw, err := call(ctx, "thread/read", M{"threadId": t.ID, "includeTurns": false})
+					var current struct{ Thread threadRow }
+					if err != nil || json.Unmarshal(raw, &current) != nil || current.Thread.ID != t.ID || projectFor(current.Thread) == nil {
+						continue
+					}
+					t = current.Thread
+				}
+				rows = append(rows, t)
+			}
+			if res.NextCursor == "" {
+				break
+			}
+			if args["cursor"] == res.NextCursor {
+				return nil, ErrStale
+			}
+			args["cursor"] = res.NextCursor
+		}
+		if single {
+			break
+		}
+	}
+	return rows, ctx.Err()
+}
+
 func (w *Workspace) Models(ctx context.Context, thread string) ([]Model, error) {
 	args := M{}
 	// Existing threads may retain a different provider after switching

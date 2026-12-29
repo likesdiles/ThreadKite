@@ -220,6 +220,9 @@ i.off {
 }
 main,
 .inbox {
+  /* Keep absolutely positioned live regions inside their scrollport.
+     Otherwise a hidden status after a long reply extends the document. */
+  position: relative;
   overflow: auto;
   flex: 1;
   min-height: 0;
@@ -318,10 +321,12 @@ article pre {
   margin: 0 0 10px;
 }
 footer {
+  position: relative;
   padding: 6px max(14px, calc(var(--pad) - 4px)) max(16px, env(safe-area-inset-bottom));
   flex: none;
   max-height: 72dvh;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .approval,
 form {
@@ -624,7 +629,7 @@ form:focus-within {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.bar .composer-trigger {
+.bar > .composer-trigger {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 15px;
   font-weight: 600;
@@ -633,7 +638,7 @@ form:focus-within {
   min-height: 44px;
   padding-inline: 6px;
 }
-.bar .composer-trigger:enabled:hover {
+.bar > .composer-trigger:enabled:hover {
   color: var(--link);
 }
 .source svg {
@@ -1607,8 +1612,88 @@ textarea::placeholder {
   text-overflow: ellipsis;
   min-width: 0;
 }
-.bar .source .fast-tag,
 .bar .source .fast-icon {
   color: var(--link);
   flex: none;
+  fill: currentColor;
+  width: 15px;
+  height: 15px;
+}
+.policy-control {
+  display: contents;
+}
+.policy-control > svg,
+.bar > button .tool-label {
+  display: none;
+}
+.input-tools button {
+  width: 100%;
+  min-height: 50px;
+  justify-content: flex-start;
+  gap: 14px;
+  padding-inline: 6px;
+}
+.input-tools .trigger-mark {
+  width: 20px;
+  font: 600 17px ui-monospace, monospace;
+}
+.input-tools .tool-label {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+@media (max-width: 600px) {
+  .conversation .bar > button:not(.queue-button, .steer, .source) {
+    min-width: 44px;
+    padding-inline: 0;
+  }
+  .conversation .bar .source {
+    min-width: 0;
+    margin: 0 2px 0 auto;
+    padding-inline: 4px;
+    max-width: none;
+    gap: 4px;
+  }
+  .conversation .bar .source ~ .send {
+    margin-left: 4px;
+  }
+  .policy-control {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    height: 44px;
+    color: var(--sub);
+    border-radius: 50%;
+  }
+  .policy-control > svg {
+    display: block;
+  }
+  .policy-control.changed {
+    background: var(--wash);
+    color: var(--link);
+  }
+  .policy-control.disabled {
+    opacity: 0.46;
+  }
+  .policy-control:focus-within {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  }
+  .policy-control .policy-select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    padding: 0;
+    opacity: 0;
+  }
+}
+@media (max-width: 359px) {
+  .conversation .bar .source {
+    padding-inline: 0;
+  }
+  .bar .source .model-chevron {
+    display: none;
+  }
 }

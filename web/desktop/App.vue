@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, nextTick } from 'vue'
+import { computed, ref, onMounted, nextTick, watch } from 'vue'
 import {
   QrCode,
   Pause,
@@ -13,20 +13,31 @@ import {
   Smartphone,
   Stethoscope,
   LogOut,
-  Check,
   ArrowUp,
   FileUp,
   Download,
   Wifi,
   Terminal,
-  ChevronRight,
+  Settings as Gear,
+  Sparkles,
+  Copy,
+  Network,
 } from '@lucide/vue'
 import { native, type Pairing, type Rule, type Settings, type State } from './native'
 
 const logo = '/icon-192.png'
-const tabs = ['共享项目', 'Antigravity', '配对设备', 'Codex 与终端']
+const tabs: { id: Page; label: string; icon: typeof Folder; group?: string }[] = [
+  { id: 'projects', label: '共享项目', icon: Folder, group: '工作台' },
+  { id: 'devices', label: '设备管理', icon: Smartphone },
+  { id: 'network', label: '连接与网络', icon: Network },
+  { id: 'codex', label: 'Codex', icon: Terminal, group: '桌面接入' },
+  { id: 'gravity', label: 'Antigravity', icon: Sparkles },
+  { id: 'settings', label: '通用设置', icon: Gear },
+]
+type Page = 'projects' | 'devices' | 'network' | 'codex' | 'gravity' | 'settings'
+
 const modes = [
-  ['read', '仅查看对话', '查看项目里打开或继续的主会话及以往消息。'],
+  ['read', '仅查看对话', '查看项目主会话及以往消息。'],
   ['send', '查看与发送', '可用电脑账号发送消息、选择模型和添加附件。'],
   ['create', '仅新建独立对话', '在自动化专用项目中创建和接续对话，不挂载该文件夹。'],
   ['all', '发送与新建独立对话', '包含发送、附件及独立对话，不授予工具审批权限。'],
@@ -45,13 +56,22 @@ const draft = ref<Settings>({
   Network: 'lan',
   SiteFile: '',
 })
-const tab = ref(0)
+const tab = ref<Page>('projects')
+const projectFilter = ref('全部')
+const searchInput = ref<HTMLInputElement>()
+const submit = ref<HTMLButtonElement>()
+const awaitingPair = ref(false)
+const online = computed(() => !!state.value?.Running && !state.value.RelayPending)
+const synced = computed(() => {
+  const fixed = new Set(draft.value.Folders.map((path) => path.toLowerCase()))
+  return (state.value?.Synced ?? []).filter((path) => !fixed.has(path.toLowerCase()))
+})
 const search = ref('')
 const busy = ref(false)
 const issue = ref('')
 const notice = ref('')
 const mode = ref('read')
-const root = ref('')
+const root = ref('*')
 const device = ref('')
 const dialog = ref<HTMLDialogElement>()
 const confirm = ref<{ title: string; detail: string; action: string; run: () => Promise<void> }>()
@@ -59,11 +79,22 @@ const choices = ref<string[]>()
 const checked = ref<string[]>([])
 const pair = ref<Pairing>()
 const pairError = ref('')
+const secondsLeft = ref(300)
 let timer: number | undefined
 let generation = 0
-const folders = computed(() =>
-  draft.value.Folders.filter((p) => p.toLowerCase().includes(search.value.trim().toLowerCase())),
-)
+let hideCount = 0
+let resetPending = false
+const folders = computed(() => {
+  const fixed = draft.value.Folders.map((path) => ({ path, auto: false }))
+  const extra = synced.value.map((path) => ({ path, auto: true }))
+  const rows =
+    projectFilter.value === '固定'
+      ? fixed
+      : projectFilter.value === '自动同步'
+        ? extra
+        : [...fixed, ...extra]
+  return rows.filter(({ path }) => path.toLowerCase().includes(search.value.trim().toLowerCase()))
+})
 const owners = computed(() => state.value?.Devices.filter((d) => d.role === 'owner') || [])
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(state.value?.Settings))
 const legacy = computed(() => state.value?.Configured && !state.value?.Managed)
@@ -98,41 +129,103 @@ const activeRule = computed(() =>
 function resetDraft(s: State) {
   draft.value = { ...s.Settings, Folders: s.Settings.Folders.slice() }
 }
-async function refresh(reset = false) {
+async function refresh() {
   const n = ++generation
   try {
     const s = await api().State()
     if (n !== generation) return
-    if (reset || !state.value) resetDraft(s)
+    if (resetPending || !state.value) resetDraft(s)
+    resetPending = false
     state.value = s
-    if (!s.Settings.Folders.includes(root.value)) root.value = s.Settings.Folders[0] || ''
+    if (!s.Settings.Folders.includes(root.value)) root.value = '*'
     if (!owners.value.some((d) => d.id === device.value)) device.value = owners.value[0]?.id || ''
-    if ((!s.Running || s.RelayPending) && pair.value) dismiss()
+    if (pair.value) {
+      const paired = s.Devices.find((d) => d.id === pair.value?.ID)
+      if (paired) {
+        pair.value = undefined
+        dismiss()
+        notice.value = '已配对设备 · ' + paired.name
+      } else if (!s.Running || s.RelayPending) dismiss()
+    }
   } catch (e) {
     if (n === generation) issue.value = String(e)
   }
 }
+function diagnose() {
+  select('network')
+  void task(async () => {
+    notice.value = await api().Diagnose()
+  })
+}
+function toggle(enabled: boolean) {
+  awaitingPair.value = false
+  void task(() => api().Enable(enabled))
+}
+function copyAddress() {
+  const url = state.value?.Address
+  if (url)
+    void task(async () => {
+      await navigator.clipboard.writeText(url)
+      notice.value = '已复制手机入口地址。'
+    })
+}
+function tray(action: () => void) {
+  if (!busy.value && !dialog.value?.open) action()
+}
 onMounted(() => {
-  void refresh(true)
+  void refresh()
   native.runtime?.EventsOn('desktop:changed', () => void refresh())
-  native.runtime?.EventsOn('desktop:gravity', () => select(1))
+  native.runtime?.EventsOn('desktop:codex', () => tray(() => select('codex')))
+  native.runtime?.EventsOn('desktop:pair', () => tray(startPair))
+  native.runtime?.EventsOn('desktop:diagnose', () => tray(diagnose))
+  native.runtime?.EventsOn('desktop:pause', () => tray(() => toggle(false)))
+  native.runtime?.EventsOn('desktop:resume', () => tray(() => toggle(true)))
+  function onHide() {
+    hideCount++
+    awaitingPair.value = false
+    if (pair.value) dismiss()
+  }
+  native.runtime?.EventsOn('desktop:hidden', onHide)
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && pair.value) dismiss()
+    if (document.hidden) onHide()
+  })
+  document.addEventListener('keydown', (event) => {
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.isComposing || dialog.value?.open)
+      return
+    const key = event.key.toLowerCase()
+    if (!['f', 's', ','].includes(key)) return
+    event.preventDefault()
+    if (busy.value) return
+    if (key === 's') submit.value?.click()
+    if (key === ',') select('settings')
+    if (key === 'f') {
+      select('projects')
+      void nextTick(() => searchInput.value?.select())
+    }
   })
 })
-function select(i: number) {
-  tab.value = i
+watch([online, busy, awaitingPair, issue, state], () => {
+  if (!awaitingPair.value || busy.value) return
+  if (document.hidden || issue.value || state.value?.Problem || dialog.value?.open) {
+    awaitingPair.value = false
+  } else if (online.value) {
+    awaitingPair.value = false
+    startPair()
+  }
+})
+function select(page: Page) {
+  tab.value = page
   issue.value = ''
   notice.value = ''
-  if (i !== 0) void refresh()
+  void refresh()
 }
-async function task(run: () => Promise<void>, reset = false) {
+async function task(run: () => Promise<void>) {
   if (busy.value) return
   issue.value = notice.value = ''
   busy.value = true
   try {
     await run()
-    await refresh(reset)
+    await refresh()
   } catch (e) {
     issue.value = String(e)
   } finally {
@@ -140,7 +233,8 @@ async function task(run: () => Promise<void>, reset = false) {
   }
 }
 function dismiss() {
-  clearTimeout(timer)
+  clearInterval(timer)
+  if (pair.value) cancelInvite(pair.value.ID)
   dialog.value?.close()
   choices.value = undefined
   checked.value = []
@@ -161,6 +255,7 @@ async function accept() {
 function save() {
   const s = { ...draft.value, Folders: [...draft.value.Folders] }
   const migrate = !!legacy.value
+  const first = !state.value?.Configured
   let detail = s.Folders.join('\n') + '\n\n主项目可供已授权的协作者访问，其他项目仅机主可见。'
   if (s.Shared) detail += '\n将连接或启动 Codex 官方本地共享服务。独立窗口中的任务不会迁移。'
   if (s.Terminal)
@@ -173,13 +268,17 @@ function save() {
     detail += '\n保存会重启手机入口并结束已有终端。主项目、站点或预览端口变更时需要重新配对。'
   if (s.Sync)
     detail +=
-      '\n启用后，Codex 桌面版新增的本地项目会自动共享给机主。已有的未选项目保持私密。Antigravity 仍需另行授权。'
+      '\n启用后，Codex 桌面版新增的本地项目会自动共享给机主。已有的未选项目保持私密。已开启跟随 Codex 的机主设备也将获得对应的 Antigravity 权限。'
   if (s.Energy === 'always') detail += '\nCodex 任务期间使用电池也会阻止自动睡眠，可能增加耗电。'
   if (migrate) detail += '\n将停止并禁用本账号旧版 ThreadKite 计划任务，保留配对数据库。'
   void ask(migrate ? '接管旧版配置？' : '确认共享范围', detail, '确认并启动', async () => {
+    awaitingPair.value = false
+    const before = hideCount
     await api().Save(s, migrate)
-    await refresh(true)
+    resetPending = true
+    awaitingPair.value = first && before === hideCount && !document.hidden
     search.value = ''
+    projectFilter.value = '全部'
   })
 }
 function openCodex(mode: 'cli' | 'desktop') {
@@ -201,6 +300,7 @@ function discover() {
   })
 }
 function addChecked() {
+  projectFilter.value = '全部'
   draft.value.Folders.push(...checked.value)
   search.value = ''
   dismiss()
@@ -211,9 +311,13 @@ function add() {
     if (!path) return
     if (draft.value.Folders.some((p) => p.toLowerCase() === path.toLowerCase()))
       throw Error('已添加该文件夹。')
-    draft.value.Folders.push(path)
-    search.value = ''
+    pinFolder(path)
   })
+}
+function pinFolder(path: string) {
+  projectFilter.value = '全部'
+  draft.value.Folders.push(path)
+  search.value = ''
 }
 function main(path: string) {
   draft.value.Folders = [path, ...draft.value.Folders.filter((p) => p !== path)]
@@ -236,16 +340,32 @@ async function changeLogin(event: Event) {
   await task(() => api().Login(enabled))
   box.checked = !!state.value?.Login
 }
-function finishPair() {
-  dismiss()
-  void refresh()
+function cancelInvite(id: string) {
+  void api()
+    .CancelPair(id)
+    .catch(() => {
+      issue.value = '无法确认二维码已失效。请勿转发，五分钟内留意设备列表。'
+    })
 }
 function startPair() {
+  awaitingPair.value = false
   void task(async () => {
-    pair.value = await api().Pair()
+    const before = hideCount
+    const invite = await api().Pair()
+    if (document.hidden || before !== hideCount) return cancelInvite(invite.ID)
+    pair.value = invite
+    const expires = Date.now() + 300000
+    secondsLeft.value = 300
     await nextTick()
+    if (pair.value?.ID !== invite.ID) return
     dialog.value?.showModal()
-    timer = window.setTimeout(dismiss, 300000)
+    timer = window.setInterval(() => {
+      secondsLeft.value = Math.max(0, Math.ceil((expires - Date.now()) / 1000))
+      if (!secondsLeft.value) {
+        dismiss()
+        notice.value = '二维码已过期，请重新点击「配对手机」。'
+      }
+    }, 1000)
   })
 }
 async function exportCert() {
@@ -263,27 +383,39 @@ function authorize() {
   const d = device.value,
     p = root.value,
     m = mode.value
-  let info = p + '\n设备  ' + d + '\n\n' + explain.value
+  const scope = p === '*' ? '全部共享项目 · 跟随 Codex' : p
+  let info = scope + '\n设备  ' + d + '\n\n' + explain.value
+  if (p === '*') info += '\n包括现在和今后共享的所有项目，单独设置优先。移出共享清单后自动失效。'
+  if (m !== 'create') info += '\n自动补齐缺失的 .agents/hooks.json，跳过有冲突的项目。'
+  if (m !== 'create' && m !== 'off')
+    info += p === '*' ? '\n自动同步已有主会话及历史消息。' : '\n仅登记以后打开或继续的项目主会话。'
   if (reviewing.value)
     info +=
       '\n包括电脑发起的项目主会话。设备能查看可能含敏感信息的完整工具参数，正常等待约 50 秒后无人应答会拒绝本次调用。停止在模型调用前后生效。'
-  if (activeRule.value && activeRule.value.Mode !== m)
-    info += '\n更换模式会重建会话列表，需在电脑重新打开项目对话。'
+  if (activeRule.value && activeRule.value.Mode !== m) info += '\n更换模式会重建会话列表。'
   void ask('确认 Antigravity 权限', info, '确认授权', async () => {
     notice.value = await api().Gravity(p, d, m)
   })
 }
 function revoke(r: Rule) {
   void ask(
-    '撤销项目授权？',
-    r.Root + '\n设备  ' + r.Device + '\n只撤销该条项目规则。保留手动指定的单会话和项目 Hooks。',
-    '撤销授权',
+    r.Mode === 'off' ? '取消排除？' : '撤销项目授权？',
+    (r.Root === '*' ? '全部共享项目' : r.Root) +
+      '\n设备  ' +
+      r.Device +
+      (r.Mode === 'off'
+        ? '\n该项目可再次跟随 Codex 自动授权。'
+        : r.Root === '*'
+          ? '\n停止自动授权。单独设置的项目和会话不变。'
+          : '\n撤销项目规则。已开启自动授权时会排除此项目。单会话和项目 Hooks 保留。'),
+    r.Mode === 'off' ? '取消排除' : '撤销授权',
     async () => {
-      notice.value = await api().Gravity(r.Root, r.Device, 'off')
+      notice.value = await api().Gravity(r.Root, r.Device, r.Mode === 'off' ? 'follow' : 'off')
     },
   )
 }
 function ruleMode(m: string) {
+  if (m === 'off') return '已排除'
   return modes.find((a) => a[0] === m)?.[1] || m
 }
 function unpair(id: string, name: string) {
@@ -299,42 +431,14 @@ function unpair(id: string, name: string) {
   <div class="layout">
     <aside>
       <div class="brand"><img :src="logo" alt="" />ThreadKite</div>
-      <svg class="devices" viewBox="0 0 205 146" fill="none" aria-hidden="true">
-        <circle cx="98" cy="72" r="68" fill="#e4e7fc" />
-        <g stroke="#28304a" stroke-width="3.5" stroke-linejoin="round">
-          <rect x="15" y="24" width="145" height="93" rx="9" fill="white" />
-          <rect x="22" y="31" width="131" height="77" rx="4" stroke="none" fill="#f0f2ff" />
-          <path d="M5 117h165l-5 7H10Z" fill="white" />
-          <path d="M65 117h39" stroke-linecap="round" />
-          <rect x="135" y="45" width="55" height="91" rx="10" fill="white" />
-          <path d="M155 52h15m-16 77h17" stroke-linecap="round" />
-        </g>
-        <g stroke="#4944dc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="43" y="46" width="51" height="42" rx="6" />
-          <path d="m53 57 8 7-8 7m12 0h12" />
-          <path d="M103 70h23" stroke-dasharray="2 7" />
-        </g>
-        <circle
-          cx="162"
-          cy="90"
-          r="15"
-          :fill="state?.Running && !state.RelayPending ? '#15845f' : '#534deb'"
-        />
-        <path
-          v-if="state?.Running && !state.RelayPending"
-          d="m155 90 5 5 9-10"
-          stroke="white"
-          stroke-linejoin="round"
-          stroke-linecap="round"
-          stroke-width="3"
-        />
-        <g v-else transform="translate(152,80)" color="white"><Wifi :size="20" /></g>
-      </svg>
       <div class="identity">
-        <strong role="status">{{ title }}</strong>
+        <strong role="status" :class="{ online }">{{ title }}</strong>
         <span>{{ state?.Address?.replace('https://', '') || 'Windows · 本机主机' }}</span>
       </div>
-      <div class="left-actions">
+      <p v-if="state && !state.Configured" class="intro">
+        选择要共享的项目，确认后用手机扫码配对。
+      </p>
+      <div v-else-if="state?.Managed" class="left-actions">
         <button
           class="primary"
           :disabled="!state?.Running || state.RelayPending || busy"
@@ -344,57 +448,29 @@ function unpair(id: string, name: string) {
         </button>
         <button
           :disabled="!state?.Managed || busy"
-          @click="task(() => api().Enable(!state?.Running && !state?.Starting))"
+          @click="toggle(!state?.Running && !state?.Starting)"
         >
           <template v-if="state?.Running || state?.Starting"><Pause />暂停手机入口</template
           ><template v-else><Play />启动手机入口</template>
         </button>
       </div>
-      <div class="minor">
-        <label
-          ><input
-            type="checkbox"
-            :disabled="!state?.Managed || busy"
-            :checked="state?.Login"
-            @change="changeLogin"
-          />登录 Windows 后启动</label
-        >
-        <button
-          :disabled="!state?.Configured || busy"
-          @click="
-            task(async () => {
-              notice = await api().Diagnose()
-            })
-          "
-        >
-          <Stethoscope />连接诊断
-        </button>
-        <button
-          @click="
-            ask(
-              '退出 ThreadKite？',
-              '退出将停止手机入口和终端，并断开经本程序连接的桌面版。关闭窗口可保留托盘运行。',
-              '退出',
-              () => api().Exit(),
-            )
-          "
-        >
-          <LogOut />退出客户端
-        </button>
-      </div>
+      <nav aria-label="客户端设置">
+        <template v-for="t in tabs" :key="t.id">
+          <small v-if="t.group">{{ t.group }}</small>
+          <button
+            :class="t.id"
+            :aria-current="tab === t.id ? 'page' : undefined"
+            @click="select(t.id)"
+          >
+            <component :is="t.icon" />{{ t.label }}
+          </button>
+        </template>
+      </nav>
     </aside>
     <main>
-      <nav aria-label="客户端设置">
+      <div class="body" :key="tab">
         <button
-          v-for="(t, i) in tabs"
-          :key="t"
-          :aria-current="tab === i ? 'page' : undefined"
-          @click="select(i)"
-        >
-          {{ t }}
-        </button>
-        <button
-          class="refresh"
+          class="refresh sub"
           title="刷新状态"
           aria-label="刷新状态"
           :disabled="busy"
@@ -402,8 +478,7 @@ function unpair(id: string, name: string) {
         >
           <RefreshCw />
         </button>
-      </nav>
-      <div class="body">
+
         <div v-if="issue || state?.Problem" class="alert" role="alert">
           {{ issue || state?.Problem }}
         </div>
@@ -412,12 +487,19 @@ function unpair(id: string, name: string) {
         </div>
         <div v-if="notice" class="notice" role="status">{{ notice }}</div>
         <div v-if="state && !state.Codex" class="alert">
-          未找到 Codex CLI。请先安装并登录，再重新打开客户端。
+          未找到可用的 Codex CLI。请在当前 Windows 账号下安装并登录
+          Codex。若安装后仍未识别，请从托盘退出并重新打开 ThreadKite。
+          <div class="launch setup-actions">
+            <button :disabled="busy" @click="api().OpenCodexGuide()">查看官方安装指南</button>
+            <button :disabled="busy" @click="task(() => api().RetryCodex())">
+              <RefreshCw />重新检测
+            </button>
+          </div>
         </div>
-        <section v-if="state && tab === 0" class="projects">
+        <section v-if="state && tab === 'projects'" class="projects">
           <header class="project-heading">
-            <h1>共享项目</h1>
-            <span>{{ draft.Folders.length }} / 256</span>
+            <h1 id="projects">共享项目</h1>
+            <span>固定 {{ draft.Folders.length }} · 自动同步 {{ synced.length }}</span>
             <button :disabled="busy || draft.Folders.length >= 256" @click="discover">
               从 Codex 选择
             </button>
@@ -425,31 +507,57 @@ function unpair(id: string, name: string) {
               <FolderPlus />添加文件夹
             </button>
           </header>
-          <label class="search"
-            ><Search /><input
-              v-model="search"
-              type="search"
-              aria-label="搜索项目"
-              placeholder="搜索项目名称或路径"
-          /></label>
+          <div class="filters">
+            <div class="segments" role="group" aria-label="项目范围">
+              <button
+                v-for="item in ['全部', '固定', '自动同步']"
+                :key="item"
+                :aria-pressed="projectFilter === item"
+                @click="projectFilter = item"
+              >
+                {{ item }}
+              </button>
+            </div>
+            <label class="search"
+              ><Search /><input
+                ref="searchInput"
+                v-model="search"
+                type="search"
+                aria-label="搜索项目"
+                placeholder="搜索项目名称或路径"
+            /></label>
+          </div>
           <div class="list folders">
-            <div v-for="path in folders" :key="path" class="row">
+            <div v-for="{ path, auto } in folders" :key="path" class="row">
               <Folder class="folder" />
               <div class="path" :title="path">
                 <b>{{ pretty(path) }}</b><small>{{ path }}</small>
               </div>
-              <small v-if="path === draft.Folders[0]" class="tag">主项目</small>
+              <template v-if="auto">
+                <small class="tag">自动同步 · 仅机主</small>
+                <button
+                  :disabled="busy || draft.Folders.length >= 256"
+                  :aria-label="'固定 ' + path"
+                  @click="pinFolder(path)"
+                >
+                  固定
+                </button>
+              </template>
+              <small v-else-if="path === draft.Folders[0]" class="tag">主项目</small>
               <button
                 v-else
                 class="sub"
                 :title="'设为主项目 ' + path"
                 :aria-label="'设为主项目 ' + path"
+                :disabled="busy"
                 @click="main(path)"
               >
                 <ArrowUp />
               </button>
               <button
                 class="sub"
+                v-if="!auto"
+                :disabled="busy"
                 :aria-label="'移除 ' + path"
                 title="移除项目"
                 @click="remove(path)"
@@ -458,28 +566,37 @@ function unpair(id: string, name: string) {
               </button>
             </div>
             <div v-if="!folders.length" class="empty">
-              {{ draft.Folders.length ? '没有匹配的项目' : '添加一个本地项目，即可开始配置。' }}
+              {{
+                search
+                  ? '没有匹配的项目'
+                  : projectFilter === '自动同步'
+                    ? '暂无自动同步项目'
+                    : '从 Codex 选择项目，或添加一个本地文件夹。'
+              }}
             </div>
           </div>
-          <p>主项目沿用原有配对范围，新增目录仅机主设备可见。</p>
+          <p>只有主项目可供已授权的协作者访问，其他项目仅机主可见。</p>
           <label class="autosync"
-            ><input type="checkbox" v-model="draft.Sync" />自动同步 Codex
+            ><input type="checkbox" v-model="draft.Sync" :disabled="busy" />自动同步 Codex
             此后新增的本地项目（仅机主）</label
           >
           <p class="alert" v-if="state.SyncIssue">
             项目列表读取失败，已暂停自动共享。手动添加的目录仍可使用。
           </p>
-          <details v-if="state.Synced?.length">
-            <summary>已自动共享 {{ state.Synced.length }} 个项目</summary>
-            <p>
-              在 Codex 中移除项目或关闭同步即可收回。要配置 Antigravity，先将该项目添加到固定列表。
-            </p>
-            <div v-for="item in state.Synced" :key="item">{{ item }}</div>
-          </details>
+          <p v-if="projectFilter === '自动同步'">
+            在 Codex 移除项目或关闭同步后，对应的自动授权也会收回。
+          </p>
+          <button v-if="!state.Configured" class="sub first-network" @click="select('network')">
+            <Wifi />{{ draft.Network === 'lan' ? '局域网 · 同一 Wi-Fi' : '跨网访问' }} ·
+            更改连接方式
+          </button>
+        </section>
+        <section v-else-if="state && tab === 'network'">
+          <header><h1>连接与网络</h1></header>
           <div class="form">
             <label for="network">连接方式</label>
             <div class="inline">
-              <select v-model="draft.Network" id="network">
+              <select v-model="draft.Network" :disabled="busy" id="network">
                 <option value="lan">局域网 · 同一 Wi-Fi</option>
                 <option v-if="state.SavedSite" value="saved">跨网 · {{ state.SavedSite }}</option>
                 <option v-if="draft.SiteFile" value="file">
@@ -489,26 +606,64 @@ function unpair(id: string, name: string) {
               <button :disabled="busy" @click="site"><FileUp />导入站点</button>
             </div>
             <label for="ports">预览端口</label
-            ><input id="ports" v-model="draft.Ports" placeholder="可选，例如 5173,8080" />
+            ><input
+              id="ports"
+              v-model="draft.Ports"
+              :disabled="busy"
+              placeholder="可选，例如 5173,8080"
+            />
+          </div>
+          <p>同一 Wi-Fi 下可使用局域网。跨网访问需要导入已有中继的私有站点文件。</p>
+          <p>只开放需要预览的端口。切换站点或预览端口后，手机可能需要重新扫码。</p>
+          <div class="group">
+            <h2>当前入口</h2>
+            <p>{{ state.Address || '启动手机入口后可查看地址。' }}</p>
+            <div class="launch">
+              <button :disabled="!state.Configured || busy" @click="diagnose">
+                <Stethoscope />连接诊断
+              </button>
+              <button v-if="state.Address" :disabled="busy" @click="copyAddress">
+                <Copy />复制地址
+              </button>
+            </div>
+          </div>
+        </section>
+        <section v-else-if="state && tab === 'settings'">
+          <header><h1>通用设置</h1></header>
+          <h2>启动与电源</h2>
+          <label class="autosync"
+            ><input
+              type="checkbox"
+              :disabled="!state.Managed || busy"
+              :checked="state.Login"
+              @change="changeLogin"
+            />登录 Windows 后启动</label
+          >
+          <p v-if="!state.Managed">先保存并启动手机入口，再设置登录启动。</p>
+          <div class="form">
             <label for="energy">任务防休眠</label>
-            <select v-model="draft.Energy" id="energy">
+            <select v-model="draft.Energy" :disabled="busy" id="energy">
               <option value="off">关闭</option>
               <option value="ac">仅接通电源时</option>
               <option value="always">包括使用电池时</option>
             </select>
           </div>
-          <div class="line">
-            <Terminal />Codex CLI
-            <span>{{
-              state.Codex
-                ? sharing
-                  ? '共享服务已连接'
-                  : '已检测到 · 沿用本机账号和模型配置'
-                : '未检测到'
-            }}</span>
+          <p>只在已接入的 Codex 任务运行或等待审批时保持唤醒，屏幕仍可关闭。</p>
+          <div class="group">
+            <h2>后台运行</h2>
+            <p>关闭窗口后仍可在托盘操作。退出将停止手机入口和终端，断开通过本程序连接的桌面版。</p>
+            <button
+              @click="
+                ask('退出 ThreadKite？', '请先保存工作并确认手机任务已结束。', '退出', () =>
+                  api().Exit(),
+                )
+              "
+            >
+              <LogOut />退出客户端
+            </button>
           </div>
         </section>
-        <section v-else-if="state && tab === 1">
+        <section v-else-if="state && tab === 'gravity'">
           <header>
             <h1>Antigravity App</h1>
             <span :class="{ good: state.Gravity.Online }">{{
@@ -519,10 +674,14 @@ function unpair(id: string, name: string) {
                   : '尚未配置'
             }}</span>
           </header>
-          <p>授权后，在 Antigravity App 的「自动化」中开启 ThreadKite，再打开项目主会话。</p>
+          <p>
+            用户级 Hook{{ state.Gravity.UserHook ? '已配置' : '未配置' }}。授权后，在 Antigravity
+            App 的「自动化」中开启 ThreadKite，跟随 Codex 并开启发现后会自动同步历史。
+          </p>
           <div class="form">
-            <label for="project">已保存项目</label>
+            <label for="project">授权范围</label>
             <select id="project" v-model="root">
+              <option value="*">全部共享项目 · 跟随 Codex 自动授权</option>
               <option v-for="p in state.Settings.Folders" :key="p" :value="p">{{ p }}</option>
             </select>
             <label for="device">机主设备</label>
@@ -554,16 +713,31 @@ function unpair(id: string, name: string) {
           <div v-if="state.Gravity.Rules.length" class="list">
             <div v-for="r in state.Gravity.Rules" :key="r.Device + r.Root" class="row">
               <Folder class="folder" />
-              <div class="path" :title="r.Root">
-                <b>{{ pretty(r.Root) }} · {{ r.Device.slice(-8) }}</b
+              <div class="path" :title="r.Root === '*' ? '跟随 Codex 自动授权' : r.Root">
+                <b
+                  >{{
+                    r.Root === '*'
+                      ? '跟随 Codex · 自动授权 ' +
+                        (r.Projects ?? 0) +
+                        ' 个项目 · ' +
+                        (r.Workspaces ?? 0) +
+                        ' 个可新建'
+                      : pretty(r.Root)
+                  }}
+                  · {{ r.Device.slice(-8) }}</b
                 ><small>{{ ruleMode(r.Mode) }} · {{ r.Sessions }} 条会话</small>
+                <small v-if="r.Skipped?.length"
+                  >请检查目录权限和 Hooks，未同步 {{ r.Skipped.join('、') }}</small
+                >
               </div>
-              <button :disabled="busy" @click="revoke(r)">撤销</button>
+              <button :disabled="busy" @click="revoke(r)">
+                {{ r.Mode === 'off' ? '取消排除' : '撤销' }}
+              </button>
             </div>
           </div>
           <p v-else>尚未授权任何项目。配对本身不会开放 Gemini 对话。</p>
         </section>
-        <section v-else-if="state && tab === 3" class="access">
+        <section v-else-if="state && tab === 'codex'" class="access">
           <header>
             <h1>Codex 共享</h1>
             <span :class="{ good: sharing }">{{
@@ -620,12 +794,12 @@ function unpair(id: string, name: string) {
         </section>
         <section v-else-if="state">
           <header>
-            <h1>配对设备</h1>
+            <h1>设备管理</h1>
             <span>{{ state.Devices.length }} 台</span>
           </header>
           <p v-if="!state.Running">启动手机入口后，可查看当前配对范围内的设备。</p>
           <p v-else-if="!state.Devices.length">
-            点击「配对手机」生成一次性二维码，配对完成后刷新列表。
+            点击「配对手机」生成一次性二维码，配对完成后会自动更新列表。
           </p>
           <div class="list" v-else>
             <div v-for="d in state.Devices" :key="d.id" class="row">
@@ -634,7 +808,14 @@ function unpair(id: string, name: string) {
                 <b
                   >{{ d.name }} ·
                   {{ d.role === 'owner' ? '机主' : d.role === 'operator' ? '协作者' : '只读' }}</b
-                ><small>{{ d.id }}</small>
+                ><small :title="d.id"
+                  >{{ d.id.slice(-8)
+                  }}{{
+                    d.issued
+                      ? ' · ' + new Date(d.issued * 1000).toLocaleString('zh-CN') + ' 配对'
+                      : ''
+                  }}</small
+                >
               </div>
               <button :disabled="busy" @click="unpair(d.id, d.name)">撤销配对</button>
             </div>
@@ -644,13 +825,19 @@ function unpair(id: string, name: string) {
       </div>
       <footer>
         <span v-if="busy">正在处理…</span>
-        <span v-else-if="tab === 3 && !draft.Folders.length">请先在「共享项目」添加文件夹。</span>
+        <span v-else-if="awaitingPair">入口就绪后将显示配对码。</span>
+        <span v-else-if="!state">正在读取设置…</span>
+        <span v-else-if="!draft.Folders.length">请先在「共享项目」添加文件夹。</span>
         <span v-else-if="legacy">确认接管后将停用旧登录任务。</span>
-        <span v-else-if="dirty && state">项目设置尚未保存</span>
+        <span v-else-if="!state.Configured">{{
+          draft.Network === 'lan' ? '局域网 · 同一 Wi-Fi' : '跨网访问'
+        }}</span>
+        <span v-else-if="dirty">更改尚未保存</span>
         <span v-else>关闭窗口后，客户端在系统托盘运行。</span>
-        <template v-if="(tab === 0 || tab === 3) && state">
+        <template v-if="state">
           <button v-if="dirty" class="sub" :disabled="busy" @click="resetDraft(state)">还原</button>
           <button
+            ref="submit"
             class="primary"
             :disabled="
               busy ||
@@ -661,10 +848,9 @@ function unpair(id: string, name: string) {
             "
             @click="save"
           >
-            {{ legacy ? '接管并启动' : state.Managed ? '保存更改' : '保存并启动' }}
+            {{ legacy ? '接管并启动' : state.Managed ? '保存更改' : '一键启用并配对' }}
           </button>
         </template>
-        <button v-else-if="dirty" class="sub" @click="select(0)">返回项目<ChevronRight /></button>
       </footer>
     </main>
   </div>
@@ -701,7 +887,10 @@ function unpair(id: string, name: string) {
     <template v-else-if="pair">
       <h2 id="dialog-title">扫码配对手机</h2>
       <img class="qr" :src="pair.Image" alt="五分钟内仅可使用一次的机主配对二维码" />
-      <p>二维码五分钟内有效，仅可使用一次。请勿转发。</p>
+      <p>
+        剩余 {{ Math.floor(secondsLeft / 60) }}:{{ String(secondsLeft % 60).padStart(2, '0') }} ·
+        仅可使用一次，请勿转发。关闭后未使用的码将失效。
+      </p>
       <template v-if="pair.Fingerprint"
         ><p>首次使用请先导出公开证书，在手机核对 SHA-256 指纹并信任，再扫码。</p>
         <code>{{ pair.Fingerprint }}</code></template
@@ -711,7 +900,7 @@ function unpair(id: string, name: string) {
         <button v-if="pair.Fingerprint" :disabled="busy" @click="exportCert">
           <Download />导出公开证书
         </button>
-        <button class="primary" @click="finishPair"><Check />完成</button>
+        <button class="primary" @click="dismiss">关闭二维码</button>
       </div>
     </template>
   </dialog>

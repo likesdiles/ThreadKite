@@ -155,7 +155,7 @@ func reportIndependent(ctx context.Context, c *Client, roots []string) {
 }
 
 func Doctor(ctx context.Context, roots ...string) error {
-	if _, err := exec.LookPath("codex"); err != nil {
+	if _, err := CLI(); err != nil {
 		return errors.New("未找到 codex CLI")
 	}
 	fmt.Println("Codex CLI 可用")

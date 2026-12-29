@@ -12,16 +12,17 @@ const changes = read('CHANGELOG.md').split(heading+'\n')[1]?.split('\n## ')[0].t
 if (!changes) throw Error('Missing release notes')
 const apk = 'ThreadKite-android-'+android+'.apk'
 const files = [
+  ['Windows 10 / 11 · 自动选择 x64 或 ARM64','ThreadKite-Setup.exe'],
   ['Android 9+ · '+android,apk],
   ['macOS 13+ · Apple Silicon','threadkite-darwin-arm64.tar.gz'],
   ...['windows-amd64','windows-arm64','linux-amd64','linux-arm64'].map(target => [
-    target.replace('windows','Windows').replace('linux','Linux').replace('-amd64',' x64').replace('-arm64',' ARM64'),
+    target.replace('windows','Windows 便携版').replace('linux','Linux').replace('-amd64',' x64').replace('-arm64',' ARM64'),
     'threadkite-'+version+'-'+target+(target.startsWith('windows')?'.zip':'.tar.gz')
   ]),
   ['源码','threadkite-source.tar.gz'],
   ['依赖清单 · CycloneDX','threadkite-'+version+'-sbom.cdx.json'],
 ]
-console.log(heading+'\n\n'+changes+'\n\n## 下载\n\n| 平台 | 安装包 | SHA-256 |\n|---|---|---|')
+console.log(heading+'\n\n'+changes+'\n\n## 下载\n\nWindows 用户下载 ThreadKite-Setup.exe，双击并选择「安装并打开」。需要已登录的 Codex 和 WebView2。\n\n| 平台 | 安装包 | SHA-256 |\n|---|---|---|')
 const dir = process.argv[2] || 'packages'
 for (const [name,file] of files) {
   const hash = createHash('sha256').update(readFileSync(join(dir,file))).digest('hex')

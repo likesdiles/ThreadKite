@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 
 // Built separately from the shipping binary. Never open a real profile or start Codex.
 @main
@@ -113,6 +114,50 @@ struct PanelCheck {
     print("Verified launch environment ownership, conflict, pause and restart cleanup.")
   }
 
+  static func checkDiscovery(_ folders: [LocalProject], _ cfg: Settings) throws {
+    let index = Profile.projectIndex, file = Profile.projectDatabase
+    let legacy = ["electron-saved-workspace-roots": [folders[0].path]]
+    try JSONSerialization.data(withJSONObject: legacy).write(to: index)
+    defer {
+      try? FileManager.default.removeItem(at: index)
+      try? FileManager.default.removeItem(at: file)
+    }
+    var db: OpaquePointer?
+    precondition(sqlite3_open(file.path, &db) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    func execute(_ sql: String) {
+      precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+    execute("PRAGMA journal_mode=WAL")
+    execute("CREATE TABLE threads(id TEXT)")
+    precondition(Profile.discovered() == [folders[0]])
+    let before = ProjectRevision(cfg)
+    let root = (folders[0].path as NSString).deletingLastPathComponent
+      .replacingOccurrences(of: "'", with: "''")
+    let now = Int64(Date().timeIntervalSince1970 * 1000) + 1000
+    execute("""
+      CREATE TABLE projects(id INTEGER,position INTEGER,created_at_ms INTEGER);
+      CREATE TABLE project_roots(project_id INTEGER,position INTEGER,path TEXT);
+      INSERT INTO projects VALUES (1,1,1),(2,0,\(now));
+      INSERT INTO project_roots VALUES (1,0,'\(root)/Atlas Studio'),
+        (2,1,'\(root)/Design System'),(2,0,'\(root)/星图 · 数据看板'),
+        (2,2,'\(root)/Design System'),(2,3,'/'),(2,4,'\(root)/../Projects');
+      """)
+    precondition(before != ProjectRevision(cfg))
+    precondition(Profile.discovered() == [folders[2], folders[3], folders[1]])
+    var sample = cfg
+    sample.excluded = []
+    precondition(Profile.discovered(for: sample) == [folders[2], folders[3]])
+    try sample.sync(Profile.discovered(for: sample)!)
+    precondition(sample.synced == [folders[3]])
+    execute("DELETE FROM project_roots")
+    precondition(Profile.discovered(for: sample) == [])
+    execute("DROP TABLE projects")
+    precondition(Profile.discovered(for: sample) == nil)
+    try sample.sync([])
+    print("Verified legacy and SQLite discovery, WAL changes, opt-in date and removal.")
+  }
+
   static func main() throws {
     setbuf(stdout, nil)
     let env = ProcessInfo.processInfo.environment
@@ -147,16 +192,12 @@ struct PanelCheck {
     checkMessages()
     checkSharedLaunch()
     let owner = MenuController()
-    let powerMenu = NSMenu()
-    owner.energyMenu(powerMenu)
     precondition(EnergyPolicy.current == .off)
-    let options = powerMenu.items.first!.submenu!.items
-    precondition(options[0].state == .on && options[1].state == .off)
-    owner.chooseEnergy(options[1])
+    owner.chooseEnergy(.ac)
     precondition(EnergyPolicy.current == .ac)
-    owner.chooseEnergy(options[0])
+    owner.chooseEnergy(.off)
     precondition(EnergyPolicy.current == .off)
-    print("Verified idle sleep menu and private policy file.")
+    print("Verified idle sleep choices and private policy file.")
     let names = ["ThreadKite", "Atlas Studio", "星图 · 数据看板", "Design System", "Documentation"]
     let projects = try (0..<256).map { i -> LocalProject in
       let name = i < names.count ? names[i] : "workspace-\(i)"
@@ -180,6 +221,7 @@ struct PanelCheck {
       contact: "", manifest: path.path, terminal: false)
     cfg.enableSync(known: projects)
     try cfg.sync(projects)
+    try checkDiscovery(projects, cfg)
     precondition(cfg.valid)
     let before = ProjectRevision(cfg)
     try Profile.save(Array(projects.prefix(3)), to: path)
@@ -194,6 +236,16 @@ struct PanelCheck {
     owner.ready = true
     owner.enabled = true
     owner.state = "已连接现有共享服务"
+    let quick = NSMenu()
+    owner.menuNeedsUpdate(quick)
+    precondition(quick.items.compactMap(\.action) == [
+      #selector(MenuController.configure), #selector(MenuController.pair),
+      #selector(MenuController.toggle), #selector(MenuController.openDesktop),
+      #selector(MenuController.diagnose), #selector(MenuController.quit)])
+    owner.enabled = false
+    owner.menuNeedsUpdate(quick)
+    precondition(quick.item(withTitle: "恢复手机入口") != nil && quick.item(withTitle: "配对手机…") == nil)
+    owner.enabled = true
     owner.syncDue = Date().addingTimeInterval(12)
     owner.planWake()
     precondition(owner.timer?.isValid == true && owner.timer?.timeInterval == 0)
@@ -259,6 +311,61 @@ struct PanelCheck {
           p.updateKnown(projects)
         }
         if n >= 20 { try snapshot(p, n == 20 ? "light" : "dark") }
+        if n == 20 {
+          p.filter.selectedSegment = 1
+          p.filterProjects()
+          precondition(p.table.numberOfRows == 3)
+          p.synced = [projects[5].path]
+          p.filter.selectedSegment = 2
+          p.filterProjects()
+          precondition(p.selection.visible == [projects[5]] && p.all.isHidden && !p.manageSync.isHidden)
+          p.selection.selected.insert(projects[5].path)
+          p.refreshList()
+          precondition(p.notice.stringValue.contains("协作者") && p.manageSync.isEnabled == false)
+          p.selection.selected.remove(projects[5].path)
+          p.filter.selectedSegment = 0
+          p.filterProjects()
+          p.search.stringValue = "workspace-25"
+          p.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+          p.selectAllVisible()
+          for page in ControlPanel.Page.allCases.dropFirst() {
+            p.show(page)
+            if page == .devices || page == .antigravity {
+              let view = page == .devices ? p.pairedList : p.grantList
+              let until = Date().addingTimeInterval(5)
+              while view.documentView == nil && Date() < until { drain() }
+              let labels = view.documentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
+              precondition(labels.contains(page == .devices ? "Pixel 9" : "跟随 Codex · 3 个项目 · 2 个可新建"))
+            }
+            drain()
+            precondition(p.currentPage == page && p.selection.selected.count == 10 && p.dirty)
+            print("Verified page", page.title)
+            try snapshot(p, "page-\(page.rawValue)")
+          }
+          p.findProjects()
+          precondition(p.search.stringValue == "workspace-25" && p.table.numberOfRows == 7)
+          p.selectAllVisible()
+          // AppKit can constrain a window to the runner's visible screen. Check
+          // that the list and footer follow the actual change in content size.
+          let canvas = p.window.contentView!
+          let scroll = p.table.enclosingScrollView!
+          let initial = canvas.bounds.size
+          let listSize = scroll.bounds.size
+          let saveOrigin = p.save.frame.origin
+          for size in [NSSize(width: 960, height: 680), NSSize(width: 1080, height: 760)] {
+            p.window.setContentSize(size)
+            drain()
+            let dx = canvas.bounds.width - initial.width
+            let dy = canvas.bounds.height - initial.height
+            print("Panel resize", canvas.bounds.size, scroll.bounds.size, p.save.frame.origin)
+            precondition(dx > 0 && dy > 0)
+            precondition(abs(scroll.bounds.width - listSize.width - dx) <= 1)
+            precondition(abs(scroll.bounds.height - listSize.height - dy) <= 1)
+            precondition(abs(p.save.frame.minX - saveOrigin.x - dx) <= 1)
+            precondition(abs(p.save.frame.minY - saveOrigin.y - dy) <= 1)
+          }
+          try snapshot(p, "expanded")
+        }
         if n == 2 { memory("visible") }
         p.search.stringValue = "workspace-25"
         p.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))

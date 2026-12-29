@@ -5,6 +5,7 @@ struct ProjectSelection {
   private(set) var visible: [LocalProject] = []
   var selected: Set<String>
   var query = ""
+  var scope: Set<String>?
 
   init(fixed: [LocalProject]) {
     entries = fixed
@@ -26,13 +27,12 @@ struct ProjectSelection {
 
   mutating func filter() {
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    visible =
-      term.isEmpty
-      ? entries
-      : entries.filter {
-        $0.name.localizedCaseInsensitiveContains(term)
-          || $0.path.localizedCaseInsensitiveContains(term)
-      }
+    visible = entries.filter { project in
+      (scope?.contains(project.path) ?? true)
+        && (term.isEmpty
+          || project.name.localizedCaseInsensitiveContains(term)
+          || project.path.localizedCaseInsensitiveContains(term))
+    }
   }
   mutating func toggleVisible() {
     let clear = allVisible
@@ -100,14 +100,20 @@ extension ControlPanel: NSTableViewDataSource, NSTableViewDelegate, NSSearchFiel
     table.dataSource = self
     table.target = self
     table.action = #selector(toggleRow)
+    let menu = NSMenu()
+    menu.addItem(withTitle: "在 Finder 中显示", action: #selector(revealProject), keyEquivalent: "")
+      .target = self
+    table.menu = menu
     table.setAccessibilityLabel("选择手机可访问的固定项目")
     let scroll = NSScrollView(frame: host.bounds.insetBy(dx: 1, dy: 1))
+    scroll.autoresizingMask = [.width, .height]
     scroll.hasVerticalScroller = true
     scroll.drawsBackground = false
     scroll.autohidesScrollers = true
     scroll.documentView = table
     host.addSubview(scroll)
-    empty.frame = NSRect(x: 5, y: 87, width: host.bounds.width - 10, height: 20)
+    empty.autoresizingMask = [.width, .minYMargin, .maxYMargin]
+    empty.frame = NSRect(x: 5, y: host.bounds.midY - 10, width: host.bounds.width - 10, height: 20)
     empty.textColor = .secondaryLabelColor
     empty.alignment = .center
     host.addSubview(empty)
@@ -139,6 +145,16 @@ extension ControlPanel: NSTableViewDataSource, NSTableViewDelegate, NSSearchFiel
   func controlTextDidChange(_ obj: Notification) {
     selection.query = search.stringValue
     selection.filter()
+    refreshList()
+    if !selection.visible.isEmpty { table.scrollRowToVisible(0) }
+  }
+  @objc private func revealProject() {
+    guard selection.visible.indices.contains(table.clickedRow) else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([
+      URL(fileURLWithPath: selection.visible[table.clickedRow].path)
+    ])
+  }
+  @objc func filterProjects() {
     refreshList()
     if !selection.visible.isEmpty { table.scrollRowToVisible(0) }
   }
@@ -175,6 +191,7 @@ extension ControlPanel: NSTableViewDataSource, NSTableViewDelegate, NSSearchFiel
       return
     }
     search.stringValue = ""
+    filter.selectedSegment = 0
     selection.include(chosen, select: true)
     refreshList()
     if let last = chosen.last, let row = selection.visible.firstIndex(of: last) {
@@ -182,10 +199,27 @@ extension ControlPanel: NSTableViewDataSource, NSTableViewDelegate, NSSearchFiel
     }
   }
   func refreshList() {
+    switch filter.selectedSegment {
+    case 1: selection.scope = selection.selected
+    case 2: selection.scope = synced.subtracting(selection.selected)
+    default: selection.scope = nil
+    }
+    selection.filter()
     table.reloadData()
     empty.isHidden = !selection.visible.isEmpty
-    empty.stringValue = selection.entries.isEmpty ? "未找到本地项目，请添加文件夹" : "没有匹配的项目"
-    count.stringValue = "已选 \(selection.selected.count) / \(selection.entries.count)"
+    if !search.stringValue.isEmpty {
+      empty.stringValue = "没有匹配的项目"
+    } else if filter.selectedSegment == 2 {
+      empty.stringValue = "暂无自动同步项目"
+    } else if filter.selectedSegment == 1 {
+      empty.stringValue = "请在「全部」中勾选固定共享项目"
+    } else {
+      empty.stringValue = "未找到本地项目，请添加文件夹"
+    }
+    count.stringValue =
+      "固定 \(selection.selected.count)  ·  自动同步 \(synced.subtracting(selection.selected).count)"
+    all.isHidden = filter.selectedSegment == 2
+    manageSync.isHidden = !all.isHidden || owner.config?.ownerManifest == nil
     all.title = selection.allVisible ? "取消全选" : "全选"
     all.isEnabled = !selection.visible.isEmpty
     all.toolTip = "仅影响当前筛选出的项目"

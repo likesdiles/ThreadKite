@@ -13,7 +13,9 @@ export function isDesktopReference(id: string) {
   return /^ag-[0-9a-f]{32}$/.test(id)
 }
 export interface DesktopThread {
-  kind?: 'create' | 'waiting' | 'independent'
+  kind?: 'create' | 'waiting' | 'independent' | 'workspace'
+  updatedAt?: number
+  state?: string
   reference: string
   thread: string
   projectId: string
@@ -152,7 +154,7 @@ export async function call<T = unknown>(
   // The sidebar and the desktop conversation picker carry their own project selection.
   const explicitProject =
     ['claim', 'overview', 'list'].includes(op) || op.startsWith('antigravity.') ||
-    (op.startsWith('upload.') && 'projectId' in body) ||
+    ((op.startsWith('upload.') || op === 'files.search') && 'projectId' in body) ||
     (op === 'operation.receipt' && 'projectId' in body)
   const selected = fixed ?? (projectId && !explicitProject ? { ...body, projectId } : body)
   const [id, secret] = credential.split('.')

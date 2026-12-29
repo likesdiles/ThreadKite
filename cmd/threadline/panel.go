@@ -200,10 +200,13 @@ func setAdditionalFolders(app *bridge.App, extras []string) {
 	app.SetOwnerFolders(owners)
 }
 func canGrant(p profile, devices []link.Device, device, root, mode string, existing []antigravity.Access) bool {
-	if mode == "off" {
-		return slices.ContainsFunc(existing, func(a antigravity.Access) bool { return a.Root == root && a.Device == device })
+	if mode == "off" || mode == "follow" {
+		return slices.ContainsFunc(existing, func(a antigravity.Access) bool {
+			return a.Device == device && ((a.Root == root && (mode == "off" || a.Mode == "off")) ||
+				(mode == "off" && a.Root == antigravity.AllProjects && p.hasRoot(root)))
+		})
 	}
-	if !p.hasRoot(root) || !slices.Contains([]string{"read", "send", "all", "review", "review-all", "create"}, mode) {
+	if (root != antigravity.AllProjects && !p.hasRoot(root)) || !slices.Contains([]string{"read", "send", "all", "review", "review-all", "create"}, mode) {
 		return false
 	}
 	return slices.ContainsFunc(devices, func(d link.Device) bool { return d.ID == device && d.Role == "owner" })
@@ -219,4 +222,29 @@ func ownerChoices(devices []link.Device) []ownerChoice {
 		}
 	}
 	return out
+}
+
+// Desktop clients share the same scope and grant cleanup. Never treat an
+// outstanding enrollment or a device from another scope as a paired device.
+func revokePairedDevice(db *link.Store, local antigravity.Local, exe, device string) error {
+	if !db.Active(device) {
+		return link.Denied
+	}
+	if e := db.Revoke(device); e != nil {
+		return e
+	}
+	var e error
+	if slices.ContainsFunc(local.Policies(), func(a antigravity.Access) bool { return a.Device == device && a.Root == antigravity.AllProjects }) {
+		if _, e = local.Configure(exe, antigravity.AllProjects, device, "off"); e != nil {
+			return errors.New("配对已撤销，请在 Antigravity 页关闭自动授权")
+		}
+	}
+	for _, a := range local.Policies() {
+		if a.Device == device {
+			if _, e = local.Configure(exe, a.Root, a.Device, "off"); e != nil {
+				return errors.New("配对已撤销，请在 Antigravity 页清理残留的项目授权")
+			}
+		}
+	}
+	return nil
 }
