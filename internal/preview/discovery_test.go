@@ -9,13 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestProjectDiscovery(t *testing.T) {
+func TestDesktopProjectDiscovery(t *testing.T) {
 	if os.Getenv("TL_DISCOVERY_FIXTURE") == "1" {
 		l, e := net.Listen("tcp4", "127.0.0.1:0")
 		if e != nil {
@@ -25,11 +26,13 @@ func TestProjectDiscovery(t *testing.T) {
 		http.Serve(l, http.NotFoundHandler())
 		return
 	}
-	if os.Getenv("THREADLINE_LIVE") != "1" {
-		t.Skip("requires lsof")
-	}
-	if _, e := exec.LookPath("lsof"); e != nil {
-		t.Skip("lsof unavailable")
+	if runtime.GOOS != "windows" {
+		if os.Getenv("THREADLINE_LIVE") != "1" {
+			t.Skip("requires live fixture")
+		}
+		if _, e := exec.LookPath("lsof"); e != nil {
+			t.Skip("lsof unavailable")
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
@@ -37,8 +40,12 @@ func TestProjectDiscovery(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProjectDiscovery$")
-	cmd.Dir = root
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDesktopProjectDiscovery$")
+	child := filepath.Join(root, "开发服务")
+	if e = os.Mkdir(child, 0700); e != nil {
+		t.Fatal(e)
+	}
+	cmd.Dir = child
 	cmd.Env = append(os.Environ(), "TL_DISCOVERY_FIXTURE=1")
 	out, e := cmd.StdoutPipe()
 	if e != nil {
@@ -59,7 +66,13 @@ func TestProjectDiscovery(t *testing.T) {
 	if Discover(ctx, t.TempDir())[p] != "" {
 		t.Fatal("unrelated project")
 	}
+	if Discover(ctx, child)[p] == "" {
+		t.Fatal("missing exact project listener")
+	}
 	t.Setenv("HOME", filepath.Dir(root))
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", filepath.Dir(root))
+	}
 	if Discover(ctx, filepath.Dir(root))[p] != "" {
 		t.Fatal("home project included a different workspace's port")
 	}

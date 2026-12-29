@@ -19,7 +19,13 @@
 
 [下载最新版](https://github.com/likesdiles/ThreadKite/releases/latest) · [Windows 快速开始](#windows-快速开始) · [macOS 和 Linux](#macos-和-linux) · [Web 工作台](#web-工作台) · [账号与中转站](#账号与中转站) · [安卓客户端](#安卓客户端)
 
-## 0.11.0 更新
+## 0.11.1 更新
+
+- Mac 和 Windows 补齐 Codex 列表遗漏的历史无项目会话。仅按已授权的 ID 分批读取标题和时间，保留原有归档状态。全部项目视图自动去重。
+- Windows 支持自动发现项目内的网页预览服务。只列出当前用户在该项目或子目录启动的服务。选择端口后才会创建预览，仍可手动指定端口。
+- 已开启无项目同步的用户升级后刷新手机页面即可。首次使用请在「共享项目」勾选「同步已有及新增的无项目会话（仅机主）」并保存。无需重新配对。
+
+### 0.11.0 的主要功能
 
 - **Windows 复制配对链接**。点击「配对手机 → 复制配对链接」，在自己的手机上打开。链接与二维码共用一次邀请，五分钟内有效，配对完成前请保持窗口打开。
 - **钉钉等通知渠道保存在被控电脑上**。Mac 和 Windows 按站点分别保存配置、启用状态和最近 20 条记录。升级会迁移当前配对范围的渠道。更改项目或撤销设备后仍会发送通知，只有当前机主能管理，停发请暂停或删除渠道。
@@ -32,7 +38,7 @@
 
 - **给朋友分配独立站点**。在 Linux 服务器的[站点管理台](docs/sites.md)添加用户，下载一份 `.threadline` 私下发给本人。每人独立域名和中继密钥，一个站点同时接入一台电脑。
 - **Mac 和 Windows 接入步骤一致**。两端都能选择项目、导入站点、扫码配对、诊断连接、撤销单台或全部配对，还能设置 Web Push 通知联系人和单项目预览端口。
-- **Windows 图形安装包**。[下载 ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe)，自动选择 x64 或 ARM64，覆盖安装保留项目和配对。Windows 从托盘打开，可选授权 PowerShell。Mac 从菜单栏打开。
+- **Windows 图形安装包**。[下载 ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)，自动选择 x64 或 ARM64，覆盖安装保留项目和配对。Windows 从托盘打开，可选授权 PowerShell。Mac 从菜单栏打开。
 - **网页与安卓**。按项目和设备授权 Antigravity 后，手机可接续 Gemini 会话。Android 0.6.1 增加审批和结果通知。
 
 ### 收到朋友发来的 `.threadline` 怎么用？
@@ -74,7 +80,7 @@ Mac 和 Windows 先检查当前账号的 `state_5.sqlite` 项目表。没有项�
 
 无项目同步默认关闭，与「自动同步新增项目」分开设置。沿用现有项目主机，至少保留一个固定项目。命令行主机可在项目参数之外加 `-projectless`。开启后，已配对的机主设备可以查看已有和新增的无项目会话，协作者不可见。关闭并保存可撤回这一分组，单独共享过的目录仍按原设置生效。
 
-主机只读 Codex 本地 `.codex-global-state.sqlite` 的 `projectless-thread-ids`，按会话 ID 与 Codex 返回的记录匹配。索引缺失或无法读取时分组为空。不会递归共享目录，也不为该分组提供文件浏览、上传、Git、终端或端口预览。接续仍受原会话的账号、共享服务和写锁限制。发送的指令仍可由 Codex 按原会话权限执行。
+主机只读 Codex 本地 `.codex-global-state.sqlite` 的 `projectless-thread-ids`，按会话 ID 与 Codex 返回的记录匹配。如果 Codex 的列表遗漏历史会话，Mac 和 Windows 会按索引中的 ID 补读会话标题和时间，不加载对话正文，也不改变归档状态。历史记录很多时会分批补齐。索引缺失或无法读取时分组为空。不会递归共享目录，也不为该分组提供文件浏览、上传、Git、终端或端口预览。接续仍受原会话的账号、共享服务和写锁限制。发送的指令仍可由 Codex 按原会话权限执行。
 
 ## 账号与中转站
 
@@ -134,16 +140,16 @@ Mac 和 Windows 先检查当前账号的 `state_5.sqlite` 项目表。没有项�
 
 [版本记录与回滚](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
 
-下表提供 [ThreadKite 0.11.0 和 Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.0) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
+下表提供 [ThreadKite 0.11.1 和 Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.1) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
 
 | 平台 | 下载或入口 | 运行方式 |
 | --- | --- | --- |
-| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe.sha256) | 图形客户端，自动选择 x64 或 ARM64 |
-| Windows ZIP | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-windows-amd64.zip) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-windows-arm64.zip) | 便携图形版或命令行登录计划任务 |
-| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-darwin-arm64.tar.gz) | 原生菜单栏应用，接入兼容的官方 Codex 桌面客户端 |
-| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/threadkite-0.11.0-linux-arm64.tar.gz) | 本机 Codex CLI 和 `systemctl --user` |
+| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) | 图形客户端，自动选择 x64 或 ARM64 |
+| Windows ZIP | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-amd64.zip) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-arm64.zip) | 便携图形版或命令行登录计划任务 |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-darwin-arm64.tar.gz) | 原生菜单栏应用，接入兼容的官方 Codex 桌面客户端 |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-arm64.tar.gz) | 本机 Codex CLI 和 `systemctl --user` |
 | Web | [浏览器配对步骤](#web-工作台) | 电脑、平板、iPhone 和安卓手机均可打开自己的 HTTPS 站点 |
-| Android 9+ | [正式签名 APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-android-0.6.1.apk) | 原生后台通知、文件选择和应用锁，建议更新系统 WebView |
+| Android 9+ | [正式签名 APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-android-0.6.1.apk) | 原生后台通知、文件选择和应用锁，建议更新系统 WebView |
 
 普通用户使用预编译 Mac 包，无需安装 Go、Node.js 或单独的 Codex CLI。Mac 包含官方桌面内置 CLI 的接入逻辑。
 
@@ -159,7 +165,7 @@ Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的�
 2. **选择项目**。点「从 Codex 选择」或「添加文件夹」。只有第一个项目可供已授权的协作者访问，其他项目仅机主可见。
 3. **配对手机**。电脑和手机连到同一局域网，点「一键启用并配对」并核对共享范围。首次使用先导出公开证书，在手机核对指纹并信任。扫码或点击「复制配对链接」，用手机浏览器打开。配对成功后会显示设备名。
 
-在 PowerShell 中运行 `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256`，与上表的 [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.0/ThreadKite-Setup.exe.sha256) 核对。安装包未经 Windows 发行签名。
+在 PowerShell 中运行 `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256`，与上表的 [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) 核对。安装包未经 Windows 发行签名。
 
 关闭窗口后从托盘或开始菜单重新打开。后续配对可右键托盘图标，关闭未使用的二维码会取消此次邀请。跨网访问需在「连接与网络」导入已有中继的私有站点文件。升级、卸载和迁移见[常驻客户端](docs/resident.md)。授权 Gemini 时请看 [Antigravity](docs/antigravity.md)。
 
@@ -444,7 +450,7 @@ Android 0.4.3 新安装默认使用加强提醒。覆盖升级后，在「连接
 
 **网页预览**支持选择本机 HTTP 开发端口，按需转发 `/api` 与 `/ws`。默认五小时到期，可提前撤销。私有预览与访客分享分开授权，公开链接需机主主动创建。持有公开链接的人可访问对应开发服务的接口，请只分享可安全公开的测试环境。
 
-**端口没出现时**，先确认服务可通过电脑上的 `http://127.0.0.1:端口` 访问。Windows 需在电脑端明确填写允许的端口并保存。Mac 和 Linux 自动发现时会核对进程所属用户和工作目录。请用当前账号从共享项目目录或其子目录启动开发服务，再点「刷新端口」。Mac 多项目模式不接受手动 `-ports`。仅把源码放在项目里，服务仍从其他目录启动，端口就不会自动出现。
+**端口没出现时**，先确认服务可通过电脑上的 `http://127.0.0.1:端口` 访问。Windows、Mac 和 Linux 自动发现时会核对进程所属用户和工作目录。Windows 仅检查本机固定磁盘的项目，无法确认归属时可在电脑端手动填写允许的端口并保存。请用当前账号从共享项目目录或其子目录启动开发服务，再点「刷新端口」。Mac 多项目模式不接受手动 `-ports`。仅把源码放在项目里，服务仍从其他目录启动，端口就不会自动出现。
 
 **端口已列出但页面无法内嵌时**，可在私有预览右上角点「新窗口打开」。网站设置的 `frame-ancestors 'none'` 会阻止网页内嵌。请保留管理后台的保护，避免创建公开链接。
 

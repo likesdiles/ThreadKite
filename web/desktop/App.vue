@@ -690,7 +690,7 @@ function unpair(id: string, name: string) {
           </div>
           <p v-if="draft.Network === 'file'">请核对站点 https://{{ draft.SiteHost }}，保存时才会切换。</p>
           <p v-else>同一 Wi-Fi 下可使用局域网。跨网访问可导入 .threadline 站点文件。</p>
-          <p>只开放需要预览的端口。切换站点或预览端口后，手机可能需要重新扫码。</p>
+          <p>自动查找当前账号在项目内启动的服务。找不到时可手填端口。更改站点或手动端口后，手机可能需要重新配对。</p>
           <div class="group">
             <h2>当前入口</h2>
             <p>{{ state.Address || '启动手机入口后可查看地址。' }}</p>
