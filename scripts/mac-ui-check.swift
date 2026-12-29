@@ -335,19 +335,35 @@ struct PanelCheck {
               let until = Date().addingTimeInterval(5)
               while view.documentView == nil && Date() < until { drain() }
               let labels = view.documentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
-              print("Verified page", page.title, labels.count)
               precondition(labels.contains(page == .devices ? "Pixel 9" : "跟随 Codex · 3 个项目 · 2 个可新建"))
             }
             drain()
             precondition(p.currentPage == page && p.selection.selected.count == 10 && p.dirty)
+            print("Verified page", page.title)
             try snapshot(p, "page-\(page.rawValue)")
           }
           p.findProjects()
           precondition(p.search.stringValue == "workspace-25" && p.table.numberOfRows == 7)
           p.selectAllVisible()
-          p.window.setContentSize(NSSize(width: 1080, height: 760))
-          drain()
-          precondition(p.table.enclosingScrollView!.bounds.height > 450 && p.save.frame.minY > 670)
+          // AppKit can constrain a window to the runner's visible screen. Check
+          // that the list and footer follow the actual change in content size.
+          let canvas = p.window.contentView!
+          let scroll = p.table.enclosingScrollView!
+          let initial = canvas.bounds.size
+          let listSize = scroll.bounds.size
+          let saveOrigin = p.save.frame.origin
+          for size in [NSSize(width: 960, height: 680), NSSize(width: 1080, height: 760)] {
+            p.window.setContentSize(size)
+            drain()
+            let dx = canvas.bounds.width - initial.width
+            let dy = canvas.bounds.height - initial.height
+            print("Panel resize", canvas.bounds.size, scroll.bounds.size, p.save.frame.origin)
+            precondition(dx > 0 && dy > 0)
+            precondition(abs(scroll.bounds.width - listSize.width - dx) <= 1)
+            precondition(abs(scroll.bounds.height - listSize.height - dy) <= 1)
+            precondition(abs(p.save.frame.minX - saveOrigin.x - dx) <= 1)
+            precondition(abs(p.save.frame.minY - saveOrigin.y - dy) <= 1)
+          }
           try snapshot(p, "expanded")
         }
         if n == 2 { memory("visible") }
