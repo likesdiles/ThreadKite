@@ -6,6 +6,7 @@ struct RelaySite: Equatable {
   let path: String
   let host: String
   let preview: String?
+  let managed: Bool
 
   static func domain(_ value: String) -> Bool {
     value.utf8.count <= 253
@@ -27,7 +28,9 @@ struct RelaySite: Equatable {
     let hosts = values("DESK_HOST")
     let keys = values("THREADLINE_RELAY_KEY")
     let previews = values("THREADLINE_PREVIEW_DOMAIN")
-    guard hosts.count == 1, Self.domain(hosts[0]), keys.count == 1,
+    let modes = values("THREADLINE_MANAGED_SITE")
+    guard modes.isEmpty || (modes == ["1"] && previews.isEmpty),
+      hosts.count == 1, Self.domain(hosts[0]), keys.count == 1,
       keys[0].range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
       previews.count <= 1
     else { return nil }
@@ -39,6 +42,41 @@ struct RelaySite: Equatable {
     self.path = path
     host = hosts[0]
     preview = previews.first
+    managed = !modes.isEmpty
+  }
+
+  // A browser download may not be 0600. Read only a regular, owner-selected
+  // file and store a validated private copy outside Downloads for agent.sh.
+  static func imported(_ path: String, in directory: URL = Profile.base.appendingPathComponent("ManagedSites")) -> RelaySite? {
+    if let site = RelaySite(path), !site.managed { return site }
+    guard path.hasPrefix("/"), path.hasSuffix(".threadline") else { return nil }
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? handle.close() }
+    var st = stat()
+    guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(),
+      st.st_size > 0, st.st_size <= 65536,
+      let data = try? handle.read(upToCount: 65537), data.count == st.st_size,
+      let text = String(data: data, encoding: .utf8)
+    else { return nil }
+    let lines = text.split(separator: "\n")
+    guard lines.count == 3, lines.contains("THREADLINE_MANAGED_SITE=1") else { return nil }
+    let url = directory.appendingPathComponent(UUID().uuidString + ".threadline")
+    do {
+      try Profile.fm.createDirectory(
+        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try Profile.check(directory, directory: true)
+      try data.write(to: url, options: .withoutOverwriting)
+    } catch { return nil }
+    do {
+      try Profile.fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      guard let site = RelaySite(url.path), site.managed else { throw Profile.Failure.invalid }
+      return site
+    } catch {
+      try? Profile.fm.removeItem(at: url)
+      return nil
+    }
   }
 
   static func saved(in directory: URL = Profile.base.appendingPathComponent("Sites")) -> [RelaySite]

@@ -27,7 +27,8 @@ type PanelSettings struct {
 	Folders  []string
 	Ports    string
 	Network  string
-	SiteFile string
+	SiteHost string
+	Contact  string
 }
 type PanelState struct {
 	TerminalAvailable                                    bool
@@ -107,7 +108,7 @@ func (p profile) settings() PanelSettings {
 	if mode == "" {
 		mode = "off"
 	}
-	s := PanelSettings{Shared: p.Socket == "auto", Terminal: p.Terminal, Sync: p.Sync, Energy: mode, Folders: []string{}, Ports: p.Ports, Network: "lan"}
+	s := PanelSettings{Contact: p.Contact, Shared: p.Socket == "auto", Terminal: p.Terminal, Sync: p.Sync, Energy: mode, Folders: []string{}, Ports: p.Ports, Network: "lan"}
 	if p.Project != "" {
 		s.Folders = append([]string{p.Project}, p.Extra...)
 	}
@@ -117,6 +118,12 @@ func (p profile) settings() PanelSettings {
 	return s
 }
 func (s PanelSettings) prepare(previous profile) (profile, error) {
+	return s.prepareWithSite(previous, profile{})
+}
+
+// The native file picker holds the validated credentials. A WebView request
+// may confirm its displayed host, but cannot ask the backend to open a path.
+func (s PanelSettings) prepareWithSite(previous, selected profile) (profile, error) {
 	if len(s.Folders) < 1 || len(s.Folders) > 256 {
 		return profile{}, errors.New("请选择 1 至 256 个项目")
 	}
@@ -138,7 +145,10 @@ func (s PanelSettings) prepare(previous profile) (profile, error) {
 		}
 		paths[i] = root
 	}
-	p := profile{Energy: s.Energy, Project: paths[0], Extra: paths[1:], Socket: "stdio", Ports: strings.TrimSpace(s.Ports), Managed: true}
+	p := profile{Contact: strings.TrimSpace(s.Contact), Energy: s.Energy, Project: paths[0], Extra: paths[1:], Socket: "stdio", Ports: strings.TrimSpace(s.Ports), Managed: true}
+	if p.Contact != "" && (len(p.Contact) > 254 || !contactRE.MatchString(p.Contact)) {
+		return profile{}, errors.New("请检查 Web Push 联系邮箱")
+	}
 	if s.Shared {
 		p.Socket = "auto"
 	}
@@ -169,9 +179,10 @@ func (s PanelSettings) prepare(previous profile) (profile, error) {
 		}
 		p.Host, p.Preview, p.Key = previous.Host, previous.Preview, previous.Key
 	case "file":
-		if e := p.importSite(s.SiteFile); e != nil {
-			return profile{}, e
+		if selected.Host == "" || selected.Host != s.SiteHost || !selected.validEndpoint() {
+			return profile{}, errors.New("站点选择已变化，请重新导入并核对域名")
 		}
+		p.Host, p.Key, p.Preview = selected.Host, selected.Key, selected.Preview
 	default:
 		return profile{}, errors.New("请选择连接方式")
 	}
@@ -233,6 +244,29 @@ func revokePairedDevice(db *link.Store, local antigravity.Local, exe, device str
 	if e := db.Revoke(device); e != nil {
 		return e
 	}
+	return revokeGrants(local, exe, device)
+}
+
+// Reset invitations and paired devices together, then remove only the
+// Antigravity grants belonging to those devices in this pairing scope.
+func resetPairedDevices(db *link.Store, local antigravity.Local, exe string) error {
+	devices, err := db.Devices()
+	if err != nil {
+		return err
+	}
+	if err = db.Reset(); err != nil {
+		return err
+	}
+	var cleanup error
+	for _, d := range devices {
+		if err := revokeGrants(local, exe, d.ID); err != nil {
+			cleanup = err
+		}
+	}
+	return cleanup
+}
+
+func revokeGrants(local antigravity.Local, exe, device string) error {
 	var e error
 	if slices.ContainsFunc(local.Policies(), func(a antigravity.Access) bool { return a.Device == device && a.Root == antigravity.AllProjects }) {
 		if _, e = local.Configure(exe, antigravity.AllProjects, device, "off"); e != nil {

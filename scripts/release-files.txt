@@ -105,6 +105,7 @@ deploy/Dockerfile
 deploy/Prebuilt.Dockerfile
 deploy/Workerfile
 deploy/compose.yaml
+deploy/install-sites.sh
 deploy/register.sh
 deploy/routes/.gitkeep
 deploy/setup.sh
@@ -182,6 +183,7 @@ docs/screens/threadkite-architecture.png
 docs/screens/windows-antigravity.png
 docs/screens/windows-codex.png
 docs/screens/windows-control.png
+docs/sites.md
 docs/verification.md
 go.mod
 go.sum
@@ -315,8 +317,13 @@ internal/preview/fast_test.go
 internal/preview/pick.js
 internal/preview/preview.go
 internal/preview/preview_test.go
+internal/relay/admin/index.html
+internal/relay/admin/ui.css
+internal/relay/admin/ui.js
 internal/relay/fleet.go
 internal/relay/fleet_test.go
+internal/relay/managed.go
+internal/relay/managed_test.go
 internal/relay/relay.go
 internal/relay/relay_test.go
 internal/wintest/owner_windows.go
@@ -378,6 +385,7 @@ scripts/release-notes.mjs
 scripts/release-tree.mjs
 scripts/reuse-android.sh
 scripts/sbom.mjs
+scripts/sites-archive.sh
 scripts/source.sh
 scripts/test-android.sh
 scripts/test-release.mjs
@@ -480,6 +488,7 @@ web/tests/notifications.spec.ts
 web/tests/package.cjs
 web/tests/project.spec.ts
 web/tests/projects.spec.ts
+web/tests/relay-admin.spec.ts
 web/tests/seed_image.go
 web/tests/usage.spec.ts
 web/tests/usage_fixture.go

@@ -106,6 +106,7 @@ func run() error {
 	tlsKey := flag.String("key", "", "TLS key")
 	domain := flag.String("preview-domain", "", "reserved preview wildcard base under the same site")
 	list := flag.String("ports", "", "explicit authorized HTTP ports, comma separated")
+	adminPort := flag.Int("admin-port", 9081, "loopback port for managed site administration")
 	server := flag.Bool("relay-server", false, "run dedicated relay behind TLS")
 	relayIP := flag.String("relay-ip", "", "optional fixed dial IP for private DNS, still verify TLS hostname")
 	ca := flag.String("relay-ca", "", "PEM trust root for a private HTTPS relay")
@@ -273,6 +274,9 @@ func run() error {
 	}
 	secret := os.Getenv("THREADLINE_RELAY_KEY")
 	contact := os.Getenv("THREADLINE_CONTACT")
+	if managed.Managed {
+		contact = managed.Contact
+	}
 	hook := os.Getenv("THREADLINE_WEBHOOK")
 	for _, k := range []string{"THREADLINE_RELAY_KEY", "THREADLINE_CONTACT", "THREADLINE_WEBHOOK"} {
 		os.Unsetenv(k)
@@ -308,6 +312,20 @@ func run() error {
 		fmt.Println(b.Root)
 		fmt.Println(b.Fingerprint)
 		return nil
+	}
+	adminDir, siteDomain := os.Getenv("THREADLINE_ADMIN_DIR"), os.Getenv("THREADLINE_SITE_DOMAIN")
+	if *server && (adminDir != "" || siteDomain != "") {
+		if secret != "" || os.Getenv("THREADLINE_ROUTES_DIR") != "" || os.Getenv("DESK_HOST") != "" || *bind != "127.0.0.1" || adminDir == "" || siteDomain == "" {
+			return errors.New("use a dedicated loopback relay with THREADLINE_ADMIN_DIR and THREADLINE_SITE_DOMAIN")
+		}
+		if *port == 0 {
+			*port = 18080
+		}
+		managed, e := relay.OpenManaged(adminDir, siteDomain, os.Getenv("THREADLINE_SITE_HOSTS"))
+		if e != nil {
+			return e
+		}
+		return managed.Listen(ctx, *port, *adminPort)
 	}
 	if (*server || *remote) && len(secret) < 32 {
 		return errors.New("set a private THREADLINE_RELAY_KEY of 32+ characters")
@@ -564,7 +582,11 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(devices)
 	}
 	if *reset {
-		return db.Reset()
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return resetPairedDevices(db, antigravity.Default(), exe)
 	}
 	if *printSocket {
 		path, e := db.Socket()

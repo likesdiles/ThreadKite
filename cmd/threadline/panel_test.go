@@ -213,4 +213,45 @@ func TestRevokePairedDeviceScope(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].ID != other || !b.Active(foreign) || a.Active(target) {
 		t.Fatal("wrong scope", err)
 	}
+	if err := resetPairedDevices(a, local, ""); err != nil {
+		t.Fatal(err)
+	}
+	if a.Active(other) || !b.Active(foreign) || a.Revoke(unused) != link.Denied {
+		t.Fatal("reset must clear scoped devices and invitations only")
+	}
+}
+
+func TestDesktopSiteSelectionAndContact(t *testing.T) {
+	root := codex.Root(t.TempDir())
+	p := profile{Project: root, Socket: "stdio", Managed: true}
+	settings := p.settings()
+	settings.Network = "file"
+	settings.SiteHost = "friend.example.org"
+	settings.Contact = " owner@example.org "
+	selected := profile{Host: settings.SiteHost, Key: strings.Repeat("b", 64)}
+	if _, e := settings.prepare(p); e == nil {
+		t.Fatal("missing native site accepted")
+	}
+	next, e := settings.prepareWithSite(p, selected)
+	if e != nil || next.Host != selected.Host || next.Key != selected.Key || next.Contact != "owner@example.org" {
+		t.Fatal("site import", e)
+	}
+	saved := next.settings()
+	raw, _ := json.Marshal(saved)
+	if saved.Network != "saved" || saved.SiteHost != "" || strings.Contains(string(raw), selected.Key) {
+		t.Fatal("leaked credentials")
+	}
+	settings.SiteHost = "changed.example.org"
+	if _, e := settings.prepareWithSite(p, selected); e == nil {
+		t.Fatal("wrong site confirmed")
+	}
+	saved.Contact = "invalid"
+	if _, e := saved.prepare(next); e == nil {
+		t.Fatal("invalid contact accepted")
+	}
+	saved.Contact = ""
+	cleared, e := saved.prepare(next)
+	if e != nil || cleared.Contact != "" || cleared.Key != next.Key || cleared.PairingEpoch != next.PairingEpoch {
+		t.Fatal("contact change affected pairing")
+	}
 }

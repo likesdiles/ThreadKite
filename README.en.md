@@ -19,6 +19,19 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 [Web workspace](#web-workspace) · [Accounts and API gateways](#accounts-and-api-gateways) · [Windows](#windows-10-and-11) · [macOS](#macos) · [Linux](#linux) · [Pair a device](#pair-a-device) · [Android](#android-and-notifications)
 
+## New in 0.10.0
+
+- **Private sites for friends.** An administrator can create a site on a Linux server and send its owner a single `.threadline` file. Each site has its own hostname and relay key. Only one computer can connect per site. See the [server setup guide (Chinese)](docs/sites.md).
+- **Same setup on Mac and Windows.** Choose projects, import a site, pair a phone, check connectivity and revoke individual devices or all pairings. Both panels support Web Push contact settings and explicit preview ports for a single project.
+- **Windows installer.** [Download ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-Setup.exe) for x64 or ARM64. Updates preserve projects and pairings. macOS uses a menu bar app. Windows uses the system tray and supports optional PowerShell access.
+- **Web and Android.** Continue Gemini sessions through Antigravity with project and device permissions. Android 0.6.1 adds approval and result notifications.
+
+### Received a `.threadline` file?
+
+Install the standard desktop app on the computer running Codex. Select your projects, open **连接与网络 → 导入站点** (Network → Import site), choose the file and check the hostname with the administrator. Save, enable access and scan the QR code on **your own computer** with your phone. A phone browser is enough. Keep the file private and remove extra copies after setup.
+
+The administrator can suspend or resume a relay, reissue the configuration to invalidate the old key, or permanently delete a suspended site. Deletion leaves local projects and conversations intact. Revoke lost phones on the computer as well, since direct connections can remain active.
+
 ## Web workspace
 
 <picture>
@@ -89,17 +102,18 @@ Opt into **per-call review** to inspect arguments and approve or deny a tool bef
 
 ## Downloads
 
-Choose the archive for the computer that runs Codex. The links below cover [ThreadKite 0.9.0 and Android 0.6.0](https://github.com/likesdiles/ThreadKite/releases/tag/v0.9.0). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
+Choose the download for the computer that runs Codex. The links below cover [ThreadKite 0.10.0 and Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.10.0). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
 
 | Device | Download | What runs there |
 | --- | --- | --- |
-| Windows 10 / 11 | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-windows-arm64.zip) | Per-user scheduled task with Codex CLI |
-| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
-| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/threadkite-0.9.0-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
+| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-Setup.exe.sha256) | Tray app, automatic x64 / ARM64 selection |
+| Windows ZIP | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-windows-arm64.zip) | Portable GUI or CLI with a scheduled task |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/threadkite-0.10.0-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
 | Desktop, iPhone, iPad or Android browser | Open your pairing link | Responsive web workspace served by the host |
-| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.9.0/ThreadKite-android-0.6.0.apk) | Web workspace plus native notifications, file handling and app lock |
+| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.10.0/ThreadKite-android-0.6.1.apk) | Web workspace plus native notifications, file handling and app lock |
 
-Download the matching `.sha256` file. On Windows compare the result of `Get-FileHash .\threadkite-0.9.0-windows-amd64.zip -Algorithm SHA256` with the checksum, substituting your filename. On macOS use `shasum -a 256 -c threadkite-darwin-arm64.tar.gz.sha256`. On Linux use `sha256sum -c` with your checksum file.
+Download the matching `.sha256` file. On Windows compare the result of `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256` with the checksum, substituting your filename. On macOS use `shasum -a 256 -c threadkite-darwin-arm64.tar.gz.sha256`. On Linux use `sha256sum -c` with your checksum file.
 
 These desktop builds are previews. The Mac app is ad hoc signed and has no Apple notarization. The Windows executables have no Authenticode signature. Verify the source and checksum before running them.
 
@@ -112,8 +126,6 @@ These desktop builds are previews. The Mac app is ad hoc signed and has no Apple
 1. Verify the source and SHA-256, open the installer and select **安装并打开** (Install and open). If prompted, allow WebView2 to download. Sign in to Codex. If the CLI is missing, open the official guide from the panel and choose **重新检测** (Check again) after installation.
 2. Choose **从 Codex 选择** (Select from Codex) or **添加文件夹** (Add folder). Only the primary project is available to authorized collaborators. Additional projects are owner-only.
 3. On the same LAN, select **一键启用并配对** (Enable and pair) and confirm the folders. Export the public certificate, verify its fingerprint and trust it on the phone before scanning. The panel shows the paired device name.
-
-**Preview downloads.** The 0.9.0 release above still uses the CLI installer. Sign in to GitHub, choose a successful [Actions build](https://github.com/likesdiles/ThreadKite/actions/workflows/release.yml) containing the new setup from a commit you trust and extract `ThreadKite-Windows-Setup`. Use `ThreadKite-Setup.exe` and its `.sha256` file. Preview builds have no Authenticode signature.
 
 Reopen the panel via the tray or Start menu. Right-click the tray icon to pair another phone. Closing an unused code cancels the invitation. For remote access import a private station file for an existing relay under **连接与网络** (Network). See [operations](docs/operations.en.md) for host setup and [Antigravity](docs/antigravity.md) for Gemini sessions.
 
@@ -151,7 +163,7 @@ The **Codex** tab has two independent options. Both default to off. Changing eit
 
 These screenshots use the embedded panel with sample data. The [Windows x64 tests](.github/workflows/release.yml) check WebView2 startup, settings migration, the official CLI proxy, named pipes, writer locks and interactive PowerShell. ARM64 is cross-compiled only. Microsoft Store desktop handoff, tray interactions, login startup, power management and live Gemini reviews still need manual verification.
 
-**Published 0.9.0 CLI.** The release linked above uses a per-user scheduled task. Use only one host manager at a time. To use the CLI, extract the ZIP and open PowerShell in the directory containing `threadline.exe`.
+**Optional Windows CLI.** The ZIP includes a script that uses a per-user scheduled task. Use only one host manager at a time. To use the CLI, extract the ZIP and open PowerShell in the directory containing `threadline.exe`.
 
 ```powershell
 codex --version

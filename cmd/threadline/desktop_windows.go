@@ -43,15 +43,16 @@ import (
 var panelAssets embed.FS
 
 type Desktop struct {
-	mu          sync.Mutex
-	ctx         context.Context
-	base, exe   string
-	host        *worker
-	problem     string
-	closing     bool
-	exiting     atomic.Bool
-	shared      *desktopRoute
-	pendingPair string
+	mu           sync.Mutex
+	ctx          context.Context
+	base, exe    string
+	host         *worker
+	problem      string
+	closing      bool
+	exiting      atomic.Bool
+	shared       *desktopRoute
+	pendingPair  string
+	selectedSite profile
 }
 
 type worker struct {
@@ -391,7 +392,18 @@ func (d *Desktop) ChooseFolder() (string, error) {
 	return ui.OpenDirectoryDialog(d.ctx, ui.OpenDialogOptions{Title: "选择要与机主设备共享的本地项目"})
 }
 func (d *Desktop) ChooseSite() (string, error) {
-	return ui.OpenFileDialog(d.ctx, ui.OpenDialogOptions{Title: "选择 ThreadKite 站点文件", Filters: []ui.FileFilter{{DisplayName: "站点文件", Pattern: "*.threadline;*.env"}, {DisplayName: "全部文件", Pattern: "*.*"}}})
+	path, err := ui.OpenFileDialog(d.ctx, ui.OpenDialogOptions{Title: "选择 ThreadKite 站点文件", Filters: []ui.FileFilter{{DisplayName: "站点文件", Pattern: "*.threadline;*.env"}, {DisplayName: "全部文件", Pattern: "*.*"}}})
+	if err != nil || path == "" {
+		return "", err
+	}
+	var site profile
+	if err = site.importSite(path); err != nil {
+		return "", err
+	}
+	d.mu.Lock()
+	d.selectedSite = site
+	d.mu.Unlock()
+	return site.Host, nil
 }
 
 // Only migrate a scheduled task created by our previous installer. No
@@ -427,7 +439,7 @@ func (d *Desktop) Save(s PanelSettings, migrate bool) error {
 	if e != nil && !os.IsNotExist(e) {
 		return errors.New("已有配置读取失败，未覆盖")
 	}
-	p, e := s.prepare(previous)
+	p, e := s.prepareWithSite(previous, d.selectedSite)
 	if e != nil {
 		return e
 	}
@@ -457,6 +469,7 @@ func (d *Desktop) Save(s PanelSettings, migrate bool) error {
 	if e = storeProfile(d.base, p); e != nil {
 		return errors.New("无法写入个人配置，请检查目录权限")
 	}
+	d.selectedSite = profile{}
 	d.stopLocked()
 	return d.startLocked()
 }
@@ -628,6 +641,20 @@ func (d *Desktop) Revoke(device string) error {
 	}
 	defer db.Close()
 	return revokePairedDevice(db, antigravity.Default(), d.exe, device)
+}
+func (d *Desktop) RevokeAll() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	db, err := d.readyDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err = resetPairedDevices(db, antigravity.Default(), d.exe); err != nil {
+		return err
+	}
+	d.pendingPair = ""
+	return nil
 }
 func (d *Desktop) Gravity(root, device, mode string) (string, error) {
 	d.mu.Lock()

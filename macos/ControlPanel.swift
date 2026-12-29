@@ -63,6 +63,9 @@ final class ControlPanel: NSObject, NSWindowDelegate {
   let count = NSTextField(labelWithString: "")
   let all = NSButton()
   let manageSync = NSButton()
+  let importButton = NSButton()
+  let ports = NSTextField()
+  var stagedSite: RelaySite?
   let network = NSPopUpButton(frame: .zero, pullsDown: false)
   let sync = NSButton(checkboxWithTitle: "自动同步新增项目（仅机主设备）", target: nil, action: nil)
   let terminal = NSButton(checkboxWithTitle: "允许机主使用完整终端权限", target: nil, action: nil)
@@ -271,15 +274,22 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     host = pages[Page.network.rawValue]
     text("连接方式", 0, 66, 150, 14, .semibold)
     network.setAccessibilityLabel("连接方式")
-    place(network, 137, 58, 466, 31, stretch)
-    text("局域网适合同一 Wi-Fi 下使用。跨网访问可导入已有站点文件。", 0, 104, 600)
-    rule(153)
-    text("连接工具", 0, 182, 300, 15, .semibold)
+    place(network, 137, 58, 330, 31, stretch)
+    button(importButton, "导入站点", #selector(importSite), 473, 57, 132, right, target: self,
+      icon: "square.and.arrow.down")
+    text("选择 .threadline 文件后核对域名，保存时才会切换站点。", 0, 104, 600)
+    text("预览端口", 0, 142, 122, 14, .semibold)
+    ports.placeholderString = "可选，例如 5173,8080"
+    ports.setAccessibilityLabel("预览端口")
+    ports.delegate = self
+    place(ports, 142, 138, 454, 26, stretch)
+    rule(187)
+    text("连接工具", 0, 201, 300, 15, .semibold)
     button(
-      diagnostic, "连接诊断", #selector(MenuController.diagnose), -5, 219, 129, icon: "stethoscope")
-    button(NSButton(), "免服务器连接向导", #selector(MenuController.connectionGuide), 128, 219, 166)
-    button(certificate, "显示局域网证书", #selector(MenuController.certificate), 300, 219, 158)
-    text("切换连接方式需保存更改，已配对的手机可能需要重新扫码。", 0, 264, 590)
+      diagnostic, "连接诊断", #selector(MenuController.diagnose), -5, 233, 129, icon: "stethoscope")
+    button(NSButton(), "免服务器连接向导", #selector(MenuController.connectionGuide), 128, 233, 166)
+    button(certificate, "显示局域网证书", #selector(MenuController.certificate), 300, 233, 158)
+    text("手动指定端口仅适用于单个项目。切换站点或端口后可能需要重新扫码。", 0, 278, 590)
 
     rule(318)
     text("当前入口", 0, 345, 300, 15, .semibold)
@@ -599,6 +609,8 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     table.dataSource = nil
     table.target = nil
     table.enclosingScrollView?.documentView = nil
+    ports.delegate = nil
+    discardStagedSite()
     search.delegate = nil
     window.initialFirstResponder = nil
     window.makeFirstResponder(nil)

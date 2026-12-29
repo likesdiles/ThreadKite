@@ -54,7 +54,8 @@ const draft = ref<Settings>({
   Folders: [],
   Ports: '',
   Network: 'lan',
-  SiteFile: '',
+  SiteHost: '',
+  Contact: '',
 })
 const tab = ref<Page>('projects')
 const projectFilter = ref('全部')
@@ -257,6 +258,9 @@ function save() {
   const migrate = !!legacy.value
   const first = !state.value?.Configured
   let detail = s.Folders.join('\n') + '\n\n主项目可供已授权的协作者访问，其他项目仅机主可见。'
+  if (s.Network === 'file') detail += '\n将连接站点 https://' + s.SiteHost
+  if (s.Contact.trim() && s.Contact !== state.value?.Settings.Contact)
+    detail += '\n启用 Web Push 后，联系邮箱会提供给推送服务。'
   if (s.Shared) detail += '\n将连接或启动 Codex 官方本地共享服务。独立窗口中的任务不会迁移。'
   if (s.Terminal)
     detail +=
@@ -327,10 +331,10 @@ function remove(path: string) {
 }
 function site() {
   void task(async () => {
-    const path = await api().ChooseSite()
-    if (path) {
+    const host = await api().ChooseSite()
+    if (host) {
       draft.value.Network = 'file'
-      draft.value.SiteFile = path
+      draft.value.SiteHost = host
     }
   })
 }
@@ -349,24 +353,26 @@ function cancelInvite(id: string) {
 }
 function startPair() {
   awaitingPair.value = false
-  void task(async () => {
-    const before = hideCount
-    const invite = await api().Pair()
-    if (document.hidden || before !== hideCount) return cancelInvite(invite.ID)
-    pair.value = invite
-    const expires = Date.now() + 300000
-    secondsLeft.value = 300
-    await nextTick()
-    if (pair.value?.ID !== invite.ID) return
-    dialog.value?.showModal()
-    timer = window.setInterval(() => {
-      secondsLeft.value = Math.max(0, Math.ceil((expires - Date.now()) / 1000))
-      if (!secondsLeft.value) {
-        dismiss()
-        notice.value = '二维码已过期，请重新点击「配对手机」。'
-      }
-    }, 1000)
-  })
+  void task(showPair)
+}
+async function showPair() {
+  const before = hideCount
+  const invite = await api().Pair()
+  if (document.hidden || before !== hideCount) return cancelInvite(invite.ID)
+  pair.value = invite
+  const expires = Date.now() + 300000
+  secondsLeft.value = 300
+  await nextTick()
+  if (pair.value?.ID !== invite.ID) return
+  dialog.value?.showModal()
+  timer = window.setInterval(() => {
+    secondsLeft.value = Math.max(0, Math.ceil((expires - Date.now()) / 1000))
+    if (!secondsLeft.value) {
+      dismiss()
+      notice.value = '二维码已过期，请重新点击「配对手机」。'
+    }
+  }, 1000)
+
 }
 async function exportCert() {
   if (busy.value) return
@@ -378,6 +384,17 @@ async function exportCert() {
   } finally {
     busy.value = false
   }
+}
+function networkGuide() {
+  const lan = state.value?.Running && state.value.Settings.Network === 'lan'
+  void ask(
+    '免服务器连接向导',
+    '让手机和电脑接入同一 Wi-Fi，或接入可访问这台电脑局域网地址的 VPN。不要将局域网端口暴露到公网。\n\n选择局域网并启用手机入口。首次使用请先导出公开证书，在手机上核对指纹并信任，再用浏览器扫码。无法访问时请检查访客网络隔离、防火墙和休眠状态。',
+    lan ? '显示配对码' : '返回连接设置',
+    async () => {
+      if (lan) await showPair()
+    },
+  )
 }
 function authorize() {
   const d = device.value,
@@ -417,6 +434,18 @@ function revoke(r: Rule) {
 function ruleMode(m: string) {
   if (m === 'off') return '已排除'
   return modes.find((a) => a[0] === m)?.[1] || m
+}
+function resetDevices() {
+  void ask(
+    '撤销全部设备？',
+    '当前共享范围内的设备和未使用的邀请都将失效。设备需要重新扫码并重新授权 Antigravity。',
+    '确认撤销全部',
+    async () => {
+      awaitingPair.value = false
+      await api().RevokeAll()
+      notice.value = '已撤销当前共享范围内的配对和邀请。'
+    },
+  )
 }
 function unpair(id: string, name: string) {
   void ask(
@@ -599,8 +628,8 @@ function unpair(id: string, name: string) {
               <select v-model="draft.Network" :disabled="busy" id="network">
                 <option value="lan">局域网 · 同一 Wi-Fi</option>
                 <option v-if="state.SavedSite" value="saved">跨网 · {{ state.SavedSite }}</option>
-                <option v-if="draft.SiteFile" value="file">
-                  跨网 · {{ pretty(draft.SiteFile) }}
+                <option v-if="draft.SiteHost" value="file">
+                  跨网 · {{ draft.SiteHost }}（待保存）
                 </option>
               </select>
               <button :disabled="busy" @click="site"><FileUp />导入站点</button>
@@ -613,7 +642,8 @@ function unpair(id: string, name: string) {
               placeholder="可选，例如 5173,8080"
             />
           </div>
-          <p>同一 Wi-Fi 下可使用局域网。跨网访问需要导入已有中继的私有站点文件。</p>
+          <p v-if="draft.Network === 'file'">请核对站点 https://{{ draft.SiteHost }}，保存时才会切换。</p>
+          <p v-else>同一 Wi-Fi 下可使用局域网。跨网访问可导入 .threadline 站点文件。</p>
           <p>只开放需要预览的端口。切换站点或预览端口后，手机可能需要重新扫码。</p>
           <div class="group">
             <h2>当前入口</h2>
@@ -622,6 +652,9 @@ function unpair(id: string, name: string) {
               <button :disabled="!state.Configured || busy" @click="diagnose">
                 <Stethoscope />连接诊断
               </button>
+              <button :disabled="busy" @click="networkGuide">免服务器连接向导</button>
+              <button v-if="state.Running && state.Settings.Network === 'lan'" :disabled="busy"
+                @click="task(() => api().ExportCertificate())">导出公开证书</button>
               <button v-if="state.Address" :disabled="busy" @click="copyAddress">
                 <Copy />复制地址
               </button>
@@ -649,6 +682,13 @@ function unpair(id: string, name: string) {
             </select>
           </div>
           <p>只在已接入的 Codex 任务运行或等待审批时保持唤醒，屏幕仍可关闭。</p>
+          <h2>通知</h2>
+          <div class="form">
+            <label for="contact">Web Push 联系邮箱</label>
+            <input id="contact" type="email" v-model="draft.Contact" :disabled="busy" maxlength="254"
+              autocomplete="off" placeholder="可选，留空使用站内提醒" />
+          </div>
+          <p>填写后，邮箱会提供给推送服务。保存后生效。</p>
           <div class="group">
             <h2>后台运行</h2>
             <p>关闭窗口后仍可在托盘操作。退出将停止手机入口和终端，断开通过本程序连接的桌面版。</p>
@@ -821,6 +861,7 @@ function unpair(id: string, name: string) {
             </div>
           </div>
           <p>机主设备可查看共享目录、发送消息和管理其他设备。仅与可信设备配对。</p>
+          <button v-if="state.Running" :disabled="busy" @click="resetDevices">撤销全部配对…</button>
         </section>
       </div>
       <footer>

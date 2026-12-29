@@ -31,3 +31,24 @@ func TestResidentImport(t *testing.T) {
 		t.Fatal("unsupported transport")
 	}
 }
+
+func TestManagedImport(t *testing.T) {
+	root := codex.Root(t.TempDir())
+	name := filepath.Join(root, "friend.threadline")
+	p := profile{Project: root, Socket: "stdio", Preview: "view.example.org"}
+	good := "DESK_HOST=u-123.pool.example.org\nTHREADLINE_RELAY_KEY=" + strings.Repeat("a", 64) + "\nTHREADLINE_MANAGED_SITE=1\n"
+	if err := os.WriteFile(name, []byte(good), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p.importSite(name) != nil || p.Preview != "" || p.Host != "u-123.pool.example.org" || p.Key != strings.Repeat("a", 64) {
+		t.Fatal("managed import")
+	}
+	for _, bad := range []string{good + "THREADLINE_PREVIEW_DOMAIN=view.example.org", strings.Replace(good, "SITE=1", "SITE=2", 1), "DESK_HOST=other.example.org\nTHREADLINE_MANAGED_SITE=1"} {
+		if err := os.WriteFile(name, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if p.importSite(name) == nil || p.Host != "u-123.pool.example.org" {
+			t.Fatal("invalid import replaced existing site")
+		}
+	}
+}

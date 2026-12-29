@@ -21,6 +21,7 @@ import (
 // one primary project and no terminal permission by default. The GUI can
 // separately opt into sharing, owner-only projects and terminal access.
 type profile struct {
+	Contact                                    string   `json:"Contact,omitempty"`
 	PairingEpoch                               string   `json:"PairingEpoch,omitempty"`
 	Terminal                                   bool     `json:"Terminal,omitempty"`
 	Energy                                     string   `json:"Energy,omitempty"`
@@ -36,7 +37,12 @@ type profile struct {
 var domainRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 var keyRE = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+var contactRE = regexp.MustCompile(`^[^\s@:]+@[^\s@]+\.[^\s@]+$`)
+
 func (p *profile) valid() bool {
+	if p.Contact != "" && (!p.Managed || !contactRE.MatchString(p.Contact) || len(p.Contact) > 254) {
+		return false
+	}
 	if p.Project == "" || filepath.Dir(p.Project) == p.Project || codex.Root(p.Project) != p.Project || (p.Socket != "stdio" && p.Socket != "auto") {
 		return false
 	}
@@ -65,6 +71,9 @@ func (p *profile) valid() bool {
 			}
 		}
 	}
+	return p.validEndpoint()
+}
+func (p *profile) validEndpoint() bool {
 	if p.Host == "" {
 		return p.Key == "" && p.Preview == ""
 	}
@@ -72,7 +81,7 @@ func (p *profile) valid() bool {
 }
 
 func (p *profile) importSite(path string) error {
-	bad := errors.New("请选择部署助手生成的站点文件")
+	bad := errors.New("请选择有效的 .threadline 站点文件或自托管 .env 文件")
 	info, e := os.Lstat(path)
 	if e != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
 		return bad
@@ -81,6 +90,7 @@ func (p *profile) importSite(path string) error {
 	if e != nil {
 		return bad
 	}
+	var candidate profile
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
 		name, val, ok := strings.Cut(strings.TrimSpace(line), "=")
@@ -88,12 +98,16 @@ func (p *profile) importSite(path string) error {
 			continue
 		}
 		switch name {
+		case "THREADLINE_MANAGED_SITE":
+			if val != "1" {
+				return bad
+			}
 		case "DESK_HOST":
-			p.Host = val
+			candidate.Host = val
 		case "THREADLINE_PREVIEW_DOMAIN":
-			p.Preview = val
+			candidate.Preview = val
 		case "THREADLINE_RELAY_KEY":
-			p.Key = val
+			candidate.Key = val
 		default:
 			continue
 		}
@@ -102,9 +116,10 @@ func (p *profile) importSite(path string) error {
 		}
 		seen[name] = true
 	}
-	if p.Host == "" || !p.valid() {
+	if !seen["DESK_HOST"] || !seen["THREADLINE_RELAY_KEY"] || seen["THREADLINE_MANAGED_SITE"] && seen["THREADLINE_PREVIEW_DOMAIN"] || candidate.Host == "" || !candidate.validEndpoint() {
 		return bad
 	}
+	p.Host, p.Key, p.Preview = candidate.Host, candidate.Key, candidate.Preview
 	return nil
 }
 
