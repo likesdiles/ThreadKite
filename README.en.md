@@ -156,13 +156,13 @@ On macOS or Linux, run `npm --prefix web ci --ignore-scripts`. Install NSIS 3.09
 
 </details>
 
-Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
+When you enable automatic sync, choose **选择已有项目** to review existing projects. You can also use **从 Codex 选择** at any time. The list uses the current Windows account’s Codex desktop index. Use **添加文件夹** for local CLI folders missing from the index. Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
 
 **任务防休眠** (Prevent idle sleep) can be off, limited to AC power or enabled on battery as well. It applies while attached Codex tasks run or await approval. It does not override lid closure or manual sleep. During a relay outage, pairing pauses until the connection recovers.
 
 ![Windows project and pairing panel with sample data](docs/screens/windows-control.png)
 
-The **Codex** tab has two independent options. Both default to off. Changing either option and saving requires fresh pairing, even if you return to an earlier setting. Reauthorize Antigravity for the new device if needed.
+Adding a folder grants project access. Unattached history can remain read-only in independent mode. The **Codex** tab has two independent options. Both default to off. Changing either option and saving requires fresh pairing, even if you return to an earlier setting. Reauthorize Antigravity for the new device if needed.
 
 - **连接 Codex 共享服务** (Connect to the shared Codex service). Save, then choose **打开共享 CLI** (Open shared CLI). The phone and computer can continue the same conversation, approve commands and interrupt the current turn. **打开共享桌面版** (Open shared desktop) is experimental and requires a compatible Microsoft Store build. Finish any work in independent windows and exit them yourself. Wait for **桌面版已连接** (Desktop connected). Existing independent tasks cannot be transferred while running.
 - **允许机主设备使用完整终端** (Allow full terminal access for owner devices). Requires ConPTY on Windows 10 version 1809 or later and Windows PowerShell. In the Web or Android workspace, open a project and choose **终端 → 启动本机终端** (Terminal → Start local terminal). The shell can access files outside the project with your Windows account permissions. Close it explicitly or let it expire after 10 minutes without input.

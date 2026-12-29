@@ -1180,6 +1180,14 @@ async function copy(text: string) {
     notice.value = '无法复制，请长按选择文本。'
   }
 }
+const handoffHelp = computed(() => !inGravity.value && !home.value?.lab && home.value?.control &&
+  (data.value ? !data.value.writable && !data.value.resumable : threads.value.some(t => t.external)))
+const readOnlyLabel = computed(() => {
+  if (!home.value?.control) return '只读模式 · 当前连接未开放控制'
+  if (!owner.value) return '只读模式 · 请机主先接入原会话'
+  if (!home.value.shared && !home.value.lab) return '只读模式 · 未连接共享服务'
+  return '只读模式 · 原会话尚未接入'
+})
 async function retry() {
   if (busy.value) return
   const restore = !!data.value?.resumable && owner.value
@@ -1188,7 +1196,7 @@ async function retry() {
     await call(restore ? 'thread.restore' : 'retry', { thread: current.value })
     notice.value = '已接入原会话'
   } catch {
-    notice.value = '暂时无法接续。请确认原窗口已释放会话，或在 Mac 菜单栏打开「一键启用 Codex 共享」。'
+    notice.value = '暂时无法接续。请核对登录账号和共享服务，等原窗口释放会话后再试。'
   } finally {
     busy.value = false
     refresh()
@@ -2394,8 +2402,10 @@ const queueHint = computed(() => {
             <button @click="details()">如何接续</button>
           </div>
           <p v-else-if="data && !data.writable" class="readonly">
-            <LockKeyhole />{{ data.resumable ? '可在此继续原会话' : '只读模式 · 请在原设备上操作' }}<button
-              v-if="home.control"
+            <LockKeyhole />{{ data.resumable ? '可在此继续原会话' : readOnlyLabel }}
+            <button v-if="handoffHelp" @click="details()">如何接续</button>
+            <button
+              v-if="home.control && (data.resumable || home.shared || home.lab)"
               :disabled="busy || !online"
               @click="retry"
             >
@@ -2521,11 +2531,14 @@ const queueHint = computed(() => {
               :ready="!!(canAttach && online && !receipt)" @pause="pauseUpload"
               @cancel="cancelUpload" @send="sheet?.close(); submit()" />
             <ConnectionHealth v-if="showAccount && owner && !home.lab" />
-            <div v-if="!inGravity && !home.lab && home.control && (data?.external || (!data && threads.some(t => t.external)))" class="handoff-help">
-              <b>独立窗口的任务只能查看进度</b>
-              <p>等电脑上的任务全部结束并保存工作。在 Mac 菜单栏选择「ThreadKite → 一键启用 Codex 共享」，按提示重开 Codex。</p>
+            <div v-if="handoffHelp" class="handoff-help">
+              <b>{{ home.shared ? '在共享服务中接续原会话' : '当前主机未连接共享服务' }}</b>
+              <p v-if="!owner">请机主先在电脑的共享窗口打开原对话。只有机主可从手机载入历史会话。</p>
+              <p>确认电脑已登录原账号。等任务结束并保存工作后，退出原来的独立窗口。</p>
+              <p>Windows 在 ThreadKite 的「Codex」中开启「连接 Codex 共享服务」。切换模式后需重新扫码配对。选择「打开共享 CLI」或「打开共享桌面版」并打开原会话。</p>
+              <p>Mac 在菜单栏选择「ThreadKite → 一键启用 Codex 共享」，按提示重开 Codex。</p>
               <p>在共享窗口打开原对话，手机会自动接入。原窗口释放会话后，机主也可在手机点「接续原会话」。</p>
-              <p>想从原图标启动时也能接入，请在 ThreadKite 菜单勾选「重开 Codex 时自动连接」。已打开的独立窗口需要完全退出并重开一次。</p>
+              <p>Mac 想从原图标启动时也能接入，请在 ThreadKite 菜单勾选「重开 Codex 时自动连接」。已打开的独立窗口需要完全退出并重开一次。</p>
             </div>
             <p v-else-if="!home.lab && !owner" class="note">
               {{ home.shared ? '已连接共享 App Server' : '由 ThreadKite 启动的 App Server' }} ·
