@@ -25,7 +25,7 @@ func TestDesktopConPTY(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	await := func(s string) {
+	awaitAfter := func(marker, s string) {
 		t.Helper()
 		var last string
 		for range 220 {
@@ -34,7 +34,7 @@ func TestDesktopConPTY(t *testing.T) {
 				t.Fatalf("read while waiting for %q: %v, last screen %.800q", s, e, last)
 			}
 			last = out
-			if strings.Contains(out, s) {
+			if _, tail, found := strings.Cut(out, marker); found && strings.Contains(tail, s) {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -47,21 +47,23 @@ func TestDesktopConPTY(t *testing.T) {
 		sh.mu.Lock()
 		raw := sh.buf
 		sh.mu.Unlock()
-		t.Fatalf("missing terminal output %q, raw screen %.2048q", s, raw)
+		t.Fatalf("missing terminal output %q after %q, raw screen %.2048q", s, marker, raw)
 	}
 	// PowerShell configures the console and its input encoding at startup.
 	// Wait for its first prompt before typing, just like a terminal user.
-	await("PS ")
+	awaitAfter("", "PS ")
 	send("Write-Output ('ready-' + (1+1))\n")
-	await("ready-2")
+	awaitAfter("ready-2", "PS ")
 	send("$tk=40; Write-Output ('中文-' + ($tk+2))\n")
-	await("中文-42")
+	awaitAfter("中文-42", "PS ")
 	send("Write-Output ('running-' + $tk); Start-Sleep -Seconds 45\n")
-	await("running-40")
+	awaitAfter("", "running-40")
 	send("\x03")
-	time.Sleep(350 * time.Millisecond)
+	// PowerShell can discard input while handling Ctrl+C. Only a prompt
+	// after the running marker confirms this interrupt has completed.
+	awaitAfter("running-40", "PS ")
 	send("Write-Output ('result-' + ($tk+3))\n")
-	await("result-43")
+	awaitAfter("", "result-43")
 	tools.Close("owner")
 	if _, e := tools.Shell("owner", "read", ""); e == nil {
 		t.Fatal("terminal survived close")
