@@ -97,13 +97,14 @@ extension ControlPanel {
     guard let cfg = owner.config else { return !selection.selected.isEmpty }
     return selection.picked != previous || (terminal.state == .on) != (cfg.terminal == true)
       || (sync.state == .on) != (cfg.ownerManifest != nil)
+      || (projectless.state == .on) != (cfg.projectless == true)
       || ports.stringValue != (cfg.ports ?? "")
       || network.indexOfSelectedItem != originalChoice
   }
   var dirty: Bool {
     scopeChanged || (auto.state == .on) != initialAuto || (login.state == .on) != initialLogin
       || (owner.config == nil
-        && (terminal.state == .on || sync.state == .on || network.indexOfSelectedItem != 0))
+        && (terminal.state == .on || sync.state == .on || projectless.state == .on || network.indexOfSelectedItem != 0))
   }
 
   func report(_ message: String) {
@@ -224,6 +225,7 @@ extension ControlPanel {
     var cfg = Settings(
       root: root.path, config: "", preview: "", contact: owner.config?.contact ?? "",
       terminal: terminal.state == .on)
+    cfg.projectless = projectless.state == .on ? true : nil
     guard assignSite(&cfg) else { return }
     cfg.ports = ports.stringValue.isEmpty ? nil : ports.stringValue
     let first = owner.config == nil

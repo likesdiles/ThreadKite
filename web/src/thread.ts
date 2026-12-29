@@ -139,7 +139,7 @@ export function useThread() {
   const listHome = computed(() => {
     const cfg = home.value
     const project = cfg?.projects?.find((p) => p.id === listProject.value)
-    return cfg && project ? { ...cfg, projectId: project.id, folder: project.name } : cfg
+    return cfg && project ? { ...cfg, project: !project.projectless, projectId: project.id, folder: project.name } : cfg
   })
   const listVisible = computed(() => wide.value || mode.value === 'list')
   const listsCurrentProject = computed(
@@ -609,7 +609,7 @@ export function useThread() {
     const project = home.value?.projects?.find((p) => p.id === id)
     if (!project || !home.value || busy.value) return false
     selectProject(id, all)
-    home.value = { ...home.value, projectId: id, folder: project.name, thread: '' }
+    home.value = { ...home.value, project: !project.projectless, projectId: id, folder: project.name, thread: '' }
     return true
   }
   function changeProject(id: string, create = false) {
@@ -617,6 +617,7 @@ export function useThread() {
     if (!cfg || busy.value) return
     if (id ? !cfg.projects?.some((p) => p.id === id) : create || (cfg.projects?.length || 0) < 2)
       return
+    if (create && cfg.projects?.some((p) => p.id === id && p.projectless)) return
     listProject.value = id
     resetList()
     if (wide.value && mode.value !== 'list' && !create) {
@@ -633,6 +634,7 @@ export function useThread() {
   }
   function open(next: 'chat' | 'list' | 'new', id = '', created = false) {
     if (busy.value || !home.value) return
+    if (next === 'new' && !listHome.value?.project) return
     if (next !== 'chat') {
       if (listProject.value) {
         if (!targetProject(listProject.value, false)) return

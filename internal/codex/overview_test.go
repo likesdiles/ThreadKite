@@ -86,6 +86,28 @@ func TestLiveOverviewScope(t *testing.T) {
 		t.Fatal("unchanged overview retransmitted", err)
 	}
 	delete(catalog, inner)
+	ids := []string{lab.ID}
+	loose := &Workspace{Client: client, Control: true, Projectless: func() []string { return ids }}
+	parent.SetGroup([]*Workspace{inner, loose})
+	catalog[loose] = "projectless"
+	result, e := parent.Overview(ctx, catalog, nil, true, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if items := result["items"].([]Summary); len(items) != 1 || items[0].ProjectID != "projectless" || items[0].ID != lab.ID {
+		t.Fatal("projectless mapping", len(items))
+	}
+	if _, e := loose.Open(ctx, lab.ID); e != nil {
+		t.Fatal(e)
+	}
+	ids = nil
+	if _, e := loose.Open(ctx, lab.ID); e == nil {
+		t.Fatal("cached session retained access")
+	}
+	if items, e := loose.List(ctx); e != nil || len(items) != 0 {
+		t.Fatal("empty scope listed threads")
+	}
+	delete(catalog, loose)
 	hidden, err := parent.Overview(ctx, catalog, []string{lab.ID}, true, "")
 	if err != nil || len(hidden["items"].([]Summary)) != 0 {
 		t.Fatal("pin reached an unregistered child", err)

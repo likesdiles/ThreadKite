@@ -20,15 +20,16 @@ import (
 // Only this subset of the resident profile may cross the native UI boundary.
 // A saved site is reused by identity, never by returning its key to the view.
 type PanelSettings struct {
-	Shared   bool
-	Terminal bool
-	Sync     bool
-	Energy   string
-	Folders  []string
-	Ports    string
-	Network  string
-	SiteHost string
-	Contact  string
+	Shared      bool
+	Terminal    bool
+	Projectless bool
+	Sync        bool
+	Energy      string
+	Folders     []string
+	Ports       string
+	Network     string
+	SiteHost    string
+	Contact     string
 }
 type PanelState struct {
 	TerminalAvailable                                    bool
@@ -108,7 +109,7 @@ func (p profile) settings() PanelSettings {
 	if mode == "" {
 		mode = "off"
 	}
-	s := PanelSettings{Contact: p.Contact, Shared: p.Socket == "auto", Terminal: p.Terminal, Sync: p.Sync, Energy: mode, Folders: []string{}, Ports: p.Ports, Network: "lan"}
+	s := PanelSettings{Contact: p.Contact, Shared: p.Socket == "auto", Terminal: p.Terminal, Sync: p.Sync, Projectless: p.Projectless, Energy: mode, Folders: []string{}, Ports: p.Ports, Network: "lan"}
 	if p.Project != "" {
 		s.Folders = append([]string{p.Project}, p.Extra...)
 	}
@@ -145,7 +146,7 @@ func (s PanelSettings) prepareWithSite(previous, selected profile) (profile, err
 		}
 		paths[i] = root
 	}
-	p := profile{Contact: strings.TrimSpace(s.Contact), Energy: s.Energy, Project: paths[0], Extra: paths[1:], Socket: "stdio", Ports: strings.TrimSpace(s.Ports), Managed: true}
+	p := profile{Projectless: s.Projectless, Contact: strings.TrimSpace(s.Contact), Energy: s.Energy, Project: paths[0], Extra: paths[1:], Socket: "stdio", Ports: strings.TrimSpace(s.Ports), Managed: true}
 	if p.Contact != "" && (len(p.Contact) > 254 || !contactRE.MatchString(p.Contact)) {
 		return profile{}, errors.New("请检查 Web Push 联系邮箱")
 	}

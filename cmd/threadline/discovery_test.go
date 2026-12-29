@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -174,5 +175,60 @@ func TestDesktopChooserDoesNotTruncateAtShareLimit(t *testing.T) {
 	sync := profile{Project: paths[0], Sync: true, Index: indexPath(), Excluded: []string{}}
 	if got, err := sync.suggestions(); err != nil || !slices.Equal(got, paths[1:256]) {
 		t.Fatal("auto shares", len(got), err)
+	}
+}
+
+func TestDesktopCodexSQLiteIndexes(t *testing.T) {
+	home := codex.Root(t.TempDir())
+	t.Setenv("CODEX_HOME", home)
+	open := func(name string) *sql.DB {
+		db, err := sql.Open("sqlite", indexFile(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	exec := func(db *sql.DB, stmt string, args ...any) {
+		if _, e := db.Exec(stmt, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if ids := projectlessIDs(); len(ids) != 0 {
+		t.Fatal(ids)
+	}
+	const id = "01234567-89ab-cdef-0123-456789abcdef"
+	state := open(".codex-global-state.sqlite")
+	exec(state, "CREATE TABLE settings (scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key))")
+	exec(state, "INSERT INTO settings VALUES ('other','projectless-thread-ids','[]'),('global','projectless-thread-ids',?)", fmt.Sprintf(`["%s","%s"]`, id, id))
+	if ids := projectlessIDs(); !slices.Equal(ids, []string{id}) {
+		t.Fatal(ids)
+	}
+	exec(state, `UPDATE settings SET value='["../outside"]'`)
+	if ids := projectlessIDs(); len(ids) != 0 {
+		t.Fatal("invalid ID accepted")
+	}
+	exec(state, `DELETE FROM settings`)
+	if ids := projectlessIDs(); len(ids) != 0 {
+		t.Fatal("deleted scope retained")
+	}
+	db := open("state_5.sqlite")
+	exec(db, `CREATE TABLE projects(id TEXT PRIMARY KEY,position INTEGER); CREATE TABLE project_roots(project_id TEXT,position INTEGER,path TEXT);INSERT INTO projects VALUES('p',0)`)
+	paths := []string{codex.Root(t.TempDir()), codex.Root(t.TempDir())}
+	exec(db, "INSERT INTO project_roots VALUES('p',0,?)", paths[0])
+	if got, e := (profile{}).suggestions(); e != nil || !slices.Equal(got, paths[:1]) {
+		t.Fatal("sqlite discovery", got, e)
+	}
+	p := profile{Project: home, Managed: true}
+	if e := p.enableSync(profile{}); e != nil {
+		t.Fatal(e)
+	}
+	exec(db, "INSERT INTO project_roots VALUES('p',1,?)", paths[1])
+	if got, e := p.suggestions(); e != nil || !slices.Equal(got, paths[1:]) {
+		t.Fatal("sync baseline", got, e)
+	}
+	exec(db, "DROP TABLE project_roots")
+	if got, e := p.suggestions(); e == nil || len(got) > 0 {
+		t.Fatal("accepted incomplete schema")
 	}
 }

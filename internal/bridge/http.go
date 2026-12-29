@@ -23,13 +23,15 @@ import (
 
 type inventoryKey struct{}
 type Project struct {
-	OwnerOnly bool             `json:"ownerOnly,omitempty"`
-	ID        string           `json:"id"`
-	Name      string           `json:"name"`
-	Space     *codex.Workspace `json:"-"`
-	Tools     *workspace.Tools `json:"-"`
+	Projectless bool             `json:"projectless,omitempty"`
+	OwnerOnly   bool             `json:"ownerOnly,omitempty"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Space       *codex.Workspace `json:"-"`
+	Tools       *workspace.Tools `json:"-"`
 }
 type App struct {
+	Unfiled      *Project
 	Gravity      antigravity.Local
 	desktopQueue promptQueues
 	Peers        *link.Peers
@@ -324,7 +326,11 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		var target *codex.Workspace
 		if op == "home" && p.Thread != "" {
 			var err error
-			target, err = a.Space.ProjectForThread(ctx, p.Thread)
+			if owner && a.Unfiled != nil && a.Unfiled.Space.Includes(p.Thread) {
+				target = a.Unfiled.Space
+			} else {
+				target, err = a.Space.ProjectForThread(ctx, p.Thread)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -347,6 +353,27 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		}
 	} else if p.ProjectID != "" {
 		return nil, codex.ErrStale
+	}
+	if space != nil && space.Projectless != nil {
+		// No project tools or task creation. Check membership even for a
+		// cached session, before passing a command to the official service.
+		if !owner {
+			return nil, link.Denied
+		}
+		switch op {
+		case "home", "list", "operation.receipt", "codex.account", "codex.usage", "codex.usage.alerts",
+			"push.status", "push.active", "subscribe", "machines", "devices", "audit":
+		case "models":
+			if p.Thread != "" && !space.Includes(p.Thread) {
+				return nil, link.Denied
+			}
+		case "snapshot", "timeline", "history", "retry", "thread.restore", "action", "image", "image.chunk", "image.release":
+			if !space.Includes(p.Thread) {
+				return nil, link.Denied
+			}
+		default:
+			return nil, link.Denied
+		}
 	}
 	if strings.HasPrefix(op, "antigravity.") {
 		return a.desktop(ctx, d, op, p, raw, space, tools, selected)
@@ -453,7 +480,7 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 				folder = entry.Name
 			}
 		}
-		if space.Lab || space.Root == "" {
+		if space.Lab || (space.Root == "" && space.Projectless == nil) {
 			folder = "ThreadKite"
 		}
 		var peer any
@@ -585,7 +612,13 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 		if p.Action.Kind == "queue" {
 			defer a.checkOwner(d.ID)
 		}
-		return true, s.ActFor(ctx, p.Action, actor, a.Store.Active)
+		active := a.Store.Active
+		if space.Projectless != nil {
+			// Deferred prompts must stop when the desktop removes the conversation.
+			id := p.Thread
+			active = func(device string) bool { return a.Store.Active(device) && space.Includes(id) }
+		}
+		return true, s.ActFor(ctx, p.Action, actor, active)
 	case "preview.asset":
 		if !owner || a.Preview == nil {
 			return nil, link.Denied
