@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>站点管理 · ThreadKite</title>
+<link rel="stylesheet" href="/ui.css">
+<script defer src="/ui.js"></script>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M22 1 30.6 11 16.65 22.78 C16.18 26.13 14.06 28.31 9.65 27.61 C6.3 27.11 4.1 28.08 1.4 31 V27.62 C4.2 24.63 6.7 24.55 9.47 25.06 C12.28 25.56 15.3 25.12 16.12 22.19 L10.83 10.82 Z M18.26 5.53 V8.23 L22.96 11 18.26 13.82 V16.53 L25.93 11.68 V10.34 Z"/></svg> ThreadKite <span>站点管理</span></div>
+  <button id="exit" hidden>退出管理</button>
+</div></header>
+<main>
+  <form id="login" class="login">
+    <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 1 1 10 0v3M12 15v2"/></svg>
+    <h1>登录管理台</h1>
+    <p>输入服务器上 <code>admin.key</code> 中的管理密钥。密钥只在当前页面使用。</p>
+    <label for="key">管理密钥</label>
+    <input type="password" required id="key" autocomplete="off" placeholder="粘贴管理密钥" maxlength="128">
+    <button class="primary">登录</button>
+  </form>
+  <section id="workspace" hidden>
+    <div class="heading">
+      <div><h1>站点用户</h1><div id="domain"></div></div>
+      <button class="primary" id="add"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14M10 3v14"/></svg>添加用户</button>
+    </div>
+    <div class="tools">
+      <nav aria-label="按状态筛选">
+        <button data-filter="all" aria-pressed="true">全部 <span></span></button>
+        <button data-filter="online" aria-pressed="false">在线 <span></span></button>
+        <button data-filter="offline" aria-pressed="false">离线 <span></span></button>
+        <button data-filter="paused" aria-pressed="false">已停用 <span></span></button>
+      </nav>
+      <div class="search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>
+      <input id="search" type="search" aria-label="搜索用户或域名" placeholder="搜索用户或域名"></div>
+    </div>
+    <div class="list">
+      <div class="row labels"><span>用户与站点</span><span>连接状态</span><span>创建日期</span><span>操作</span></div>
+      <div id="rows"></div>
+      <div id="empty" hidden></div>
+    </div>
+    <footer>每位用户独立配对，一份配置供一台电脑使用。<button id="refresh">刷新状态</button></footer>
+  </section>
+  <p id="notice" role="status"></p>
+</main>
+<dialog id="dialog" aria-labelledby="title">
+  <form id="action">
+    <h2 id="title"></h2>
+    <p id="detail"></p>
+    <div id="identity"><label for="name">用户名称</label>
+    <input id="name" maxlength="40" placeholder="输入方便识别的昵称" autocomplete="off"></div>
+    <p id="error" role="alert"></p>
+    <div class="buttons"><button id="cancel" type="button">取消</button>
+      <button id="confirm" class="primary">创建站点</button>
+      <a id="download" class="primary" hidden>下载配置文件</a></div>
+  </form>
+</dialog>
+</body>
+</html>

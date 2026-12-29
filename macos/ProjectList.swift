@@ -143,6 +143,7 @@ extension ControlPanel: NSTableViewDataSource, NSTableViewDelegate, NSSearchFiel
     return cell
   }
   func controlTextDidChange(_ obj: Notification) {
+    if let field = obj.object as? NSTextField, field === ports { edit(); return }
     selection.query = search.stringValue
     selection.filter()
     refreshList()

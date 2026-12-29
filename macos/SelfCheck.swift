@@ -93,6 +93,13 @@ enum SelfCheck {
     guard let previous = RelaySite(url.path), previous.preview == nil,
       RelaySite.saved(in: directory).isEmpty
     else { throw Profile.Failure.invalid }
+    let managed = legacy + "THREADLINE_MANAGED_SITE=1\n"
+    let imports = directory.appendingPathComponent("ManagedSites")
+    try write(managed, 0o644)
+    guard let copy = RelaySite.imported(url.path, in: imports), copy.managed, copy.path != url.path,
+      copy.preview == nil, RelaySite(copy.path) == copy else { throw Profile.Failure.invalid }
+    try write(managed + "THREADLINE_PREVIEW_DOMAIN=view.example.com\n")
+    guard RelaySite.imported(url.path, in: imports) == nil else { throw Profile.Failure.invalid }
     let current = legacy + "THREADLINE_PREVIEW_DOMAIN=view.example.com\n"
     try write(current)
     let sites = RelaySite.saved(in: directory)

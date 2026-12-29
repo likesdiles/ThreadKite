@@ -44,7 +44,38 @@ extension MenuController {
 }
 
 extension ControlPanel {
+  func discardStagedSite() {
+    if let stagedSite, stagedSite.managed, stagedSite.path != owner.config?.config {
+      try? Profile.fm.removeItem(atPath: stagedSite.path)
+    }
+    stagedSite = nil
+  }
+
+  @objc func importSite() {
+    guard !saving, let path = owner.pick("选择 .threadline 或 .env 站点文件", folder: false) else { return }
+    stageSite(path)
+  }
+
+  func stageSite(_ path: String) {
+    guard let site = RelaySite.imported(path) else {
+      report("请选择自己的 .threadline 文件。旧版站点文件需设置为权限 600。")
+      return
+    }
+    if stagedSite != nil {
+      network.removeItem(at: firstSite + sites.count)
+    }
+    discardStagedSite()
+    stagedSite = site
+    network.insertItem(withTitle: "跨网访问 · " + site.host + "（待保存）", at: firstSite + sites.count)
+    network.selectItem(at: firstSite + sites.count)
+    network.toolTip = site.host
+    edit()
+  }
+
   func loadNetwork() {
+    discardStagedSite()
+    ports.stringValue = owner.config?.ports ?? ""
+    network.toolTip = nil
     network.removeAllItems()
     activeSite = nil
     activeHost = "局域网 · 同一 Wi-Fi"
@@ -59,13 +90,14 @@ extension ControlPanel {
     firstSite = network.numberOfItems
     sites = RelaySite.saved().filter { $0.path != owner.config?.config }
     for site in sites { network.addItem(withTitle: "跨网访问 · " + site.host) }
-    network.addItem(withTitle: "跨网访问 · 手动导入站点文件…")
+
   }
 
   var scopeChanged: Bool {
     guard let cfg = owner.config else { return !selection.selected.isEmpty }
     return selection.picked != previous || (terminal.state == .on) != (cfg.terminal == true)
       || (sync.state == .on) != (cfg.ownerManifest != nil)
+      || ports.stringValue != (cfg.ports ?? "")
       || network.indexOfSelectedItem != originalChoice
   }
   var dirty: Bool {
@@ -85,10 +117,18 @@ extension ControlPanel {
     let n = selection.selected.count
     save.title = saving ? "检查中…" : first ? "一键启用并配对" : "保存更改"
     save.isEnabled = !saving && !loading && dirty && n > 0 && n <= 256
+    importButton.isEnabled = !saving
+    ports.isEnabled = !saving
     manageSync.isEnabled = !dirty && !saving && !loading
     notice.textColor = .secondaryLabelColor
     if loading {
       notice.stringValue = "正在读取本机 Codex 项目…"
+    } else if !Settings.validPorts(ports.stringValue) {
+      report("预览端口应为 1024 至 65535 的数字，多个端口用英文逗号分隔。")
+      save.isEnabled = false
+    } else if !ports.stringValue.isEmpty && (n > 1 || sync.state == .on || (selection.picked == previous && owner.config?.manifest != nil)) {
+      report("多项目或自动同步模式请留空预览端口。")
+      save.isEnabled = false
     } else if n > 256 {
       report("最多可选择 256 个固定项目。")
     } else if terminal.state == .on && owner.config?.terminal != true {
@@ -160,15 +200,12 @@ extension ControlPanel {
       cfg.config = site.path
       cfg.preview = site.preview ?? ""
     } else {
-      guard let path = owner.pick("选择本机私有的 .threadline 或 .env 站点文件", folder: false) else {
-        return false
-      }
-      guard let site = RelaySite(path) else {
-        report("请选择属于当前用户、权限为 600 的有效站点文件。")
+      guard let site = stagedSite, RelaySite(site.path) == site else {
+        report("站点文件已变化，请重新导入。")
         return false
       }
       guard
-        let suffix = site.preview ?? owner.field("网页预览域名", "例如 view.example.com。留空只连接 Codex。", "")
+        let suffix = site.managed ? "" : site.preview ?? owner.field("网页预览域名", "例如 view.example.com。留空只连接 Codex。", "")
       else { return false }
       cfg.config = site.path
       cfg.preview = suffix
@@ -188,6 +225,7 @@ extension ControlPanel {
       root: root.path, config: "", preview: "", contact: owner.config?.contact ?? "",
       terminal: terminal.state == .on)
     guard assignSite(&cfg) else { return }
+    cfg.ports = ports.stringValue.isEmpty ? nil : ports.stringValue
     let first = owner.config == nil
     let promoted = synced.intersection(selection.selected).count
     let warning = promoted > 0 ? "有 \(promoted) 个仅机主项目将改为固定共享，协作者也可访问。\n" : ""

@@ -205,6 +205,10 @@ struct PanelCheck {
       try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
       return LocalProject(name: name, path: url.path)
     }
+    let checks = URL(fileURLWithPath: home).appendingPathComponent("TestSites")
+    try FileManager.default.createDirectory(at: checks, withIntermediateDirectories: false)
+    try SelfCheck.checkSites(checks)
+    print("Verified private site import from a browser download.")
     let site = Profile.base.appendingPathComponent("Sites/desk.example.com.threadline")
     try FileManager.default.createDirectory(
       at: site.deletingLastPathComponent(), withIntermediateDirectories: true,
@@ -413,7 +417,21 @@ struct PanelCheck {
     mockMenu.onEvent = { event in
       if case .apply(let scope, _, _) = event { requests.append(scope) }
     }
-    first.network.selectItem(at: 1)
+    precondition(first.importButton.title == "导入站点")
+    let managed = checks.appendingPathComponent("friend.threadline")
+    try Data(("DESK_HOST=friend.example.org\nTHREADLINE_RELAY_KEY=" + String(repeating: "b", count: 64) + "\nTHREADLINE_MANAGED_SITE=1\n").utf8).write(to: managed)
+    first.stageSite(managed.path)
+    guard let draft = first.stagedSite, first.network.titleOfSelectedItem?.contains("friend.example.org") == true,
+      owner.config == nil else { exit(15) }
+    first.stageSite("/missing/not-a-site")
+    precondition(first.stagedSite == draft)
+    first.ports.stringValue = "5173"
+    first.edit()
+    precondition(!first.save.isEnabled)
+    first.ports.stringValue = ""
+    first.edit()
+    precondition(first.sites.first?.host == "desk.example.com")
+    first.network.selectItem(at: first.firstSite)
     first.applySettings()
     let until = Date().addingTimeInterval(5)
     while requests.isEmpty && Date() < until { drain() }
@@ -424,6 +442,8 @@ struct PanelCheck {
       print("Panel save failed", first.notice.stringValue)
       exit(14)
     }
+    precondition(!FileManager.default.fileExists(atPath: draft.path))
+    precondition(Settings.validPorts("1024,5173,65535") && !Settings.validPorts("80") && !Settings.validPorts("8080,"))
     let revision = ProjectRevision.Stamp.read(Profile.file.path)
     first.auto.performClick(nil)
     first.applySettings()

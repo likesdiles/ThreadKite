@@ -207,6 +207,7 @@ struct Settings: Codable, Equatable {
   var root: String
   var config: String
   var preview: String
+  var ports: String?
   var contact: String
   var manifest: String?
   var terminal: Bool?
@@ -246,6 +247,12 @@ struct Settings: Codable, Equatable {
     ownerManifest = Profile.menu.appendingPathComponent("owner-" + UUID().uuidString + ".json").path
     excluded = known.map(\.path)
   }
+  static func validPorts(_ value: String) -> Bool {
+    value.isEmpty || value.split(separator: ",", omittingEmptySubsequences: false).allSatisfy {
+      guard $0.allSatisfy({ $0.isASCII && $0.isNumber }), let port = Int($0) else { return false }
+      return (1024...65535).contains(port)
+    }
+  }
   var relay: Bool { !config.isEmpty }
   var projects: [LocalProject] {
     if let manifest {
@@ -259,6 +266,7 @@ struct Settings: Codable, Equatable {
     {
       return false
     }
+    if let ports, !ports.isEmpty, manifest != nil || !Settings.validPorts(ports) { return false }
     let list = projects
     guard list.first?.path == root, list.count <= 256, Set(list.map(\.path)).count == list.count,
       list.allSatisfy({
@@ -281,6 +289,7 @@ struct Settings: Codable, Equatable {
     args += selection + ["-socket", "auto", "-control"]
     if let ownerManifest { args += ["-owner-projects", ownerManifest] }
     if terminal == true { args.append("-terminal") }
+    if let ports, !ports.isEmpty { args += ["-ports", ports] }
     if let dataFolder { args += ["-data", Profile.base.appendingPathComponent(dataFolder).path] }
     if relay && !preview.isEmpty {
       args += ["-preview-domain", preview]

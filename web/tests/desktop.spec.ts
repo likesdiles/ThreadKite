@@ -23,7 +23,8 @@ test.beforeEach(async ({ page }) => {
       Shared: false,
       Terminal: false,
       Energy: 'off',
-      SiteFile: '',
+      SiteHost: '',
+      Contact: '',
       Ports: fresh ? '' : '5173,8080',
     }
     const state = {
@@ -72,7 +73,7 @@ test.beforeEach(async ({ page }) => {
       State: async () => JSON.parse(JSON.stringify(state)),
       Discover: async () => [...settings.Folders, 'D:\\Projects\\临时项目', 'D:\\Projects\\不共享'],
       ChooseFolder: async () => 'D:\\Projects\\数据看板',
-      ChooseSite: async () => 'D:\\example.threadline',
+      ChooseSite: async () => 'friend.example.org',
       Login: async (v: boolean) => {
         state.Login = v
       },
@@ -102,6 +103,7 @@ test.beforeEach(async ({ page }) => {
         Fingerprint: 'ABC'.repeat(20),
       }),
       Diagnose: async () => '兼容性检查通过',
+      RevokeAll: async () => { state.Devices = [] },
       Revoke: async (id: string) => {
         state.Devices = state.Devices.filter((d) => d.id !== id)
       },
@@ -262,6 +264,12 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await button('撤销配对').last().click()
   await page.getByRole('dialog').getByRole('button', { name: '撤销配对' }).click()
   await expect(button('撤销配对')).toHaveCount(1)
+  await button('撤销全部配对…').click()
+  await button('取消').click()
+  await expect(button('撤销配对')).toHaveCount(1)
+  await button('撤销全部配对…').click()
+  await button('确认撤销全部').click()
+  await expect(button('撤销配对')).toHaveCount(0)
   await button('暂停手机入口').click()
   await expect(button('启动手机入口')).toBeEnabled()
   await expect(button('配对手机')).toBeDisabled()
@@ -363,4 +371,26 @@ test('Windows 首次启用 · 入口就绪才弹码，托盘操作不覆盖确�
   await tray('changed', { Running: false })
   await expect(dialog).toHaveCount(0)
   await expect.poll(cancellations).toHaveLength(3)
+})
+
+test('Windows 私有站点只显示域名，导入与通知设置保存前可还原', async ({ page }) => {
+  await page.goto('https://panel.test/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('连接与网络').click()
+  await button('免服务器连接向导').click()
+  await expect(page.getByRole('dialog')).toContainText('防火墙')
+  await button('返回连接设置').click()
+  await button('导入站点').click()
+  await expect(page.getByLabel('连接方式')).toHaveValue('file')
+  await expect(page.getByText(/请核对站点/)).toContainText('https://friend.example.org')
+  await button('通用设置').click()
+  await page.getByLabel('Web Push 联系邮箱').fill('owner@example.org')
+  await button('接管并启动').click()
+  await expect(page.getByRole('dialog')).toContainText('friend.example.org')
+  await expect(page.getByRole('dialog')).toContainText('推送服务')
+  await button('取消').click()
+  await button('还原').click()
+  await expect(page.getByLabel('Web Push 联系邮箱')).toHaveValue('')
+  await button('连接与网络').click()
+  await expect(page.getByLabel('连接方式')).toHaveValue('saved')
 })

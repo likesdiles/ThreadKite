@@ -103,6 +103,22 @@ type Hub struct {
 	digest []byte
 	mu     sync.RWMutex
 	active *yamux.Session
+	// Managed sites have independent quotas and never replace an active agent.
+	slots   chan struct{}
+	retired bool
+}
+
+// Remove the old session synchronously, then do network I/O outside the registry lock.
+func (h *Hub) retire() func() error {
+	h.mu.Lock()
+	h.retired = true
+	old := h.active
+	h.active = nil
+	h.mu.Unlock()
+	if old != nil {
+		return old.Close
+	}
+	return nil
 }
 
 func (h *Hub) authorized(value string) bool {
@@ -118,11 +134,20 @@ func (h *Hub) authorized(value string) bool {
 }
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == path {
-		if r.Header.Get("Origin") != "" || !h.authorized(r.Header.Get("Authorization")) {
+		if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Authorization")) != 1 || !h.authorized(r.Header.Get("Authorization")) {
 			http.Error(w, "forbidden", 403)
 			return
 		}
-		up := websocket.Upgrader{}
+		if h.slots != nil {
+			h.mu.RLock()
+			busy := h.retired || h.active != nil
+			h.mu.RUnlock()
+			if busy {
+				http.Error(w, "site busy", http.StatusConflict)
+				return
+			}
+		}
+		up := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
 		ws, e := up.Upgrade(w, r, nil)
 		if e != nil {
 			return
@@ -134,6 +159,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.mu.Lock()
+		if h.retired || h.slots != nil && h.active != nil {
+			h.mu.Unlock()
+			session.Close()
+			return
+		}
 		old := h.active
 		h.active = session
 		h.mu.Unlock()
@@ -164,6 +194,15 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.Out.URL.Host = "local-agent"
 		p.Out.Host = p.In.Host
 	}, ErrorLog: log.New(io.Discard, "", 0)}
+	if h.slots != nil {
+		proxy.ModifyResponse = func(res *http.Response) error {
+			for _, name := range []string{"Set-Cookie", "Clear-Site-Data", "Alt-Svc", "Access-Control-Allow-Origin", "Access-Control-Allow-Credentials"} {
+				res.Header.Del(name)
+			}
+			res.Header.Set("Referrer-Policy", "no-referrer")
+			return nil
+		}
+	}
 	proxy.ServeHTTP(w, r)
 }
 func Connect(ctx context.Context, origin, key string, handler http.Handler) error {

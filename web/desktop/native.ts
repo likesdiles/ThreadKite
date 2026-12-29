@@ -6,7 +6,8 @@ export interface Settings {
   Folders: string[]
   Ports: string
   Network: 'lan' | 'saved' | 'file'
-  SiteFile: string
+  SiteHost: string
+  Contact: string
 }
 export interface Rule {
   Device: string
@@ -55,6 +56,7 @@ interface Desktop {
   CancelPair(id: string): Promise<void>
   ExportCertificate(): Promise<void>
   Revoke(id: string): Promise<void>
+  RevokeAll(): Promise<void>
   Gravity(root: string, device: string, mode: string): Promise<string>
   OpenCodex(mode: 'cli' | 'desktop'): Promise<string>
   Diagnose(): Promise<string>
