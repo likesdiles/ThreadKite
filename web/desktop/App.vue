@@ -86,6 +86,8 @@ const unselected = computed(() => {
 const checked = ref<string[]>([])
 const pair = ref<Pairing>()
 const pairError = ref('')
+const pairCopied = ref(false)
+const copyingPair = ref(false)
 const secondsLeft = ref(300)
 let timer: number | undefined
 let generation = 0
@@ -374,6 +376,8 @@ async function showPair() {
   const before = hideCount
   const invite = await api().Pair()
   if (document.hidden || before !== hideCount) return cancelInvite(invite.ID)
+  pairCopied.value = false
+  pairError.value = ''
   pair.value = invite
   const expires = Date.now() + 300000
   secondsLeft.value = 300
@@ -387,7 +391,21 @@ async function showPair() {
       notice.value = '二维码已过期，请重新点击「配对手机」。'
     }
   }, 1000)
-
+}
+async function copyPairLink() {
+  const id = pair.value?.ID
+  if (!id || copyingPair.value) return
+  copyingPair.value = true
+  pairCopied.value = false
+  pairError.value = ''
+  try {
+    await api().CopyPairLink(id)
+    if (pair.value?.ID === id) pairCopied.value = true
+  } catch {
+    if (pair.value?.ID === id) pairError.value = '复制失败，请检查剪贴板权限或重新配对。'
+  } finally {
+    copyingPair.value = false
+  }
 }
 async function exportCert() {
   if (busy.value) return
@@ -638,7 +656,7 @@ function unpair(id: string, name: string) {
           </label>
           <p v-if="draft.Projectless">按 Codex 会话 ID 同步，无需添加工作目录。该分组不提供文件工具或终端。</p>
           <p class="alert" v-if="state.SyncIssue">
-            自动共享已暂停，手动添加的目录仍可使用。请点「从 Codex 选择」核对项目，索引升级后需重新保存。
+            无法读取 Codex 项目索引，已暂停自动共享。固定目录仍可用，请检查当前 Windows 账号和 Codex 主目录。
           </p>
           <p v-if="projectFilter === '自动同步'">
             在 Codex 移除项目或关闭同步后，对应的自动授权也会收回。
@@ -959,16 +977,20 @@ function unpair(id: string, name: string) {
       <img class="qr" :src="pair.Image" alt="五分钟内仅可使用一次的机主配对二维码" />
       <p>
         剩余 {{ Math.floor(secondsLeft / 60) }}:{{ String(secondsLeft % 60).padStart(2, '0') }} ·
-        仅可使用一次，请勿转发。关闭后未使用的码将失效。
+        二维码和链接共用一次邀请，请勿转发。关闭后未使用的码将失效，链接也会失效。
       </p>
       <template v-if="pair.Fingerprint"
-        ><p>首次使用请先导出公开证书，在手机核对 SHA-256 指纹并信任，再扫码。</p>
+        ><p>首次使用请先导出公开证书，在手机核对 SHA-256 指纹并信任，再扫码或打开链接。</p>
         <code>{{ pair.Fingerprint }}</code></template
       >
+      <p role="status" v-if="pairCopied">已复制配对链接，请保持此窗口打开，直至手机配对完成。</p>
       <p role="alert" v-if="pairError">{{ pairError }}</p>
       <div class="actions">
         <button v-if="pair.Fingerprint" :disabled="busy" @click="exportCert">
           <Download />导出公开证书
+        </button>
+        <button :disabled="busy || copyingPair" @click="copyPairLink">
+          <Copy />复制配对链接
         </button>
         <button class="primary" @click="dismiss">关闭二维码</button>
       </div>

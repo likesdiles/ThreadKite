@@ -21,6 +21,8 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 ## New in 0.11.0
 
+- **Copy a pairing link on Windows.** Choose **配对手机 → 复制配对链接** and open it on your phone. The QR code and link share one five-minute invitation. Keep the dialog open until pairing completes.
+- **Keep notification channels on the host.** Mac and Windows store settings, enabled status and the latest 20 receipts per site. Upgrading migrates channels in the current pairing scope. Changing projects or revoking a device leaves delivery active. A paired owner can pause or delete the channel.
 - **Sync projectless chats.** On Mac or Windows, open **共享项目** and enable **同步已有及新增的无项目会话（仅机主）**. Save and select **无项目会话 · 仅机主** in the phone’s project picker. This setting is off by default and separate from automatic project sync.
 - **Switch between Codex and Antigravity in one workspace.** Select a chat or open a notification to read it in the main pane. The sidebar stays visible on wide screens. On a phone, tap the top-left button to return to the list.
 - **Start a chat with the selected provider.** Filter by Antigravity and choose a project or independent chat in the sidebar. The list marks drafts and messages that need a receipt check.
@@ -35,7 +37,7 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 ### Received a `.threadline` file?
 
-Install the standard desktop app on the computer running Codex. Select your projects, open **连接与网络 → 导入站点** (Network → Import site), choose the file and check the hostname with the administrator. Save, enable access and scan the QR code on **your own computer** with your phone. A phone browser is enough. Keep the file private and remove extra copies after setup.
+Install the standard desktop app on the computer running Codex. Select your projects, open **连接与网络 → 导入站点** (Network → Import site), choose the file and check the hostname with the administrator. Save, enable access and scan the QR code on **your own computer** or copy the pairing link and open it on your phone. A phone browser is enough. Keep the file private and remove extra copies after setup.
 
 The administrator can suspend or resume a relay, reissue the configuration to invalidate the old key, or permanently delete a suspended site. Deletion leaves local projects and conversations intact. Revoke lost phones on the computer as well, since direct connections can remain active.
 
@@ -75,6 +77,10 @@ The administrator can suspend or resume a relay, reissue the configuration to in
 If a port is missing, first open `http://127.0.0.1:PORT` on the host. On Windows, enter the allowed port in the host settings and save. On macOS and Linux, automatic discovery checks the process owner and its working directory. Start the development server under your account from the shared project or a subdirectory, then choose **刷新端口** (Refresh ports). A service started elsewhere can be missing even if its source is in the project. Mac multi-project mode does not accept manual `-ports`.
 
 If the port appears but the site blocks embedding with `frame-ancestors 'none'`, try **新窗口打开** (Open in new window) in the private preview. Keep admin pages protected and avoid creating public links to them.
+
+### Codex project discovery
+
+Mac and Windows first check the project tables in `state_5.sqlite`. If those tables are absent, they read `local-projects` and `project-order` from `.codex-global-state.sqlite`. Only a missing SQLite project index permits the legacy `.codex-global-state.json` fallback. An empty or damaged index never restores a stale list of shares. Automatic sync is for new local projects and owner devices only.
 
 ### Projectless conversations and permissions
 
@@ -140,7 +146,7 @@ These desktop builds are previews. The Mac app is ad hoc signed and has no Apple
 
 1. Verify the source and SHA-256, open the installer and select **安装并打开** (Install and open). If prompted, allow WebView2 to download. Sign in to Codex. If the CLI is missing, open the official guide from the panel and choose **重新检测** (Check again) after installation.
 2. Choose **从 Codex 选择** (Select from Codex) or **添加文件夹** (Add folder). Only the primary project is available to authorized collaborators. Additional projects are owner-only.
-3. On the same LAN, select **一键启用并配对** (Enable and pair) and confirm the folders. Export the public certificate, verify its fingerprint and trust it on the phone before scanning. The panel shows the paired device name.
+3. On the same LAN, select **一键启用并配对** (Enable and pair) and confirm the folders. Export the public certificate, verify its fingerprint and trust it on the phone before scanning or opening the copied link. The panel shows the paired device name.
 
 Reopen the panel via the tray or Start menu. Right-click the tray icon to pair another phone. Closing an unused code cancels the invitation. For remote access import a private station file for an existing relay under **连接与网络** (Network). See [operations](docs/operations.en.md) for host setup and [Antigravity](docs/antigravity.md) for Gemini sessions.
 
@@ -163,7 +169,7 @@ On macOS or Linux, run `npm --prefix web ci --ignore-scripts`. Install NSIS 3.09
 
 </details>
 
-When you enable automatic sync, choose **选择已有项目** to review existing projects. You can also use **从 Codex 选择** at any time. The list uses the Windows account’s Codex project database and falls back to the legacy JSON index when the project tables are absent. Review and save your selection when switching indexes. Use **添加文件夹** for local CLI folders missing from the index. Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
+When you enable automatic sync, choose **选择已有项目** to review existing projects. You can also use **从 Codex 选择** at any time. Windows preserves fixed folders and exclusions. Older profiles without a sync start time use the last settings write as a conservative cutoff. Select older folders manually when needed. Use **添加文件夹** for local CLI folders missing from the index. Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
 
 **任务防休眠** (Prevent idle sleep) can be off, limited to AC power or enabled on battery as well. It applies while attached Codex tasks run or await approval. It does not override lid closure or manual sleep. During a relay outage, pairing pauses until the connection recovers.
 

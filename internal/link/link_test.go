@@ -402,3 +402,50 @@ func TestCancelInviteOnlyPendingInScope(t *testing.T) {
 		t.Fatal("late cancellation affected a paired device", err)
 	}
 }
+
+func TestPendingOwnerInvite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.sqlite")
+	s, err := Open(path, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	other, err := Open(path, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	for _, mode := range []string{"cancel", "expired", "claimed", "reader"} {
+		role := "owner"
+		if mode == "reader" {
+			role = mode
+		}
+		token, err := s.Invite("test", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _, _ := strings.Cut(token, ".")
+		if v, e := other.PendingOwnerInvite(id); v != "" || e != Denied {
+			t.Fatal("cross-scope invite")
+		}
+		if role == "owner" {
+			if v, e := s.PendingOwnerInvite(id); v != token || e != nil {
+				t.Fatal("copy must reuse the active invitation")
+			}
+		}
+		switch mode {
+		case "cancel":
+			err = s.CancelInvite(id)
+		case "expired":
+			_, err = s.db.Exec("UPDATE devices SET issued=unixepoch()-301 WHERE id=?", id)
+		case "claimed":
+			_, err = s.claim(Device{ID: id, Role: role}, "phone")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, e := s.PendingOwnerInvite(id); v != "" || e != Denied {
+			t.Fatal(mode)
+		}
+	}
+}

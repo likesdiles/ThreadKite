@@ -19,7 +19,10 @@ struct LocalProject: Codable, Equatable {
   // Desktop metadata only suggests folders. Authorization always uses a
   // snapshot of the folders the owner actually confirmed.
   private struct Index: Decodable {
-    struct Entry: Decodable { let rootPaths: [String]? }
+    struct Entry: Decodable {
+      let rootPaths: [String]?
+      let createdAt: Int64?
+    }
     let local: [String: Entry]?
     let order: [String]?
     let legacy: [String]?
@@ -29,7 +32,7 @@ struct LocalProject: Codable, Equatable {
       case legacy = "electron-saved-workspace-roots"
     }
   }
-  static func suggestions(from data: Data) -> [LocalProject]? {
+  static func suggestions(from data: Data, sync: Settings? = nil, global: Bool = false) -> [LocalProject]? {
     // Ignore unrelated desktop state (prompts, pane layout, history, etc.).
     guard let index = try? JSONDecoder().decode(Index.self, from: data),
       index.local != nil || index.legacy != nil
@@ -37,10 +40,17 @@ struct LocalProject: Codable, Equatable {
     let byID = index.local ?? [:]
     var ids = Set<String>()
     var paths = [String]()
+    let existing = Set(sync?.synced.map(\.path) ?? [])
+    let since = sync?.syncStart.map { Int64($0.timeIntervalSince1970 * 1000) }
     for id in (index.order ?? []) + byID.keys.sorted() where ids.insert(id).inserted {
-      paths += byID[id]?.rootPaths ?? []
+      guard let entry = byID[id] else { continue }
+      for path in entry.rootPaths ?? [] {
+        if let since, (entry.createdAt ?? 0) <= since, !existing.contains(path) { continue }
+        paths.append(path)
+      }
     }
-    paths += index.legacy ?? []
+    if !global || index.local == nil { paths += index.legacy ?? [] }
+    guard paths.count <= 1024 else { return nil }
     return folders(paths, canonicalOnly: true)
   }
 
@@ -106,11 +116,14 @@ enum Profile {
     projectIndex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite")
   }
 
+  static var globalDatabase: URL {
+    projectIndex.deletingLastPathComponent().appendingPathComponent(".codex-global-state.sqlite")
+  }
+
   // Newer desktops keep updating project_roots after the JSON index stops
   // changing. Only a missing project schema permits legacy discovery. Never
   // resurrect an old list on a locked, invalid or intentionally empty index.
-  private static func indexedProjects(for cfg: Settings?) throws -> [LocalProject]? {
-    let file = projectDatabase
+  private static func indexedProjects(in file: URL, for cfg: Settings?) throws -> [LocalProject]? {
     if !fm.fileExists(atPath: file.path) { return nil }
     let attrs = try fm.attributesOfItem(atPath: file.path)
     guard attrs[.type] as? FileAttributeType == .typeRegular,
@@ -126,6 +139,36 @@ enum Profile {
       guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement
       else { throw Failure.invalid }
       return statement
+    }
+    if file == globalDatabase {
+      let table = try prepare("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='settings'")
+      defer { sqlite3_finalize(table) }
+      guard sqlite3_step(table) == SQLITE_ROW else { throw Failure.invalid }
+      if sqlite3_column_int(table, 0) == 0 { return nil }
+      let query = try prepare("""
+        SELECT key, value FROM settings
+        WHERE scope='global' AND key IN ('local-projects','project-order','electron-saved-workspace-roots')
+        """)
+      defer { sqlite3_finalize(query) }
+      var fields = [String: Any]()
+      while true {
+        switch sqlite3_step(query) {
+        case SQLITE_DONE:
+          guard fields["local-projects"] != nil || fields["electron-saved-workspace-roots"] != nil else { return nil }
+          let raw = try JSONSerialization.data(withJSONObject: fields)
+          guard let items = LocalProject.suggestions(from: raw, sync: cfg, global: true)
+          else { throw Failure.invalid }
+          return items
+        case SQLITE_ROW:
+          guard let name = sqlite3_column_text(query, 0), sqlite3_column_type(query, 1) == SQLITE_TEXT,
+            sqlite3_column_bytes(query, 1) <= 32 << 20,
+            let bytes = sqlite3_column_text(query, 1)
+          else { throw Failure.invalid }
+          let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 1)))
+          fields[String(cString: name)] = try JSONSerialization.jsonObject(with: data)
+        default: throw Failure.invalid
+        }
+      }
     }
     let schema = try prepare(
       "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('projects','project_roots')")
@@ -162,7 +205,9 @@ enum Profile {
   }
   static func discovered(for cfg: Settings? = nil) -> [LocalProject]? {
     do {
-      if let projects = try indexedProjects(for: cfg) { return projects }
+      for file in [projectDatabase, globalDatabase] {
+        if let projects = try indexedProjects(in: file, for: cfg) { return projects }
+      }
     } catch { return nil }
     let file = projectIndex
     if !fm.fileExists(atPath: file.path) { return [] }
@@ -191,13 +236,15 @@ struct ProjectRevision: Equatable {
     }
   }
   let index: Stamp?
-  let database, wal: Stamp?
+  let database, wal, global, globalWal: Stamp?
   let fixed: Stamp?
   let synced: Stamp?
   init(_ cfg: Settings) {
     index = Stamp.read(Profile.projectIndex.path)
     database = Stamp.read(Profile.projectDatabase.path)
     wal = Stamp.read(Profile.projectDatabase.path + "-wal")
+    global = Stamp.read(Profile.globalDatabase.path)
+    globalWal = Stamp.read(Profile.globalDatabase.path + "-wal")
     fixed = cfg.manifest.flatMap(Stamp.read)
     synced = cfg.ownerManifest.flatMap(Stamp.read)
   }
@@ -305,7 +352,7 @@ struct Settings: Codable, Equatable {
     case "reset": args.append("-reset-devices")
     case "socket": args.append("-print-socket")
     default:
-      args += ["-quiet", "-energy-policy", Profile.menu.appendingPathComponent("energy.json").path]
+      args += ["-quiet", "-host-channels", "-energy-policy", Profile.menu.appendingPathComponent("energy.json").path]
       if let initial, !initial.isEmpty { args += ["-initial-thread", initial] }
     }
     return args

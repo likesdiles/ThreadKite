@@ -248,7 +248,7 @@ func TestChannelLifecycle(t *testing.T) {
 	if err := s.Revoke(d.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(call("list", struct{}{}).Channels) != 0 {
+	if _, err := n.Channels(t.Context(), d, "channels.list", json.RawMessage(`{}`)); err != Denied {
 		t.Fatal("revocation")
 	}
 	n.Notify("failed", "private-project")
@@ -308,5 +308,90 @@ func TestChannelMailTLS(t *testing.T) {
 	result := submitMail(conn, destination{"example.com", "mail-pass", "a@example.com", "b@example.com"}, "test")
 	if err := <-done; err != nil || result != "accepted" {
 		t.Fatal(result, err)
+	}
+}
+
+func TestHostChannelMigrationAndIsolation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.sqlite")
+	open := func(scope, site string) (*Notifier, Device) {
+		t.Helper()
+		s, err := Open(path, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		if site != "" {
+			if err = s.UseHostChannels(site); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id, _ := pairTestDevice(t, s)
+		n, err := s.Notifications("", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n, Device{ID: id, Role: "owner"}
+	}
+	call := func(n *Notifier, d Device, op string, raw string) channelResponse {
+		t.Helper()
+		out, err := n.Channels(t.Context(), d, "channels."+op, json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(out)
+		if strings.Contains(string(b), "access_token") || strings.Contains(string(b), "fixture-secret") {
+			t.Fatal("credentials exposed")
+		}
+		return out.(channelResponse)
+	}
+	const site = "https://a.example.org"
+	const input = `{"provider":"dingtalk","target":"https://oapi.dingtalk.com/robot/send?access_token=fixture-secret","name":"demo","enabled":true,"events":["done"]}`
+	old, creator := open("original", "")
+	channel := call(old, creator, "save", input).Channels[0]
+	if !old.recordDelivery(channel.ID, channel.Version, channelReceiptEntry{Event: "done", Result: "accepted"}) {
+		t.Fatal("receipt")
+	}
+	legacy, legacyOwner := open("unknown", "")
+	call(legacy, legacyOwner, "save", input)
+	host, owner := open("original", site)
+	if err := host.Store.Revoke(creator.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, e := host.Channels(t.Context(), creator, "channels.list", json.RawMessage(`{}`)); e != Denied {
+		t.Fatal("revoked creator retained access")
+	}
+	if _, e := host.Channels(t.Context(), legacyOwner, "channels.save", json.RawMessage(input)); e != Denied {
+		t.Fatal("unrelated owner retained access")
+	}
+	if len(call(host, owner, "list", "{}").Channels) != 1 || len(call(legacy, legacyOwner, "list", "{}").Channels) != 1 {
+		t.Fatal("unsafe legacy migration")
+	}
+	if err := host.Store.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	changed, paired := open("updated-projects", site)
+	raw := fmt.Sprintf(`{"historyId":%q}`, channel.ID)
+	result := call(changed, paired, "list", raw)
+	if !result.HostChannels || len(result.Channels) != 1 || result.Channels[0].ID != channel.ID || !result.Channels[0].Enabled || changed.channels.workers[channel.ID] == nil || len(result.Receipts) != 1 || result.Receipts[0].Result != "accepted" {
+		t.Fatal("lost host channel or receipts")
+	}
+	other, foreign := open("another", "https://b.example.org")
+	if r := call(other, foreign, "list", raw); len(r.Channels)+len(r.Receipts) != 0 {
+		t.Fatal("cross-site read")
+	}
+	del := fmt.Sprintf(`{"id":%q,"version":%q}`, channel.ID, channel.Version)
+	if call(other, foreign, "delete", del).Issue != "changed" {
+		t.Fatal("cross-site delete")
+	}
+	if r := call(changed, paired, "delete", del); r.Issue != "" || len(r.Channels) != 0 {
+		t.Fatal("explicit delete failed")
+	}
+	call(changed, paired, "save", input)
+	if err := changed.Store.Revoke(paired.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, nextOwner := open("new-pairing", site)
+	if len(call(next, nextOwner, "list", "{}").Channels) != 1 {
+		t.Fatal("lost newly created channel")
 	}
 }

@@ -121,6 +121,7 @@ struct PanelCheck {
     defer {
       try? FileManager.default.removeItem(at: index)
       try? FileManager.default.removeItem(at: file)
+      try? FileManager.default.removeItem(at: Profile.globalDatabase)
     }
     var db: OpaquePointer?
     precondition(sqlite3_open(file.path, &db) == SQLITE_OK)
@@ -131,10 +132,26 @@ struct PanelCheck {
     execute("PRAGMA journal_mode=WAL")
     execute("CREATE TABLE threads(id TEXT)")
     precondition(Profile.discovered() == [folders[0]])
-    let before = ProjectRevision(cfg)
     let root = (folders[0].path as NSString).deletingLastPathComponent
       .replacingOccurrences(of: "'", with: "''")
     let now = Int64(Date().timeIntervalSince1970 * 1000) + 1000
+    execute("ATTACH DATABASE '\(Profile.globalDatabase.path.replacingOccurrences(of: "'", with: "''"))' AS globals")
+    execute("PRAGMA globals.journal_mode=WAL")
+    execute("CREATE TABLE globals.settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key))")
+    let oldRevision = ProjectRevision(cfg)
+    execute("""
+      INSERT INTO globals.settings VALUES
+      ('global','local-projects','{"old":{"rootPaths":["\(root)/Atlas Studio"],"createdAt":1},"new":{"rootPaths":["\(root)/Design System"],"createdAt":\(now)}}'),
+      ('global','project-order','["new","old"]'),('other','local-projects','broken')
+      """)
+    precondition(ProjectRevision(cfg) != oldRevision)
+    precondition(Profile.discovered() == [folders[3], folders[1]])
+    precondition(Profile.discovered(for: cfg) == [folders[3]])
+    execute("UPDATE globals.settings SET value='{}' WHERE scope='global' AND key='local-projects'")
+    precondition(Profile.discovered() == [])
+    execute("UPDATE globals.settings SET value='broken' WHERE scope='global' AND key='local-projects'")
+    precondition(Profile.discovered() == nil)
+    let before = ProjectRevision(cfg)
     execute("""
       CREATE TABLE projects(id INTEGER,position INTEGER,created_at_ms INTEGER);
       CREATE TABLE project_roots(project_id INTEGER,position INTEGER,path TEXT);

@@ -33,6 +33,7 @@ test.beforeEach(async ({ page }) => {
       TerminalAvailable: true,
       DesktopConnected: false,
       Synced: [] as string[],
+      copyFailed: false,
       cancelled: [] as string[],
       Configured: !fresh,
       Managed: false,
@@ -94,6 +95,9 @@ test.beforeEach(async ({ page }) => {
         if (!state.Settings.Shared || !state.Running) throw Error('共享未开启')
         if (mode === 'desktop') state.DesktopConnected = true
         return mode === 'cli' ? '已打开共享 CLI' : '已请求启动'
+      },
+      CopyPairLink: async (id: string) => {
+        if (id !== '3'.repeat(32) || state.copyFailed) throw Error('private-invitation')
       },
       CancelPair: async (id: string) => {
         state.cancelled.push(id)
@@ -329,6 +333,8 @@ test('Windows 首次启用 · 入口就绪才弹码，托盘操作不覆盖确�
   await expect(dialog).toHaveCount(0)
   await tray('changed', { RelayPending: false, Address: 'https://192.168.1.5:8787' })
   await expect(dialog).toContainText('扫码配对手机')
+  await button('复制配对链接').click()
+  await expect(dialog).toContainText('已复制配对链接')
   await tray('changed', { Devices: [{ id: '4'.repeat(32), role: 'reader', name: '其它设备' }] })
   await expect(dialog).toContainText('关闭后未使用的码将失效')
   await tray('changed', { Devices: [{ id: '3'.repeat(32), role: 'owner', name: '机主手机' }] })
@@ -371,6 +377,11 @@ test('Windows 首次启用 · 入口就绪才弹码，托盘操作不覆盖确�
   await tray('changed', { Devices: [] })
   await tray('pair')
   await expect(dialog).toContainText('扫码配对手机')
+  await expect(dialog).not.toContainText('已复制配对链接')
+  await tray('changed', { copyFailed: true })
+  await button('复制配对链接').click()
+  await expect(dialog.getByRole('alert')).toContainText('复制失败')
+  await expect(dialog).not.toContainText('private-invitation')
   await button('关闭二维码').click()
   await expect.poll(cancellations).toEqual(['3'.repeat(32)])
   await tray('pair')

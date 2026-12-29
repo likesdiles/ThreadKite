@@ -27,6 +27,7 @@ type profile struct {
 	Energy                                     string   `json:"Energy,omitempty"`
 	Projectless                                bool     `json:"Projectless,omitempty"`
 	Sync                                       bool     `json:"Sync,omitempty"`
+	SyncSince                                  int64    `json:"SyncSince,omitempty"`
 	Index                                      string   `json:"Index,omitempty"`
 	Excluded                                   []string `json:"Excluded"`
 	Project, Host, Preview, Key, Socket, Ports string

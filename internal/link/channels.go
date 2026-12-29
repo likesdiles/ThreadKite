@@ -65,10 +65,11 @@ type channelRecord struct {
 	dest destination
 }
 type channelResponse struct {
-	Channels   []channelInfo         `json:"channels"`
-	Issue      string                `json:"issue,omitempty"`
-	Receipts   []channelReceiptEntry `json:"receipts,omitempty"`
-	TestResult string                `json:"testResult,omitempty"`
+	HostChannels bool                  `json:"hostChannels,omitempty"`
+	Channels     []channelInfo         `json:"channels"`
+	Issue        string                `json:"issue,omitempty"`
+	Receipts     []channelReceiptEntry `json:"receipts,omitempty"`
+	TestResult   string                `json:"testResult,omitempty"`
 }
 
 type channelHub struct {
@@ -104,9 +105,9 @@ type pendingAlert struct {
 
 func (n *Notifier) records(id string) ([]channelRecord, error) {
 	query := `SELECT c.id,c.version,c.settings,c.event,c.result,c.at FROM channels c
- JOIN devices d ON c.device=d.id AND c.scope=d.scope
- WHERE c.scope=? AND d.role='owner' AND d.invite=0`
-	args := []any{n.Store.scope}
+ WHERE c.scope=? AND (c.device='' OR EXISTS (SELECT 1 FROM devices d WHERE
+ d.id=c.device AND d.scope=c.scope AND d.role='owner' AND d.invite=0))`
+	args := []any{n.Store.channelScope}
 	if id != "" {
 		query += " AND c.id=?"
 		args = append(args, id)
@@ -176,6 +177,10 @@ func (n *Notifier) Channels(ctx context.Context, device Device, op string, raw j
 	h := &n.channels
 	h.edit.Lock()
 	defer h.edit.Unlock()
+	var active int
+	if err := n.Store.db.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id=? AND scope=? AND role='owner' AND invite=0`, device.ID, n.Store.scope).Scan(&active); err != nil {
+		return nil, Denied
+	}
 	rows, err := n.records("")
 	if err != nil {
 		return nil, err
@@ -190,8 +195,8 @@ func (n *Notifier) Channels(ctx context.Context, device Device, op string, raw j
 	if op != "channels.list" && (input.ID != "" || op != "channels.save") && (current.ID == "" || current.Version != input.Version) {
 		return fail("changed")
 	}
-	db, scope := n.Store.db, n.Store.scope
-	out := channelResponse{Channels: []channelInfo{}}
+	db, scope := n.Store.db, n.Store.channelScope
+	out := channelResponse{Channels: []channelInfo{}, HostChannels: scope != n.Store.scope}
 	switch op {
 	case "channels.list":
 	case "channels.delete":
@@ -226,9 +231,13 @@ func (n *Notifier) Channels(ctx context.Context, device Device, op string, raw j
 			return nil, e
 		}
 		if current.ID == "" {
+			creator := device.ID
+			if scope != n.Store.scope {
+				creator = ""
+			}
 			res, e := db.Exec(`INSERT INTO channels(id,scope,device,version,settings)
-    SELECT ?,scope,id,?,? FROM devices WHERE id=? AND scope=? AND role='owner' AND invite=0`,
-				Random(12), Random(12), string(b), device.ID, scope)
+    SELECT ?,?,?,?,? FROM devices WHERE id=? AND scope=? AND role='owner' AND invite=0`,
+				Random(12), scope, creator, Random(12), string(b), device.ID, n.Store.scope)
 			if e != nil {
 				return nil, e
 			}
@@ -310,7 +319,7 @@ func (n *Notifier) Channels(ctx context.Context, device Device, op string, raw j
 func (n *Notifier) history(ctx context.Context, id string) ([]channelReceiptEntry, error) {
 	rows, err := n.Store.db.QueryContext(ctx, `SELECT r.event,r.result,r.first_result,r.elapsed,r.skipped,r.at
  FROM channel_receipts r JOIN channels c ON r.channel=c.id
- WHERE c.scope=? AND c.id=? ORDER BY r.seq DESC LIMIT 20`, n.Store.scope, id)
+ WHERE c.scope=? AND c.id=? ORDER BY r.seq DESC LIMIT 20`, n.Store.channelScope, id)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +340,7 @@ func (n *Notifier) history(ctx context.Context, id string) ([]channelReceiptEntr
 func (n *Notifier) recordDelivery(id, version string, item channelReceiptEntry) bool {
 	res, err := n.Store.db.Exec(`INSERT INTO channel_receipts(channel,event,result,first_result,elapsed,skipped,at)
  SELECT id,?,?,?,?,?,unixepoch() FROM channels WHERE scope=? AND id=? AND version=?`,
-		item.Event, item.Result, item.First, item.Elapsed, item.Skipped, n.Store.scope, id, version)
+		item.Event, item.Result, item.First, item.Elapsed, item.Skipped, n.Store.channelScope, id, version)
 	if err != nil {
 		return false
 	}

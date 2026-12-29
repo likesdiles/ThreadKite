@@ -425,6 +425,7 @@ code {
   overflow-wrap: anywhere;
 }
 .actions {
+  flex-wrap: wrap;
   margin-top: 20px;
   justify-content: flex-end;
 }
