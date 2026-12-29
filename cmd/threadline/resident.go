@@ -25,6 +25,7 @@ type profile struct {
 	PairingEpoch                               string   `json:"PairingEpoch,omitempty"`
 	Terminal                                   bool     `json:"Terminal,omitempty"`
 	Energy                                     string   `json:"Energy,omitempty"`
+	Projectless                                bool     `json:"Projectless,omitempty"`
 	Sync                                       bool     `json:"Sync,omitempty"`
 	Index                                      string   `json:"Index,omitempty"`
 	Excluded                                   []string `json:"Excluded"`

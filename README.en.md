@@ -21,6 +21,7 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 ## New in 0.11.0
 
+- **Sync projectless chats.** On Mac or Windows, open **共享项目** and enable **同步已有及新增的无项目会话（仅机主）**. Save and select **无项目会话 · 仅机主** in the phone’s project picker. This setting is off by default and separate from automatic project sync.
 - **Switch between Codex and Antigravity in one workspace.** Select a chat or open a notification to read it in the main pane. The sidebar stays visible on wide screens. On a phone, tap the top-left button to return to the list.
 - **Start a chat with the selected provider.** Filter by Antigravity and choose a project or independent chat in the sidebar. The list marks drafts and messages that need a receipt check.
 - **Update the host on Mac or Windows.** Save drafts and finish transfers first. After upgrading, refresh the page or reopen the Android workspace. Keep the existing Android 0.6.1 app.
@@ -74,6 +75,12 @@ The administrator can suspend or resume a relay, reissue the configuration to in
 If a port is missing, first open `http://127.0.0.1:PORT` on the host. On Windows, enter the allowed port in the host settings and save. On macOS and Linux, automatic discovery checks the process owner and its working directory. Start the development server under your account from the shared project or a subdirectory, then choose **刷新端口** (Refresh ports). A service started elsewhere can be missing even if its source is in the project. Mac multi-project mode does not accept manual `-ports`.
 
 If the port appears but the site blocks embedding with `frame-ancestors 'none'`, try **新窗口打开** (Open in new window) in the private preview. Keep admin pages protected and avoid creating public links to them.
+
+### Projectless conversations and permissions
+
+Keep at least one fixed project on the host. CLI users can add `-projectless` to the project host command. Only paired owners see existing and new conversations listed in Codex’s local `projectless-thread-ids` setting. A missing or unreadable index yields an empty group. Disabling the option withdraws this group while preserving independent folder grants.
+
+ThreadKite matches conversation IDs without sharing their working directories. The group has no file browser, uploads, Git, terminal or port previews. The original account, shared service and writer-lock rules still apply. Codex can execute instructions with the original conversation’s permissions.
 
 ## Accounts and API gateways
 
@@ -156,7 +163,7 @@ On macOS or Linux, run `npm --prefix web ci --ignore-scripts`. Install NSIS 3.09
 
 </details>
 
-When you enable automatic sync, choose **选择已有项目** to review existing projects. You can also use **从 Codex 选择** at any time. The list uses the current Windows account’s Codex desktop index. Use **添加文件夹** for local CLI folders missing from the index. Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
+When you enable automatic sync, choose **选择已有项目** to review existing projects. You can also use **从 Codex 选择** at any time. The list uses the Windows account’s Codex project database and falls back to the legacy JSON index when the project tables are absent. Review and save your selection when switching indexes. Use **添加文件夹** for local CLI folders missing from the index. Automatic project sync is optional. It shares only future local projects with owners and leaves previously unselected folders private. If the index becomes unavailable, automatic shares are withdrawn and manually selected projects stay accessible. Antigravity can follow this same catalog without pinning individual folders.
 
 **任务防休眠** (Prevent idle sleep) can be off, limited to AC power or enabled on battery as well. It applies while attached Codex tasks run or await approval. It does not override lid closure or manual sleep. During a relay outage, pairing pauses until the connection recovers.
 

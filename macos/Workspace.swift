@@ -211,6 +211,7 @@ struct Settings: Codable, Equatable {
   var contact: String
   var manifest: String?
   var terminal: Bool?
+  var projectless: Bool?
   var dataFolder: String?
   var labels: String?
   var initial: String?
@@ -288,6 +289,7 @@ struct Settings: Codable, Equatable {
     var args = relay ? ["agent.sh", "menu", config] : ["threadline", "-lan"]
     args += selection + ["-socket", "auto", "-control"]
     if let ownerManifest { args += ["-owner-projects", ownerManifest] }
+    if projectless == true { args.append("-projectless") }
     if terminal == true { args.append("-terminal") }
     if let ports, !ports.isEmpty { args += ["-ports", ports] }
     if let dataFolder { args += ["-data", Profile.base.appendingPathComponent(dataFolder).path] }

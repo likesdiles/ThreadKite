@@ -91,6 +91,7 @@ func run() error {
 	labPair := flag.String("lab-pair-dir", "", "create a private local pairing page for an isolated five-hour relay demo")
 	project := flag.String("project", "", "exact authorized workspace directory")
 	projectsFile := flag.String("projects", "", "private JSON list of authorized local projects on one shared server")
+	projectless := flag.Bool("projectless", false, "share Codex projectless conversations with owners only")
 	ownerProjects := flag.String("owner-projects", "", "private live list of additional projects for owner devices only")
 	sock := flag.String("socket", "", "shared App Server socket (optional with -project)")
 	thread := flag.String("thread", "", "authorize one loaded thread only, instead of a project")
@@ -728,6 +729,20 @@ func run() error {
 	watchCtx, endWatch := context.WithCancel(ctx)
 	defer endWatch()
 	ready := Ready{Scope: scope, Origin: *origin, RelayPending: *remote}
+	if (*projectless || managed.Managed && managed.Projectless) && !*lab && space.Only == "" && space.Root != "" {
+		if len(app.Projects) == 0 {
+			addResidentFolders(app, nil)
+		}
+		app.SyncProjects = true
+		loose := &codex.Workspace{Projectless: projectlessIDs, Host: space.Host, Control: space.Control, Shared: space.Shared, Client: space.Client}
+		loose.Notify = func(kind, id string) {
+			if loose.Includes(id) {
+				push.NotifyOwners(kind, id)
+			}
+		}
+		app.Unfiled = &bridge.Project{ID: projectID("threadkite:projectless"), Name: "无项目会话", OwnerOnly: true, Projectless: true, Space: loose, Tools: &workspace.Tools{}}
+		space.SetGroup(append(others, loose))
+	}
 	if managed.Managed && (len(managed.Extra) > 0 || managed.Sync) {
 		addResidentFolders(app, managed.Extra)
 		defer app.SetOwnerFolders(nil)

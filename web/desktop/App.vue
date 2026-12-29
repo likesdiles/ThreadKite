@@ -50,6 +50,7 @@ const draft = ref<Settings>({
   Shared: false,
   Terminal: false,
   Sync: false,
+  Projectless: false,
   Energy: 'off',
   Folders: [],
   Ports: '',
@@ -276,6 +277,8 @@ function save() {
       '\n切换共享或终端权限后，原二维码和配对不再有效。请重新配对并按需重新授权 Antigravity。'
   if (state.value?.Configured)
     detail += '\n保存会重启手机入口并结束已有终端。主项目、站点或预览端口变更时需要重新配对。'
+  if (s.Projectless)
+    detail += '\n已有及新增的无项目会话将同步给机主设备，不额外开放文件工具或终端。'
   if (s.Sync)
     detail +=
       '\n启用后，Codex 桌面版新增的本地项目会自动共享给机主。已有的未选项目保持私密。已开启跟随 Codex 的机主设备也将获得对应的 Antigravity 权限。'
@@ -629,8 +632,13 @@ function unpair(id: string, name: string) {
             <span v-else-if="available">未发现其他可选的本机目录。</span>
             <span v-else>可点「从 Codex 选择」查看。</span>
           </p>
+          <label class="autosync">
+            <input type="checkbox" v-model="draft.Projectless" :disabled="busy" />
+            同步已有及新增的无项目会话（仅机主）
+          </label>
+          <p v-if="draft.Projectless">按 Codex 会话 ID 同步，无需添加工作目录。该分组不提供文件工具或终端。</p>
           <p class="alert" v-if="state.SyncIssue">
-            项目列表读取失败，已暂停自动共享。手动添加的目录仍可使用。
+            自动共享已暂停，手动添加的目录仍可使用。请点「从 Codex 选择」核对项目，索引升级后需重新保存。
           </p>
           <p v-if="projectFilter === '自动同步'">
             在 Codex 移除项目或关闭同步后，对应的自动授权也会收回。

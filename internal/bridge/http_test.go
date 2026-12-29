@@ -278,3 +278,48 @@ func TestAndroidChunk(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectlessIsOwnerOnlyAndDoesNotGrantTools(t *testing.T) {
+	const id = "01234567-89ab-cdef-0123-456789abcdef"
+	ids := []string{id}
+	root := codex.Root(t.TempDir())
+	w := &codex.Workspace{Root: root}
+	loose := &codex.Workspace{Projectless: func() []string { return ids }}
+	a := App{Space: w, SyncProjects: true, Push: &link.Notifier{}, Preview: &preview.Hub{}, Projects: []Project{{ID: "fixed", Name: "fixed", Space: w, Tools: &workspace.Tools{Root: root}}}, Unfiled: &Project{ID: "loose", Name: "无项目会话", Space: loose, Tools: &workspace.Tools{}, OwnerOnly: true, Projectless: true}}
+	a.SetOwnerFolders(nil)
+	if len(a.catalog(false)) != 1 || len(a.catalog(true)) != 2 {
+		t.Fatal("invalid owner catalog")
+	}
+	raw := json.RawMessage(`{"projectId":"loose"}`)
+	for _, role := range []string{"operator", "reader", "owner"} {
+		d := link.Device{ID: "test", Role: role}
+		home, err := a.Process(t.Context(), d, "home", raw)
+		if role != "owner" {
+			if err == nil {
+				t.Fatal("non-owner accessed group")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := home.(codex.M)
+		if fields["project"] != false || fields["folder"] != "无项目会话" || fields["terminal"] != false {
+			t.Fatal("unexpected capabilities")
+		}
+		for _, op := range []string{"files", "files.search", "git", "shell", "ports", "start", "upload.begin", "open", "antigravity.send", "timeline", "action"} {
+			if _, err := a.Process(t.Context(), d, op, raw); err == nil {
+				t.Fatal("unexpected grant", op)
+			}
+		}
+		if !loose.Includes(id) {
+			t.Fatal("missing ID")
+		}
+		ids = nil
+		for _, op := range []string{"timeline", "action", "thread.restore", "retry", "history"} {
+			if _, err := a.Process(t.Context(), d, op, json.RawMessage(`{"projectId":"loose","thread":"`+id+`"}`)); err == nil {
+				t.Fatal("stale membership", op)
+			}
+		}
+	}
+}

@@ -14,10 +14,14 @@ func (a *App) catalog(owner bool) []Project {
 	}
 	a.projectMu.RLock()
 	defer a.projectMu.RUnlock()
-	if a.withOwners == nil {
-		return a.Projects
+	projects := a.withOwners
+	if projects == nil {
+		projects = a.Projects
 	}
-	return a.withOwners
+	if a.Unfiled != nil {
+		return append(projects[:len(projects):len(projects)], *a.Unfiled)
+	}
+	return projects
 }
 
 type LocalFolder struct{ ID, Name, Path string }
@@ -58,6 +62,9 @@ func (a *App) SetOwnerFolders(folders []LocalFolder) {
 	var others []*codex.Workspace
 	for _, p := range next[1:] {
 		others = append(others, p.Space)
+	}
+	if a.Unfiled != nil {
+		others = append(others, a.Unfiled.Space)
 	}
 	a.Space.SetGroup(others)
 	a.withOwners = next

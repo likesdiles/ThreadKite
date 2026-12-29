@@ -67,7 +67,7 @@ func (c *Client) externalStatus(ctx context.Context, rows []Summary) {
 // An explicit owner action may load released local history. Never resume a
 // thread still owned by another process. Codex remains the final lock arbiter.
 func (w *Workspace) Restore(ctx context.Context, id string) error {
-	if !w.Shared || !w.Control || w.Lab || w.Root == "" || w.Client == nil || w.Client.writer(id) != writerFree {
+	if !w.Shared || !w.Control || w.Lab || (w.Root == "" && !w.Includes(id)) || w.Client == nil || w.Client.writer(id) != writerFree {
 		return ErrStale
 	}
 	// Only restore an unarchived, interactive thread in the approved project.
@@ -78,6 +78,9 @@ func (w *Workspace) Restore(ctx context.Context, id string) error {
 		return ErrStale
 	}
 	params := M{"cwd": w.Root, "modelProviders": []string{}, "includedThreadIds": []string{id}, "limit": 1}
+	if w.Projectless != nil {
+		delete(params, "cwd")
+	}
 	if mode == AccountChatGPT {
 		params["currentAccountOnly"] = true
 	}

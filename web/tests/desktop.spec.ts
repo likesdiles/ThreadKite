@@ -20,6 +20,7 @@ test.beforeEach(async ({ page }) => {
       Folders: fresh ? [] : ['D:\\Projects\\Atlas Studio', 'D:\\Projects\\ThreadKite'],
       Network: fresh ? 'lan' : 'saved',
       Sync: false,
+      Projectless: false,
       Shared: false,
       Terminal: false,
       Energy: 'off',
@@ -140,6 +141,9 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await expect(page.getByText('不共享', { exact: true })).toHaveCount(0)
   await button('移除 D:\\Projects\\临时项目').click()
   await page.getByLabel('自动同步 Codex', { exact: false }).check()
+  const loose = page.getByLabel('同步已有及新增的无项目会话')
+  await expect(loose).not.toBeChecked()
+  await loose.check()
   const existing = button('选择已有项目（2）')
   await expect(existing).toBeVisible()
   await expect(picker).not.toBeVisible()
@@ -174,6 +178,7 @@ test('Windows 控制面板 · 内嵌页面和模拟的本机绑定', async ({ pa
   await expect(page.getByLabel('登录 Windows 后启动')).toBeChecked()
   await button('共享项目').click()
   await expect(page.getByLabel('自动同步 Codex')).toBeChecked()
+  await expect(page.getByLabel('同步已有及新增的无项目会话')).toBeChecked()
   await page.screenshot({
     path: resolve('../.local/win-kit/screens/panel-' + test.info().project.name + '.png'),
   })

@@ -2,6 +2,7 @@ export interface Settings {
   Shared: boolean
   Terminal: boolean
   Sync: boolean
+  Projectless: boolean
   Energy: 'off' | 'ac' | 'always'
   Folders: string[]
   Ports: string

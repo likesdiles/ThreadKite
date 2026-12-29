@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { localTLSProxy } from './local-tls'
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
+import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
 import { resolve, join } from 'node:path'
@@ -69,6 +70,7 @@ async function withProjects(
   sync = false,
   push = false,
   speed = false,
+  projectless = false,
 ) {
   const base = resolve('..')
   const temp = realpathSync(mkdtempSync('/tmp/threadline-projects-'))
@@ -222,6 +224,7 @@ async function withProjects(
         'auto',
         '-projects',
         manifest,
+        ...(projectless ? ['-projectless'] : []),
         ...(sync ? ['-owner-projects', join(temp, 'owner.json')] : []),
         '-control',
         '-terminal',
@@ -262,7 +265,7 @@ async function withProjects(
     rmSync(temp, { recursive: true, force: true, maxRetries: 5 })
   }
 }
-test('独立桌面运行时只读同步，释放后机主接续同一会话', async ({ page }, info) => {
+for (const projectless of [false, true]) test(projectless ? '无项目会话按 ID 发现、接续和移除，不开放目录工具' : '独立桌面运行时只读同步，释放后机主接续同一会话', async ({ page }, info) => {
   test.skip(process.platform !== 'darwin', 'Requires macOS writer status')
   test.setTimeout(68000)
   await page.setViewportSize({ width: 360, height: 780 })
@@ -300,13 +303,32 @@ test('独立桌面运行时只读同步，释放后机主接续同一会话', as
     try {
       await rpc('initialize', { clientInfo: { name: 'desktop_fixture', version: '1' } })
       desktop.stdin.write('{"method":"initialized"}\n')
-      const { thread } = await rpc('thread/start', { cwd: join(temp, 'folder-0') })
+      const cwd = join(temp, projectless ? 'unshared' : 'folder-0')
+      if (projectless) mkdirSync(cwd)
+      const { thread } = await rpc('thread/start', { cwd })
+      const syncIDs = (ids: string[]) => {
+        const db = new DatabaseSync(join(temp, '.codex-global-state.sqlite'))
+        try {
+          db.exec('CREATE TABLE IF NOT EXISTS settings(scope TEXT,key TEXT,value TEXT, PRIMARY KEY(scope,key))')
+          db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?,?)').run('global','projectless-thread-ids',JSON.stringify(ids))
+        } finally { db.close() }
+      }
+      if (projectless) {
+        const other = await rpc('thread/start', { cwd })
+        await rpc('turn/start', { threadId: other.thread.id, input: [{ type: 'text', text: '同目录未共享的对话' }] })
+        syncIDs([thread.id])
+      }
       const title = '检查独立窗口的任务'
       await rpc('turn/start', { threadId: thread.id, input: [{ type: 'text', text: title }] })
       await page.goto(url)
       const item = page.locator('.thread-link').filter({ hasText: title })
       await expect(item).toContainText('电脑运行中', { timeout: 15000 })
+      if (projectless) {
+        await expect(item).toContainText('无项目会话')
+        await expect(page.getByText('同目录未共享的对话')).toHaveCount(0)
+      }
       await item.click()
+      if (projectless) await expect(page.getByRole('button', { name: '项目工具' })).toHaveCount(0)
       await expect(page.getByText('任务在电脑独立窗口运行')).toBeVisible()
       await expect(page.getByLabel('继续对话')).toHaveCount(0)
       await expect(page.getByRole('button', { name: '中断任务' })).toHaveCount(0)
@@ -332,11 +354,15 @@ test('独立桌面运行时只读同步，释放后机主接续同一会话', as
       await expect(page.locator('.reply')).toHaveCount(2)
       await page.getByRole('button',{name:'会话列表'}).click()
       await expect(page.locator('.thread-link')).toHaveCount(1)
+      if (projectless) {
+        syncIDs([])
+        await expect(item).toHaveCount(0, { timeout: 15000 })
+      }
     } finally {
       finish()
       await stopDesktop()
     }
-  })
+  }, false, false, false, projectless)
 })
 test('安卓按实际能力开启或降级，只有 iOS 普通标签页显示主屏幕指引', async ({
   page,

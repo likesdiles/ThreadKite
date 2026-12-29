@@ -67,6 +67,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
   let ports = NSTextField()
   var stagedSite: RelaySite?
   let network = NSPopUpButton(frame: .zero, pullsDown: false)
+  let projectless = NSButton(checkboxWithTitle: "同步已有及新增的无项目会话（仅机主）", target: nil, action: nil)
   let sync = NSButton(checkboxWithTitle: "自动同步新增项目（仅机主设备）", target: nil, action: nil)
   let terminal = NSButton(checkboxWithTitle: "允许机主使用完整终端权限", target: nil, action: nil)
   let login = NSButton(checkboxWithTitle: "登录 Mac 后自动启动", target: nil, action: nil)
@@ -148,6 +149,8 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     loadNetwork()
     refreshStartup()
     sync.state = owner.config?.ownerManifest == nil ? .off : .on
+    projectless.state = owner.config?.projectless == true ? .on : .off
+    projectless.toolTip = "仅按 Codex 的会话 ID 同步，不共享工作目录、终端或文件工具。"
     sync.isEnabled = false
     terminal.state = owner.config?.terminal == true ? .on : .off
     refreshState()
@@ -253,8 +256,9 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     button(all, "全选", #selector(selectAllVisible), 516, 47, 89, right, target: self)
     button(manageSync, "管理同步", #selector(MenuController.showSynced), 516, 47, 89, right)
     let list = InsetList()
-    place(list, 0, 88, 600, 349, fill)
+    place(list, 0, 88, 600, 323, fill)
     installList(list)
+    place(projectless, 0, 422, 598, 24, bottom)
     place(sync, 0, 454, 298, 24, bottom)
     place(terminal, 310, 454, 290, 24, bottom)
 
@@ -343,7 +347,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
     text("ThreadKite  " + (version ?? "") + (build.map { "  ·  构建 " + $0 } ?? ""), 0, 415, 360)
     button(NSButton(), "查看接入说明", #selector(MenuController.manual), 455, 403, 150, right)
-    for control: NSControl in [network, sync, terminal, login, auto] {
+    for control: NSControl in [network, sync, projectless, terminal, login, auto] {
       control.target = self
       control.action = #selector(edit)
     }

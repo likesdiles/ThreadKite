@@ -347,7 +347,7 @@ func (w *Workspace) Timeline(ctx context.Context, id string, after uint64, stamp
 			}
 		}
 	}
-	d.Resumable = d.Resumable && actor.Device != "" && actor.Owner && w.Shared && w.Control && !w.Lab && w.Root != "" && !d.Writable
+	d.Resumable = d.Resumable && actor.Device != "" && actor.Owner && w.Shared && w.Control && !w.Lab && (w.Root != "" || w.Includes(id)) && !d.Writable
 	if actor.Device == "" {
 		for i := range d.Turns {
 			d.Turns[i].Error = nil

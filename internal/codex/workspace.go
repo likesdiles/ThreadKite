@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -39,6 +40,8 @@ type Model struct {
 // Workspace owns a single event reader. Even a previously opened thread must
 // belong to this root or be the exact ID selected at startup.
 type Workspace struct {
+	// Projectless is an owner-only ID source, never a filesystem root.
+	Projectless               func() []string
 	Client                    *Client
 	Root, Only, Host, Initial string
 	Control, Lab, Shared      bool
@@ -209,7 +212,14 @@ func Root(path string) string {
 	}
 	return filepath.Clean(p)
 }
+func (w *Workspace) Includes(id string) bool {
+	return w.Projectless != nil && threadUUID.MatchString(id) && slices.Contains(w.Projectless(), id)
+}
+
 func (w *Workspace) allowed(id, cwd string) bool {
+	if w.Projectless != nil {
+		return w.Includes(id)
+	}
 	if id == "" {
 		return false
 	}
@@ -236,10 +246,16 @@ func (w *Workspace) CatalogStatus(ctx context.Context, catalog map[*Workspace]st
 func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]Summary, error) {
 	args := M{"limit": 100, "sortKey": "updated_at", "modelProviders": []string{}, "sourceKinds": []string{"cli", "vscode", "appServer", "unknown", "exec"}}
 	byRoot := map[string]*Workspace{}
+	var loose *Workspace
+	var permitted map[string]bool
 	if catalog != nil {
 		var roots []string
 		for _, project := range w.projects() {
 			if catalog[project] == "" {
+				continue
+			}
+			if project.Projectless != nil {
+				loose = project
 				continue
 			}
 			if project.Only != "" || project.Root == "" || Root(project.Root) != project.Root {
@@ -253,6 +269,16 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 		}
 		// A db-only lookup can omit older rollouts, including pinned ones.
 		args["cwd"] = roots
+	} else if w.Projectless != nil {
+		ids := w.Projectless()
+		if len(ids) == 0 {
+			return []Summary{}, nil
+		}
+		permitted = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			permitted[id] = true
+		}
+		args["includedThreadIds"] = ids
 	} else if w.Only != "" {
 		args["includedThreadIds"] = []string{w.Only}
 	} else {
@@ -260,6 +286,12 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 	}
 	projectFor := func(t threadRow) *Workspace {
 		project := w
+		if permitted != nil {
+			if permitted[t.ID] {
+				return w
+			}
+			return nil
+		}
 		if catalog != nil {
 			project = byRoot[Root(t.Cwd)]
 		}
@@ -268,9 +300,24 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 		}
 		return project
 	}
-	rows, err := threadRows(ctx, w.Client.Call, args, projectFor)
-	if err != nil {
-		return nil, err
+	var rows []threadRow
+	if permitted != nil {
+		// Keep ID filters bounded on large desktop histories. Never issue an
+		// unfiltered list request for an empty or unavailable index.
+		for batch := range slices.Chunk(args["includedThreadIds"].([]string), 100) {
+			args["includedThreadIds"] = batch
+			page, err := threadRows(ctx, w.Client.Call, args, projectFor)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, page...)
+		}
+	} else {
+		var err error
+		rows, err = threadRows(ctx, w.Client.Call, args, projectFor)
+		if err != nil {
+			return nil, err
+		}
 	}
 	out := []Summary{}
 	for _, t := range rows {
@@ -309,13 +356,29 @@ func (w *Workspace) list(ctx context.Context, catalog map[*Workspace]string) ([]
 		}
 		out = append(out, t.Summary)
 	}
+	w.Client.externalStatus(ctx, out)
+	if loose != nil {
+		extra, err := loose.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		for _, row := range out {
+			seen[row.ID] = true
+		}
+		for _, row := range extra {
+			if !seen[row.ID] {
+				row.ProjectID = catalog[loose]
+				out = append(out, row)
+			}
+		}
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Updated == out[j].Updated {
 			return out[i].ID > out[j].ID
 		}
 		return out[i].Updated > out[j].Updated
 	})
-	w.Client.externalStatus(ctx, out)
 	return out, nil
 }
 
@@ -502,6 +565,9 @@ const (
 func (w *Workspace) open(ctx context.Context, id string, mode accessMode) (*Session, error) {
 	w.gate.Lock()
 	defer w.gate.Unlock()
+	if w.Projectless != nil && !w.Includes(id) {
+		return nil, ErrStale
+	}
 	w.mu.Lock()
 	old := w.sessions[id]
 	w.mu.Unlock()

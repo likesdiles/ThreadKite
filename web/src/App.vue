@@ -372,7 +372,7 @@ function onKeydown(e: KeyboardEvent) {
       e.preventDefault()
       if (inGravity.value && desktop.value?.starter) showGravity(desktop.value.starter.reference)
       else if (gravityTrigger.value) startGravity()
-    } else if (home.value.project && home.value.control && !busy.value) {
+    } else if ((listHome.value?.project || allProjects.value) && home.value.control && !busy.value) {
       e.preventDefault()
       startNew()
     }
@@ -766,7 +766,7 @@ function startCodex() {
   desktop.value?.close()
 }
 function startNew() {
-  if (busy.value) return
+  if (busy.value || (!allProjects.value && !listHome.value?.project)) return
   if (!allProjects.value) {
     startCodex()
     panel.value = ''
@@ -1447,7 +1447,7 @@ const queueHint = computed(() => {
             </button>
           </div>
           <button
-            v-if="home.project && home.control && !gravityOnly"
+            v-if="(listHome?.project || allProjects) && home.control && !gravityOnly"
             class="new-thread"
             :title="inGravity ? codexNewLabel : `${codexNewLabel} (${shortcut.newThread})`"
             :disabled="busy"
@@ -1584,7 +1584,7 @@ const queueHint = computed(() => {
             {{ error || notice
             }}<button aria-label="关闭提示" v-if="!error" @click="notice = ''"><X /></button>
           </div>
-          <button v-if="home.project && home.control && !gravityOnly" class="sync primary" @click="startNew">
+          <button v-if="(listHome?.project || allProjects) && home.control && !gravityOnly" class="sync primary" @click="startNew">
             <PenSquare />{{ codexNewLabel }}
           </button>
         </footer>
@@ -1696,12 +1696,12 @@ const queueHint = computed(() => {
           </section>
           <section v-else>
             <svg class="logo" aria-hidden="true"><use href="#kite" /></svg>
-            <h1>{{ home.control && home.project ? '今天要做什么？' : '选择会话' }}</h1>
-            <template v-if="home.control && home.project">
+            <h1>{{ home.control && (overview || home.project) ? '今天要做什么？' : '选择会话' }}</h1>
+            <template v-if="home.control && (overview || home.project)">
               <p v-if="overview">选择一个项目，开始新会话</p>
               <div v-if="overview" class="project-grid">
                 <button
-                  v-for="p in home.projects"
+                  v-for="p in home.projects?.filter(p => !p.projectless)"
                   :key="p.id"
                   @click="switchProject(p.id, true)"
                   :title="p.name"
@@ -2466,7 +2466,7 @@ const queueHint = computed(() => {
           <template v-if="creating">
             <button
               class="row"
-              v-for="p in home.projects"
+              v-for="p in home.projects?.filter(p => !p.projectless)"
               :key="p.id"
               @click="switchProject(p.id, true)"
             >
