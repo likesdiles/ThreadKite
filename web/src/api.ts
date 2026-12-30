@@ -27,7 +27,7 @@ export interface Home {
   peer?: { stun: string }
   android?: string
   syncProjects?: boolean
-  projects?: { id: string; name: string; ownerOnly?: boolean; projectless?: boolean }[]
+  projects?: { id: string; name: string; ownerOnly?: boolean; projectless?: boolean; terminal?: boolean }[]
   projectId?: string
   device: Device
   host: string

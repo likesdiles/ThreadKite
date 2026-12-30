@@ -7,6 +7,26 @@ import (
 	"time"
 )
 
+// ProjectlessSet takes a single local index snapshot for one scan or batch.
+// Never reuse this snapshot to authorize a later command or notification.
+func (w *Workspace) ProjectlessSet() map[string]bool {
+	if w.Projectless == nil {
+		return nil
+	}
+	ids := w.Projectless()
+	if len(ids) > 8192 {
+		return nil
+	}
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !threadUUID.MatchString(id) {
+			return nil
+		}
+		set[id] = true
+	}
+	return set
+}
+
 // A desktop may omit older IDs from thread/list, even with an explicit
 // includedThreadIds filter. Only the local opt-in index can supply IDs to
 // recover. Never use pins, browser input, or a parent directory as a source.
@@ -53,10 +73,7 @@ func (w *Workspace) projectlessRows(ctx context.Context, call threadCall, args M
 		return nil, err
 	}
 	// Membership may change while waiting for reads or another device.
-	allowed := make(map[string]bool)
-	for _, id := range w.Projectless() {
-		allowed[id] = true
-	}
+	allowed := w.ProjectlessSet()
 	if w.Client.accountVersion.Load() != version {
 		return nil, ErrStale
 	}

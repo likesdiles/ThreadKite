@@ -161,7 +161,20 @@ func compactNative(events []Event) []Event {
 }
 
 func (f *Feed) Next(ctx context.Context, d Device, op string, body json.RawMessage, allowed func(string) bool) (any, error) {
-	return f.Wait(ctx, d, op, body, allowed, nil)
+	return f.Wait(ctx, d, op, body, projectAccess(allowed), nil)
+}
+
+// A long poll can span changes to the local index. Build a fresh check
+// for each batch, outside the feed lock, and share it across its events.
+type NoticeAccess func(project, thread string) bool
+
+func projectAccess(allowed func(string) bool) func() NoticeAccess {
+	if allowed == nil {
+		return nil
+	}
+	return func() NoticeAccess {
+		return func(project, _ string) bool { return allowed(project) }
+	}
 }
 
 // An opt-in external fallback is delayed only while a notification-capable
@@ -177,7 +190,7 @@ func (f *Feed) available(now time.Time) bool {
 	return len(f.receivers) > 0
 }
 
-func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessage, allowed func(string) bool, pending func(string, string, string) bool, ready ...func(string, string) bool) (any, error) {
+func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessage, access func() NoticeAccess, pending func(string, string, string) bool, ready ...func(string, string) bool) (any, error) {
 	if d.Role != "owner" && d.Role != "operator" {
 		return nil, Denied
 	}
@@ -293,6 +306,10 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 		f.mu.Unlock()
 		cutoff := time.Now().Add(-10 * time.Minute).UnixMilli()
 		completionCutoff := time.Now().Add(-24 * time.Hour).UnixMilli()
+		var allowed NoticeAccess
+		if len(copyEvents) > 0 && d.Role == "owner" && access != nil {
+			allowed = access()
+		}
 		for _, e := range copyEvents {
 			b.After = max(b.After, e.Seq)
 			if strings.HasPrefix(e.project, "desktop:") && (!q.Antigravity || allowed == nil) {
@@ -307,7 +324,7 @@ func (f *Feed) Wait(ctx context.Context, d Device, op string, body json.RawMessa
 			if q.Latest && e.redundant {
 				continue
 			}
-			if e.Kind == "" || (e.device != "" && e.device != d.ID) || e.At/1000 < d.Issued || (e.ownerOnly && (d.Role != "owner" || !allowed(e.project))) {
+			if e.Kind == "" || (e.device != "" && e.device != d.ID) || e.At/1000 < d.Issued || (e.ownerOnly && (allowed == nil || !allowed(e.project, e.Thread))) {
 				continue
 			}
 			if e.Kind == "agApproval" && (pending == nil || !pending(e.project, e.Thread, e.Kind)) {

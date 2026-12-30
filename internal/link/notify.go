@@ -163,10 +163,17 @@ func (n *Notifier) Test(ctx context.Context, id string, b []byte, testID string)
 }
 
 func (n *Notifier) Notify(kind, thread string) {
-	n.notify(kind, thread, false)
+	n.notify(kind, thread, false, nil)
 }
 func (n *Notifier) NotifyOwners(kind, thread string) {
-	n.notify(kind, thread, true)
+	n.notify(kind, thread, true, nil)
+}
+
+// NotifyOwnersWhile rechecks a revocable grant before each delayed delivery.
+func (n *Notifier) NotifyOwnersWhile(kind, thread string, allowed func() bool) {
+	if allowed() {
+		n.notify(kind, thread, true, allowed)
+	}
 }
 
 // Resolution only clears queued requests. Never forward clear externally.
@@ -187,8 +194,8 @@ func (n *Notifier) NativeSender(project string, ownerOnly bool) func(string, str
 		send(kind, thread)
 	}
 }
-func (n *Notifier) notify(kind, thread string, ownersOnly bool) {
-	n.enqueue(kind, thread)
+func (n *Notifier) notify(kind, thread string, ownersOnly bool, allowed func() bool) {
+	n.enqueueWhile(kind, thread, allowed)
 	if kind == "finished" {
 		kind = "done"
 	}
@@ -241,6 +248,9 @@ func (n *Notifier) notify(kind, thread string, ownersOnly bool) {
 			go func() {
 				ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 				defer stop()
+				if allowed != nil && !allowed() {
+					return
+				}
 				if n.deliver(ctx, id, v, pushMessage{Event: kind, Thread: thread}) == "failed" {
 					log.Print("push delivery failed")
 				}

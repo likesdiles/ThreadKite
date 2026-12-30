@@ -23,6 +23,7 @@ import (
 
 type inventoryKey struct{}
 type Project struct {
+	Terminal    bool             `json:"terminal"`
 	Projectless bool             `json:"projectless,omitempty"`
 	OwnerOnly   bool             `json:"ownerOnly,omitempty"`
 	ID          string           `json:"id"`
@@ -247,16 +248,8 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		if op == "native.wait" && owner {
 			a.Push.ReceiveNotices(d, raw)
 		}
-		result, err := a.Push.Native.Wait(ctx, d, op, raw, func(id string) bool {
-			if ref, ok := strings.CutPrefix(id, "desktop:"); ok {
-				return a.allowsDesktop(d, ref)
-			}
-			for _, p := range a.catalog(true) {
-				if p.ID == id && p.OwnerOnly {
-					return true
-				}
-			}
-			return false
+		result, err := a.Push.Native.Wait(ctx, d, op, raw, func() link.NoticeAccess {
+			return a.noticeAccess(d)
 		}, func(project, thread, kind string) bool {
 			if kind == "agApproval" {
 				for _, g := range a.Gravity.Grants() {
@@ -313,7 +306,7 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		return a.desktopThreads(d, projects), nil
 	}
 	if op == "catalog" && owner && a.SyncProjects {
-		return projects, nil
+		return projectInfoList(projects, owner), nil
 	}
 	if len(projects) > 0 {
 		if op == "overview" && p.ProjectID == "" {
@@ -362,7 +355,8 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		}
 		switch op {
 		case "home", "list", "operation.receipt", "codex.account", "codex.usage", "codex.usage.alerts",
-			"push.status", "push.active", "subscribe", "machines", "devices", "audit":
+			"push.status", "push.active", "push.test", "subscribe", "machines", "devices", "audit",
+			"invite", "member.add", "member.revoke", "revoke":
 		case "models":
 			if p.Thread != "" && !space.Includes(p.Thread) {
 				return nil, link.Denied
@@ -487,7 +481,7 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 		if owner && a.Peers != nil {
 			peer = codex.M{"stun": a.Peers.STUN}
 		}
-		home := codex.M{"imageChunks": true, "peer": peer, "android": apk, "shared": space.Shared, "folder": folder, "device": d, "host": space.Host, "thread": space.Initial, "lab": space.Lab, "project": space.Root != "", "control": operator && space.Control, "push": a.Push.Public, "public": owner && a.Preview.Domain != "", "terminal": owner && tools.Terminal, "projects": projects, "projectId": selected, "syncProjects": owner && a.SyncProjects}
+		home := codex.M{"imageChunks": true, "peer": peer, "android": apk, "shared": space.Shared, "folder": folder, "device": d, "host": space.Host, "thread": space.Initial, "lab": space.Lab, "project": space.Root != "", "control": operator && space.Control, "push": a.Push.Public, "public": owner && a.Preview.Domain != "", "terminal": owner && tools.Terminal, "projects": projectInfoList(projects, owner), "projectId": selected, "syncProjects": owner && a.SyncProjects}
 		if threads := a.desktopThreads(d, projects); len(threads) > 0 {
 			home["antigravity"] = threads
 		}

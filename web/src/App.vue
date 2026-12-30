@@ -474,12 +474,19 @@ async function submit() {
 const canSearchFiles = computed(
   () => !!(owner.value && home.value?.project && !home.value.lab && !overview.value),
 )
+// Single-thread and lab hosts can still preview without a project folder.
+const canPreview = computed(() => {
+  const cfg = home.value
+  return !!cfg && owner.value && !overview.value &&
+    !cfg.projects?.some((p) => p.id === cfg.projectId && p.projectless)
+})
 const composerCap = computed<ComposerCapabilities>(() => ({
   owner: owner.value,
   project: !!home.value?.project,
   lab: !!home.value?.lab,
   overview: overview.value,
   terminal: !!home.value?.terminal,
+  preview: canPreview.value,
   control: !!home.value?.control,
   writableChat: mode.value === 'chat' && !!data.value?.writable,
   running: running.value,
@@ -1682,7 +1689,7 @@ const queueHint = computed(() => {
             >
               <SquareTerminal />
             </button>
-            <button aria-label="打开网页预览" title="网页预览" @click="full('preview')">
+            <button v-if="canPreview" aria-label="打开网页预览" title="网页预览" @click="full('preview')">
               <Globe />
             </button>
           </div>
@@ -2289,7 +2296,7 @@ const queueHint = computed(() => {
                   <span class="trigger-mark">/</span><span class="tool-label">快捷命令</span>
                 </button>
                 <button
-                  v-if="!wide || !owner"
+                  v-if="!wide && canPreview"
                   type="button"
                   aria-label="网页预览"
                   @click="full('preview')"
@@ -2572,7 +2579,7 @@ const queueHint = computed(() => {
               <Smartphone />审批与通知<ChevronRight />
             </button>
             <template v-if="owner">
-              <button v-if="!inGravity && !overview" class="row" @click="full('preview')">
+              <button v-if="!inGravity && canPreview" class="row" @click="full('preview')">
                 <Globe />网页预览<ChevronRight />
               </button>
               <button class="row" @click="full('devices')">

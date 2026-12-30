@@ -24,7 +24,7 @@ func TestLateWorkspaceAndSeparateCompletion(t *testing.T) {
 	owner := Device{Role: "owner", ID: "tester"}
 	next := func(b Batch, ready, allowed, pending bool) Batch {
 		raw, _ := json.Marshal(map[string]any{"latest": true, "immediate": true, "separate": true, "review": b.Review, "epoch": b.Epoch, "after": b.After})
-		v, e := n.Native.Wait(t.Context(), owner, "native.wait", raw, func(string) bool { return allowed }, func(_, thread, kind string) bool { return pending }, func(string, string) bool { return ready })
+		v, e := n.Native.Wait(t.Context(), owner, "native.wait", raw, projectAccess(func(string) bool { return allowed }), func(_, thread, kind string) bool { return pending }, func(string, string) bool { return ready })
 		if e != nil {
 			t.Fatal(e)
 		}

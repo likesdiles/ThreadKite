@@ -348,6 +348,14 @@ for (const projectless of [false, true]) test(projectless ? '无项目会话按 
       await expect(resume).toBeVisible({timeout:16000})
       await resume.click()
       await expect(page.getByLabel('继续对话')).toBeVisible({timeout:10000})
+      if (projectless) {
+        await page.getByRole('button', { name: '更多输入工具' }).click()
+        await expect(page.getByRole('button', { name: '网页预览' })).toHaveCount(0)
+        await page.getByRole('button', { name: '快捷命令', exact: true }).click()
+        const menu = page.getByRole('listbox', { name: '快捷命令菜单' })
+        await expect(menu.getByRole('option', { name: /\/model/ })).toBeVisible()
+        await expect(menu.getByRole('option', { name: /\/(shell|preview|files|git|new)/ })).toHaveCount(0)
+      }
       await page.getByLabel('继续对话').fill('接着上一轮继续')
       await page.getByRole('button', {name:'发送',exact:true}).click()
       await expect(page.locator('.outgoing')).toHaveText([title,'接着上一轮继续'])
@@ -794,6 +802,31 @@ test('弱网丢失发送响应后从电脑取回原会话，仅提交一次', as
     await expect(draft).toHaveValue('')
     expect(await dispatches()).toEqual([200, 200])
   })
+})
+
+test('无项目会话隐藏目录工具，刷新后切回项目恢复终端，机主仍能管理设备', async ({ page }) => {
+  await withProjects(async (url) => {
+    const btn = (name: string) => page.getByRole('button', { name, exact: true })
+    const picker = page.getByLabel('切换项目').filter({ visible: true })
+    await page.goto(url)
+    await picker.selectOption({ label: '无项目会话 · 仅机主' })
+    await btn('连接详情').click()
+    await expect(btn('设备与通知')).toBeVisible()
+    for (const name of ['终端', '网页预览', '项目文件', 'Git 改动'])
+      await expect(btn(name)).toHaveCount(0)
+    await btn('设备与通知').click()
+    await page.getByLabel('使用者名称').fill('隔离测试')
+    await btn('生成一次性邀请').click()
+    await expect(page.getByLabel('配对链接', { exact: true })).toBeVisible()
+    await page.reload()
+    await expect(picker.locator('option:checked')).toHaveText('无项目会话 · 仅机主')
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await expect(btn('打开终端')).toHaveCount(0)
+    await expect(btn('打开网页预览')).toHaveCount(0)
+    await picker.selectOption({ label: '项目甲' })
+    await expect(btn('打开终端')).toBeVisible()
+    await expect(btn('打开网页预览')).toBeVisible()
+  }, false, false, false, true)
 })
 
 test('多个项目独立切换、草稿、文件和终端', async ({ page, context }) => {

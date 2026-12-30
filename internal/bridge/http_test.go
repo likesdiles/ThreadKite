@@ -323,3 +323,59 @@ func TestProjectlessIsOwnerOnlyAndDoesNotGrantTools(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopProjectlessNativeReplay(t *testing.T) {
+	const first = "01234567-89ab-cdef-0123-456789abcdef"
+	const second = "01234567-89ab-cdef-0123-456789abcdee"
+	path := filepath.Join(t.TempDir(), "events.sqlite")
+	ids := []string{first, second}
+	reads := 0
+	open := func(t *testing.T) *App {
+		store, err := link.Open(path, "fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		push, err := store.Notifications("", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &App{Space: &codex.Workspace{}, Store: store, Push: push, SyncProjects: true}
+		a.Unfiled = ProjectlessGroup("loose", a.Space, func() []string { reads++; return ids }, push)
+		return a
+	}
+	a := open(t)
+	read := func(role, epoch string) link.Batch {
+		t.Helper()
+		raw, _ := json.Marshal(codex.M{"epoch": epoch, "immediate": true, "separate": true})
+		result, err := a.Process(t.Context(), link.Device{Role: role}, "native.wait", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(link.Batch)
+	}
+	baseline := read("owner", "")
+	send := a.Unfiled.Space.Native
+	send("approval", first)
+	send("question", second)
+	send("done", second)
+	send("failed", "not-shared")
+	reads = 0
+	if b := read("operator", baseline.Epoch); len(b.Events) != 0 || reads != 0 {
+		t.Fatal("collaborator received private events or queried owner index")
+	}
+	if b := read("owner", baseline.Epoch); len(b.Events) != 3 || b.After != 3 || reads != 1 {
+		t.Fatal("unexpected live delivery", b, reads)
+	}
+	a.Store.Close()
+	ids = []string{second}
+	a = open(t)
+	defer a.Store.Close()
+	if b := read("owner", baseline.Epoch); len(b.Events) != 1 || b.Events[0].Thread != second || b.Events[0].Kind != "done" || len(b.Review) != 1 {
+		t.Fatal("revoked conversation replayed or authorized result lost", b)
+	}
+	ids = nil
+	a.Unfiled.Space.Native("done", second)
+	if b := read("owner", baseline.Epoch); len(b.Events)+len(b.Review) != 0 || b.After != 3 {
+		t.Fatal("missing index did not withdraw live and replayed events", b)
+	}
+}

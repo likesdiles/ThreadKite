@@ -94,6 +94,10 @@ Keep at least one fixed project on the host. CLI users can add `-projectless` to
 
 ThreadKite matches conversation IDs without sharing their working directories. The group has no file browser, uploads, Git, terminal or port previews. The original account, shared service and writer-lock rules still apply. Codex can execute instructions with the original conversation’s permissions.
 
+With task control and the shared Codex service enabled, the host watches loaded projectless chats, including chats that appear in the index late. Owners can receive alerts through Android background notifications, Web Push or configured notification channels without first opening the chat on the phone. The host checks the ID again before replaying or sending a queued alert. Removing the ID stops new alerts through this group. Already delivered notifications remain on the device.
+
+Owners can still manage pairings and notifications in **连接详情 → 设备与通知**. Switching back to a regular project restores the tools enabled for that project.
+
 ## Accounts and API gateways
 
 First check that Codex can complete a conversation on the host under the same operating system account that will run ThreadKite.

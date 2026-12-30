@@ -139,6 +139,12 @@ func (n *Notifier) RestoreDeferred(ctx context.Context, check func(string, strin
 			e := q.event
 			ready, pending := check(e.project, e.Thread, e.Kind)
 			item := pendingAlert{seq: e.Seq, kind: e.Kind, requestThread: e.Thread, created: time.UnixMilli(q.created), due: time.UnixMilli(q.due)}
+			if e.ownerOnly {
+				item.allowed = func() bool {
+					ready, pending := check(e.project, e.Thread, e.Kind)
+					return ready && pending
+				}
+			}
 			if !ready && time.Now().Before(item.expires()) {
 				remaining = append(remaining, q)
 				continue

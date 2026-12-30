@@ -744,14 +744,8 @@ func run() error {
 			addResidentFolders(app, nil)
 		}
 		app.SyncProjects = true
-		loose := &codex.Workspace{Projectless: projectlessIDs, Host: space.Host, Control: space.Control, Shared: space.Shared, Client: space.Client}
-		loose.Notify = func(kind, id string) {
-			if loose.Includes(id) {
-				push.NotifyOwners(kind, id)
-			}
-		}
-		app.Unfiled = &bridge.Project{ID: projectID("threadkite:projectless"), Name: "无项目会话", OwnerOnly: true, Projectless: true, Space: loose, Tools: &workspace.Tools{}}
-		space.SetGroup(append(others, loose))
+		app.Unfiled = bridge.ProjectlessGroup(projectID("threadkite:projectless"), space, projectlessIDs, push)
+		space.SetGroup(append(others, app.Unfiled.Space))
 	}
 	if managed.Managed && (len(managed.Extra) > 0 || managed.Sync) {
 		addResidentFolders(app, managed.Extra)

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -402,5 +403,76 @@ func TestLiveWatchBeforeFirstTurn(t *testing.T) {
 	}
 	if b, e := os.ReadFile(filepath.Join(lab.Dir, "proof.txt")); e != nil || string(b) != "threadline-once" {
 		t.Fatal("single execution not confirmed")
+	}
+}
+
+// A desktop can publish a loaded thread before writing its projectless ID.
+// Watch must revisit this exact ID without a phone opening the conversation.
+func TestLiveProjectlessLateIndex(t *testing.T) {
+	if os.Getenv("THREADLINE_LIVE") != "1" {
+		t.Skip("requires codex CLI")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 16*time.Second)
+	defer cancel()
+	lab, err := StartLab(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lab.Close()
+	client, err := Dial(ctx, lab.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var shared atomic.Bool
+	scans := make(chan struct{}, 8)
+	alerts := make(chan string, 8)
+	primary := &Workspace{Client: client, Root: Root(t.TempDir()), Control: true,
+		Activity: func(int) { scans <- struct{}{} },
+		Notify:   func(kind, id string) { alerts <- "public:" + kind },
+	}
+	loose := &Workspace{Client: client, Control: true, Projectless: func() []string {
+		if shared.Load() {
+			return []string{lab.ID}
+		}
+		return nil
+	}, Notify: func(kind, id string) { alerts <- kind }}
+	primary.StartGroup([]*Workspace{loose})
+	go primary.Watch(ctx)
+	select {
+	case <-scans:
+	case <-ctx.Done():
+		t.Fatal("first scan timed out")
+	}
+	if loose.NoticeReady(lab.ID) {
+		t.Fatal("joined before the local grant")
+	}
+	shared.Store(true)
+	select {
+	case primary.rescan <- struct{}{}:
+	default:
+	}
+	select {
+	case kind := <-alerts:
+		if kind != "approval" {
+			t.Fatal("unexpected routing", kind)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missed projectless approval after local grant")
+	}
+	// The server may replay the request before thread/resume returns.
+	for !loose.NoticeReady(lab.ID) {
+		select {
+		case <-scans:
+		case <-ctx.Done():
+			t.Fatal("projectless watch did not finish joining")
+		}
+	}
+	if _, pending := loose.NoticeCounts(); pending != 1 {
+		t.Fatal("missing owner count", pending)
+	}
+	shared.Store(false)
+	if _, pending := loose.NoticeCounts(); pending != 0 {
+		t.Fatal("revoked approval counted", pending)
 	}
 }
