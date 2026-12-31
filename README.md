@@ -19,7 +19,15 @@
 
 [下载最新版](https://github.com/likesdiles/ThreadKite/releases/latest) · [Windows 快速开始](#windows-快速开始) · [macOS 和 Linux](#macos-和-linux) · [Web 工作台](#web-工作台) · [账号与中转站](#账号与中转站) · [安卓客户端](#安卓客户端)
 
-## 0.11.1 更新
+## 0.12.0 更新
+
+- 手机对话直接显示本地图片和数学公式。机主可下载回复中的文件，预览 PDF、Office 文档、表格、音视频与图表，按需查看工具输出和搜索来源。
+- Mac 和 Windows 支持无项目会话的后台提醒。移出授权范围后停止发送新提醒，补发前重新核对权限。下载无项目会话中的文件需要核对原回复、路径和完成时间。
+- 两端切换完整终端权限后需重新配对，切回原设置也不会恢复旧设备。修复 Windows 部分图片路径无法读取、Mac 旧站点文件覆盖 Web Push 邮箱设置的问题。
+- 机主可在手机「连接详情 → 设备与通知」管理独立渠道。撤销配对或清空 Web Push 邮箱不会停发钉钉等渠道，停发请先暂停或删除渠道。
+- Mac 自用构建支持复用本机固定签名。使用固定签名的用户请用原证书从源码构建，公开下载包不包含个人签名。
+
+### 0.11.1 的主要功能
 
 - Mac 和 Windows 补齐 Codex 列表遗漏的历史无项目会话。仅按已授权的 ID 分批读取标题和时间，保留原有归档状态。全部项目视图自动去重。
 - Windows 支持自动发现项目内的网页预览服务。只列出当前用户在该项目或子目录启动的服务。选择端口后才会创建预览，仍可手动指定端口。
@@ -38,7 +46,7 @@
 
 - **给朋友分配独立站点**。在 Linux 服务器的[站点管理台](docs/sites.md)添加用户，下载一份 `.threadline` 私下发给本人。每人独立域名和中继密钥，一个站点同时接入一台电脑。
 - **Mac 和 Windows 接入步骤一致**。两端都能选择项目、导入站点、扫码配对、诊断连接、撤销单台或全部配对，还能设置 Web Push 通知联系人和单项目预览端口。
-- **Windows 图形安装包**。[下载 ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)，自动选择 x64 或 ARM64，覆盖安装保留项目和配对。Windows 从托盘打开，可选授权 PowerShell。Mac 从菜单栏打开。
+- **Windows 图形安装包**。[下载 ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe)，自动选择 x64 或 ARM64，覆盖安装保留项目和配对。Windows 从托盘打开，可选授权 PowerShell。Mac 从菜单栏打开。
 - **网页与安卓**。按项目和设备授权 Antigravity 后，手机可接续 Gemini 会话。Android 0.6.1 增加审批和结果通知。
 
 ### 收到朋友发来的 `.threadline` 怎么用？
@@ -146,16 +154,16 @@ Mac 和 Windows 分别管理本机授权。在一台电脑上配对或允许终�
 
 [版本记录与回滚](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
 
-下表提供 [ThreadKite 0.11.1 和 Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.1) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
+下表提供 [ThreadKite 0.12.0 和 Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.12.0) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
 
 | 平台 | 下载或入口 | 运行方式 |
 | --- | --- | --- |
-| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) | 图形客户端，自动选择 x64 或 ARM64 |
-| Windows ZIP | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-amd64.zip) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-arm64.zip) | 便携图形版或命令行登录计划任务 |
-| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-darwin-arm64.tar.gz) | 原生菜单栏应用，接入兼容的官方 Codex 桌面客户端 |
-| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-arm64.tar.gz) | 本机 Codex CLI 和 `systemctl --user` |
+| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe.sha256) | 图形客户端，自动选择 x64 或 ARM64 |
+| Windows ZIP | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-windows-amd64.zip) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-windows-arm64.zip) | 便携图形版或命令行登录计划任务 |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-darwin-arm64.tar.gz) | 原生菜单栏应用，接入兼容的官方 Codex 桌面客户端 |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-linux-arm64.tar.gz) | 本机 Codex CLI 和 `systemctl --user` |
 | Web | [浏览器配对步骤](#web-工作台) | 电脑、平板、iPhone 和安卓手机均可打开自己的 HTTPS 站点 |
-| Android 9+ | [正式签名 APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-android-0.6.1.apk) | 原生后台通知、文件选择和应用锁，建议更新系统 WebView |
+| Android 9+ | [正式签名 APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-android-0.6.1.apk) | 原生后台通知、文件选择和应用锁，建议更新系统 WebView |
 
 普通用户使用预编译 Mac 包，无需安装 Go、Node.js 或单独的 Codex CLI。Mac 包含官方桌面内置 CLI 的接入逻辑。
 
@@ -171,7 +179,7 @@ Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的�
 2. **选择项目**。点「从 Codex 选择」或「添加文件夹」。只有第一个项目可供已授权的协作者访问，其他项目仅机主可见。
 3. **配对手机**。电脑和手机连到同一局域网，点「一键启用并配对」并核对共享范围。首次使用先导出公开证书，在手机核对指纹并信任。扫码或点击「复制配对链接」，用手机浏览器打开。配对成功后会显示设备名。
 
-在 PowerShell 中运行 `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256`，与上表的 [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) 核对。安装包未经 Windows 发行签名。
+在 PowerShell 中运行 `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256`，与上表的 [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe.sha256) 核对。安装包未经 Windows 发行签名。
 
 关闭窗口后从托盘或开始菜单重新打开。后续配对可右键托盘图标，关闭未使用的二维码会取消此次邀请。跨网访问需在「连接与网络」导入已有中继的私有站点文件。升级、卸载和迁移见[常驻客户端](docs/resident.md)。授权 Gemini 时请看 [Antigravity](docs/antigravity.md)。
 
