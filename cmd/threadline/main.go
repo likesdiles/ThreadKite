@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -119,6 +120,7 @@ func run() error {
 	inviteOnly := flag.Bool("invite-only", false, "print a fresh enrollment for an existing service with the same scope")
 	requireRunning := flag.Bool("require-running", false, "only pair against the registered shared project endpoint")
 	hostChannels := flag.Bool("host-channels", false, "persist desktop notification channels per site in the host database")
+	menuEpoch := flag.String("menu-pairing-epoch", "", "macOS menu pairing generation after a terminal permission change")
 	quiet := flag.Bool("quiet", false, "start without printing or creating an enrollment")
 	energyPath := flag.String("energy-policy", "", "local macOS idle sleep policy file (managed menu)")
 	owners := flag.Bool("list-owners", false, "list paired owner devices in the local project scope")
@@ -546,8 +548,15 @@ func run() error {
 		}
 	}
 	scope := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q %q %q %q %t %t %q %q", *origin, space.Root, *thread, *sock, *control, *shell, *domain, *list))))
-	if managed.PairingEpoch != "" {
-		scope = fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"/"+managed.PairingEpoch)))
+	epoch := managed.PairingEpoch
+	if *menuEpoch != "" {
+		if _, err := hex.DecodeString(*menuEpoch); err != nil || len(*menuEpoch) != 32 || *residentMode != "" {
+			return errors.New("invalid menu pairing generation")
+		}
+		epoch = *menuEpoch
+	}
+	if epoch != "" {
+		scope = fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"/"+epoch)))
 	}
 	if len(projects) > 0 {
 		keys := []string{scope, "projects"}
@@ -744,14 +753,8 @@ func run() error {
 			addResidentFolders(app, nil)
 		}
 		app.SyncProjects = true
-		loose := &codex.Workspace{Projectless: projectlessIDs, Host: space.Host, Control: space.Control, Shared: space.Shared, Client: space.Client}
-		loose.Notify = func(kind, id string) {
-			if loose.Includes(id) {
-				push.NotifyOwners(kind, id)
-			}
-		}
-		app.Unfiled = &bridge.Project{ID: projectID("threadkite:projectless"), Name: "无项目会话", OwnerOnly: true, Projectless: true, Space: loose, Tools: &workspace.Tools{}}
-		space.SetGroup(append(others, loose))
+		app.Unfiled = bridge.ProjectlessGroup(projectID("threadkite:projectless"), space, projectlessIDs, push)
+		space.SetGroup(append(others, app.Unfiled.Space))
 	}
 	if managed.Managed && (len(managed.Extra) > 0 || managed.Sync) {
 		addResidentFolders(app, managed.Extra)

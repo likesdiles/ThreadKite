@@ -205,12 +205,19 @@ func (a *App) image(ctx context.Context, d link.Device, space *codex.Workspace, 
 	if !errors.Is(err, workspace.ErrRestricted) {
 		return resultForDevice(image, err)
 	}
-	if p.Path != "" && strings.Contains(path, "/.local/") && p.ID != "" && p.Turn != "" && tools.Root == space.Root {
+	if p.Path != "" && strings.Contains(filepath.ToSlash(path), "/.local/") && p.ID != "" && p.Turn != "" && tools.Root == space.Root {
 		at, err := space.ViewedAt(ctx, p.Thread, p.Turn, p.ID, path)
 		if err != nil {
 			return codex.M{"issue": "record"}, nil
 		}
 		return resultForDevice(tools.ViewedImagePart(path, at, part))
+	}
+	// Prefer the normal project thumbnail path. A projectless or exported
+	// image can also be an exact, dated link in an authorized assistant reply.
+	if p.Path != "" && p.ID != "" && p.Turn != "" && tools.Root == space.Root && (tools.Root != "" || space.Projectless != nil || space.Only != "") {
+		if root, at, e := space.LinkedFile(ctx, p.Thread, p.Turn, p.ID, path); e == nil {
+			return resultForDevice((&workspace.Tools{Root: root}).LinkedImagePart(path, at, part))
+		}
 	}
 	root, err := space.ImageDirectory(ctx, p.Thread, path)
 	if err != nil {

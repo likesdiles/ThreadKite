@@ -224,16 +224,18 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     guard var cfg = config,
-      let email = field("系统通知联系人", "填写邮箱启用 Web Push，地址会提供给推送服务。留空使用站内提醒。保存后重启手机代理。", cfg.contact)
+      let value = field("Web Push 通知联系人", "邮箱会提供给推送服务。保存后覆盖站点文件设置并重启手机代理。留空关闭 Web Push，安卓后台和独立通知渠道不受影响。", cfg.contact)
     else { return }
+    let email = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard
-      email.isEmpty
+      email.utf8.count <= 254, email.isEmpty
         || email.range(of: "^[^\\s@:]+@[^\\s@]+\\.[^\\s@]+$", options: .regularExpression) != nil
     else {
       _ = ask("邮箱格式有误", "请检查邮箱地址。")
       return
     }
     cfg.contact = email
+    cfg.contactOverride = true
     guard cfg != config else { return }
     do {
       try Profile.save(cfg, to: Profile.file)
@@ -290,7 +292,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     env["PATH"] =
       (runtime + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
       .joined(separator: ":")
-    if args[0] != "native.sh", let email = config?.contact, !email.isEmpty {
+    if args[0] != "native.sh", let email = config?.menuContact {
       env["THREADLINE_CONTACT"] = email
     }
     p.environment = env
@@ -574,7 +576,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
   @objc func reset() {
-    guard let cfg = config, ask("撤销全部设备？", "包含未使用的邀请，已配对手机将需要重新扫码。", ["取消", "撤销全部"]) == 1 else {
+    guard let cfg = config, ask("撤销全部设备？", "包含未使用的邀请，已配对手机将需要重新扫码。\n撤销配对不会停发独立通知渠道。如需停发，请先在机主手机的「设备与通知」中暂停或删除渠道。", ["取消", "撤销全部"]) == 1 else {
       return
     }
     read(cfg.command("reset")) { ok, _ in

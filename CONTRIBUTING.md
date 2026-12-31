@@ -17,5 +17,5 @@
 
 - 获取最新标签，执行 `node scripts/previous-release.mjs` 读取上一正式版的 APK 摘要和版本，审核变更。仅桌面升级保留原安卓清单、源码、证书、许可和构建脚本，工作流复用经过哈希和签名核对的原包。变更安卓时必须同时提高版本名和版本码。
 - 合并前在分支或拉取请求运行检查。主分支成功后，从同一提交创建版本标签。正式签名只用于受限发布环境。手动运行和普通分支仅演练，定时任务只做耐久测试。发布页面包含 CycloneDX 依赖清单。用 `gh attestation verify 文件名 --repo likesdiles/ThreadKite` 核对来源。发布失败时先核对草稿和最新版本，公开文件不可替换。
-- Mac 可在有证书的构建机设置 THREADKITE_DEVELOPER_ID 和 THREADKITE_NOTARY_PROFILE（钥匙串中的公证配置）。Windows 可在打包机安装 osslsigncode 并指定 THREADKITE_WIN_CERT、THREADKITE_WIN_KEY、THREADKITE_WIN_TIMESTAMP。不要提交密钥。未配置时 Mac 使用临时签名，Windows 不签名。
+- Mac 可在有证书的构建机设置 THREADKITE_DEVELOPER_ID 和 THREADKITE_NOTARY_PROFILE（钥匙串中的公证配置）。Windows 可在打包机安装 osslsigncode 并指定 THREADKITE_WIN_CERT、THREADKITE_WIN_KEY、THREADKITE_WIN_TIMESTAMP。不要提交密钥。未配置时 Mac 默认使用临时签名，Windows 不签名。Mac 自用构建可另行配置[本机固定签名](docs/deploy.md#mac-本机固定签名)，发布流程不会使用个人证书。
 - 实体机测试请固定亮度、网络、负载、锁屏和时长，分别比较关闭、单站点、多站点、HTTPS 回退和长期离线。每组记录系统电量、进程内存、流量、事件数、重复与缺失、发送至手机接收和提交系统的延迟中位数及 P95。用户观察时间与系统提交时间分开记录。

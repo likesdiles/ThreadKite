@@ -354,10 +354,8 @@ func (t *Tools) Download(path string, offset int64, stamp string, publishedAt in
 	}
 	// A workspace can contain a nested repository. Only the last two
 	// directories may be the package exception. openFile checks its parents.
-	if publishedAt > 0 && !strings.HasSuffix("/"+filepath.ToSlash(filepath.Dir(path)), "/.local/packages") {
-		return Part{}, ErrRestricted
-	}
-	f, err := t.openFile(path, publishedAt > 0)
+	packaged := publishedAt > 0 && strings.HasSuffix("/"+filepath.ToSlash(filepath.Dir(path)), "/.local/packages")
+	f, err := t.openFile(path, packaged)
 	if err != nil {
 		return Part{}, err
 	}

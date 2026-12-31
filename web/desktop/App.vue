@@ -468,10 +468,11 @@ function ruleMode(m: string) {
   if (m === 'off') return '已排除'
   return modes.find((a) => a[0] === m)?.[1] || m
 }
+const channelNotice = '撤销配对不会停发独立通知渠道。如需停发，请先在机主手机的「设备与通知」中暂停或删除渠道。'
 function resetDevices() {
   void ask(
     '撤销全部设备？',
-    '当前共享范围内的设备和未使用的邀请都将失效。设备需要重新扫码并重新授权 Antigravity。',
+    '当前共享范围内的设备和未使用的邀请都将失效。设备需要重新扫码并重新授权 Antigravity。\n' + channelNotice,
     '确认撤销全部',
     async () => {
       awaitingPair.value = false
@@ -483,7 +484,7 @@ function resetDevices() {
 function unpair(id: string, name: string) {
   void ask(
     '撤销设备配对？',
-    name + '\n' + id + '\n该设备将失去访问权限，同时清除它的 Antigravity 项目授权。',
+    name + '\n' + id + '\n该设备将失去访问权限，同时清除它的 Antigravity 项目授权。\n' + channelNotice,
     '撤销配对',
     () => api().Revoke(id),
   )
@@ -733,9 +734,10 @@ function unpair(id: string, name: string) {
           <div class="form">
             <label for="contact">Web Push 联系邮箱</label>
             <input id="contact" type="email" v-model="draft.Contact" :disabled="busy" maxlength="254"
-              autocomplete="off" placeholder="可选，留空使用站内提醒" />
+              autocomplete="off" placeholder="留空关闭 Web Push" />
           </div>
-          <p>填写后，邮箱会提供给推送服务。保存后生效。</p>
+          <p>保存后生效，邮箱会提供给推送服务。清空邮箱不影响安卓后台和独立通知渠道。</p>
+          <p>钉钉等渠道由机主在手机「设备与通知」中管理。撤销配对不会停发。</p>
           <div class="group">
             <h2>后台运行</h2>
             <p>关闭窗口后仍可在托盘操作。退出将停止手机入口和终端，断开通过本程序连接的桌面版。</p>

@@ -87,6 +87,18 @@ func (w *Workspace) Watch(ctx context.Context) {
 					}
 				}
 			}
+			// The desktop may update its ID index after thread/started.
+			// Revisit cached misses without rereading every unrelated thread.
+			var loose *Workspace
+			var indexed map[string]bool
+			if len(loaded) > 0 {
+				for _, p := range w.projects() {
+					if p.Projectless != nil {
+						loose, indexed = p, p.ProjectlessSet()
+						break
+					}
+				}
+			}
 			for id := range loaded {
 				if w.Client.accountVersion.Load() != login {
 					break
@@ -95,6 +107,10 @@ func (w *Workspace) Watch(ctx context.Context) {
 					continue
 				}
 				project, known := previous[id]
+				if known && loose != nil && (project == nil && indexed[id] || project == loose && !indexed[id]) {
+					delete(previous, id)
+					known = false
+				}
 				if known {
 					if project == nil {
 						continue
@@ -115,6 +131,11 @@ func (w *Workspace) Watch(ctx context.Context) {
 					if len(w.projects()) > 1 {
 						var err error
 						project, err = w.ProjectForThread(poll, id)
+						// Exact directory grants take precedence. open rechecks
+						// both the ID grant and the server's thread metadata.
+						if err == ErrStale && indexed[id] {
+							project, err = loose, nil
+						}
 						if err == ErrStale {
 							previous[id] = nil
 						}

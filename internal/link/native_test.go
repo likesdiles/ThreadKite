@@ -308,7 +308,7 @@ func TestDesktopApprovalsRequireLiveGrant(t *testing.T) {
 	f.DesktopResult("me", "ag-pending", "review")
 	raw, _ := json.Marshal(map[string]any{"epoch": start.Epoch, "antigravity": true, "immediate": true, "latest": true})
 	read := func(live bool) []Event {
-		res, err := f.Wait(t.Context(), d, "native.wait", raw, func(string) bool { return true }, func(project, thread, kind string) bool {
+		res, err := f.Wait(t.Context(), d, "native.wait", raw, projectAccess(func(string) bool { return true }), func(project, thread, kind string) bool {
 			return live && project == "desktop:ag-pending" && thread == "ag-pending" && kind == "agApproval"
 		})
 		if err != nil {

@@ -285,3 +285,26 @@ func TestReplayOnlyPending(t *testing.T) {
 		t.Fatal(batch)
 	}
 }
+
+func TestDesktopProjectlessChannelRechecksGrantBeforeDelivery(t *testing.T) {
+	n, c := channelFixture(t)
+	w := n.channels.workers[c.ID]
+	w.running = true // Hold the queue until the local index changes.
+	shared := true
+	allowed := func() bool { return shared }
+	n.NotifyOwnersWhile("approval", "private", allowed)
+	n.NotifyOwnersWhile("done", "other", allowed)
+	shared = false
+	n.NotifyOwnersWhile("question", "removed", allowed)
+	if len(w.queue) != 2 {
+		t.Fatal("unexpected queued notifications", len(w.queue))
+	}
+	n.channels.transport = simulatedPush(func(*http.Request) (*http.Response, error) {
+		t.Error("sent a notification for a withdrawn conversation")
+		return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
+	})
+	n.drain(c.ID, w)
+	if len(w.queue) != 0 || w.running {
+		t.Fatal("withdrawn events retained")
+	}
+}

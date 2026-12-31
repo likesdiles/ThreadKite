@@ -257,7 +257,7 @@ export function useAttachments() {
   return { files, progress, upload, pauseUpload, cancelUpload, clearFiles, addFiles }
 }
 
-export type Source = { path: string; thread?: string; turn?: string; id?: string }
+export type Source = { path: string; projectId?: string; thread?: string; turn?: string; id?: string }
 type Part = { size: number; stamp: string; data: string }
 export function decodePart(s: string) {
   const native = (Uint8Array as typeof Uint8Array & {
@@ -371,6 +371,38 @@ async function disk(key: string) {
   return { file, writer, offset, remove: () => dir.removeEntry(name).catch(() => {}) }
 }
 
+// On-demand previews use the same authorized reads as downloads. Keep the
+// source pinned across chunks, including in a separate Antigravity project.
+export async function previewBytes(source: Source, limit: number, signal: AbortSignal, progress: (n: number) => void) {
+  const scope = JSON.stringify(transferScope())
+  let stamp = ''
+  let bytes: Uint8Array<ArrayBuffer> | undefined
+  let offset = 0
+  do {
+    const check = () => {
+      if (signal.aborted || scope !== JSON.stringify(transferScope())) throw new Error('changed')
+    }
+    const part = await retry(() => {
+      check()
+      return call<Part>('file.download', { ...source, offset, stamp }, signal)
+    }, signal)
+    check()
+    if (!Number.isSafeInteger(part.size) || part.size < 1 || !part.stamp) throw new Error('invalid')
+    if (part.size > limit) throw new SaveError('预览最大支持 ' + sizeLabel(limit) + '，请下载原文件查看。')
+    if (!bytes) {
+      stamp = part.stamp
+      bytes = new Uint8Array(part.size)
+    }
+    if (stamp !== part.stamp || bytes.length !== part.size) throw new Error('changed')
+    const chunk = decodePart(part.data)
+    if (chunk.length !== Math.min(block, bytes.length - offset)) throw new Error('size')
+    bytes.set(chunk, offset)
+    offset += chunk.length
+    progress(Math.round(offset * 100 / bytes.length))
+  } while (offset < bytes.length)
+  return bytes
+}
+
 export async function downloadFile(source: Source) {
   if (download) return
   const controller = (download = new AbortController())
@@ -386,10 +418,22 @@ export async function downloadFile(source: Source) {
   let buffers: Blob[] = []
   try {
     if (needsUpgrade()) throw new SaveError(upgradeHelp)
-    const scope = transferScope()
+    // A paused transfer can outlive the current sidebar selection. Keep
+    // its original project for reads, retries and the resume button.
+    const [device, selected] = transferScope()
+    source = { ...source, projectId: source.projectId ?? selected }
+    const scope = [device, source.projectId]
     const read = (offset: number, stamp: string) =>
-      retry(() => call<Part>('file.download', { ...source, offset, stamp }, signal), signal)
-    const first = await read(0, '')
+      retry(() => {
+        if (transferScope()[0] !== device) throw new SaveError('设备已切换，请重新下载。')
+        return call<Part>('file.download', { ...source, offset, stamp }, signal)
+      }, signal)
+    const first = await read(0, '').catch((error) => {
+      if (!signal.aborted && source.id && /^(temporary-denial|unavailable)$/.test(error?.message)) {
+        throw new SaveError('无法读取原文件。请让 Codex 在当前会话的工作目录内重新生成文件并发送下载链接。')
+      }
+      throw error
+    })
     const { stamp, size } = first
     if (signal.aborted) return
     if (size > 2048 * MiB) {
@@ -488,7 +532,7 @@ export async function downloadFile(source: Source) {
     }, 60000)
     downloadStatus.value.message = '已交给浏览器保存 · ' + sizeLabel(size)
   } catch (error) {
-    if (nativeAndroid) {
+    if (nativeAndroid || error instanceof SaveError) {
       if (download === controller)
         downloadStatus.value.message = error instanceof SaveError
           ? error.message : '下载失败，请核对文件位置、权限和网络后重试。'

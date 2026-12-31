@@ -28,6 +28,15 @@ if [ -n "${THREADKITE_DEVELOPER_ID:-}${THREADKITE_NOTARY_PROFILE:-}" ]; then
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"
   spctl --assess --type execute "$app"
+elif [ "${THREADKITE_OFFICIAL:-0}" != 1 ] && [ "${GITHUB_ACTIONS:-false}" != true ] &&
+  { [ -e "$HOME/Library/Application Support/Threadline/Signing" ] ||
+    [ -e "$HOME/Applications/ThreadKite.app/Contents/Resources/local-signing.sha1" ]; }; then
+  ./scripts/sign-local.sh "$app"
+  installed="$HOME/Applications/ThreadKite.app"
+  if [ -f "$installed/Contents/Resources/local-signing.sha1" ]; then
+    ./scripts/verify-local-signing.sh "$installed" "$app"
+  fi
+  cp "$dir/Resources/threadline" "$folder/threadline"
 else
   codesign --force --sign - --timestamp=none "$app"
 fi

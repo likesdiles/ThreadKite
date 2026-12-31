@@ -256,8 +256,11 @@ struct Settings: Codable, Equatable {
   var preview: String
   var ports: String?
   var contact: String
+  // nil preserves the contact in a legacy site file until the user chooses.
+  var contactOverride: Bool?
   var manifest: String?
   var terminal: Bool?
+  var pairingEpoch: String?
   var projectless: Bool?
   var dataFolder: String?
   var labels: String?
@@ -265,6 +268,14 @@ struct Settings: Codable, Equatable {
   var ownerManifest: String?
   var excluded: [String]?
   var syncStartedAt: Date?
+  // Keep legacy pairings on ordinary saves. Returning to a previous terminal
+  // setting must not reactivate its old devices or unused invitations.
+  mutating func inheritPairing(from previous: Settings?) {
+    pairingEpoch = previous?.pairingEpoch
+    if (previous?.terminal == true) != (terminal == true) {
+      pairingEpoch = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+  }
   // Older profiles did not record an opt-in date. A project missing from
   // the legacy baseline is not necessarily new to this user.
   var syncStart: Date? {
@@ -302,6 +313,7 @@ struct Settings: Codable, Equatable {
     }
   }
   var relay: Bool { !config.isEmpty }
+  var menuContact: String? { contactOverride == true || !contact.isEmpty ? contact : nil }
   var projects: [LocalProject] {
     if let manifest {
       return (try? Profile.load(URL(fileURLWithPath: manifest), [LocalProject].self)) ?? []
@@ -309,6 +321,9 @@ struct Settings: Codable, Equatable {
     return [LocalProject(name: URL(fileURLWithPath: root).lastPathComponent, path: root)]
   }
   var valid: Bool {
+    if let pairingEpoch, pairingEpoch.utf8.count != 32 || !pairingEpoch.allSatisfy(\.isHexDigit) {
+      return false
+    }
     if let dataFolder,
       dataFolder.range(of: "^[a-zA-Z0-9_-]{1,64}$", options: .regularExpression) == nil
     {
@@ -338,6 +353,7 @@ struct Settings: Codable, Equatable {
     if let ownerManifest { args += ["-owner-projects", ownerManifest] }
     if projectless == true { args.append("-projectless") }
     if terminal == true { args.append("-terminal") }
+    if let pairingEpoch { args += ["-menu-pairing-epoch", pairingEpoch] }
     if let ports, !ports.isEmpty { args += ["-ports", ports] }
     if let dataFolder { args += ["-data", Profile.base.appendingPathComponent(dataFolder).path] }
     if relay && !preview.isEmpty {

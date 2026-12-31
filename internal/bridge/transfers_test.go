@@ -54,7 +54,7 @@ func TestTransferAccess(t *testing.T) {
 	}
 	input := map[string]any{"name": "example.csv", "size": 3}
 	for _, role := range []string{"reader", "operator"} {
-		for _, op := range []string{"file.download", "upload.begin", "upload.chunk", "upload.cancel", "start", "action"} {
+		for _, op := range []string{"file.download", "tool.output", "upload.begin", "upload.chunk", "upload.cancel", "start", "action"} {
 			if _, err := run(role, op, map[string]any{"files": []string{"opaque"}}); err != link.Denied {
 				t.Fatal(role, op, err)
 			}

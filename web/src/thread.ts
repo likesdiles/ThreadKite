@@ -27,6 +27,7 @@ export interface Item {
   replies?: { question: string; answer: string }[]
   inputImages?: number
   toolImages?: number
+  outputTurn?: string
   imageTurn?: string
   artifactTurn?: string
   viewTurn?: string
@@ -136,10 +137,20 @@ export function useThread() {
   const listProject = ref('')
   const allProjects = computed(() => !listProject.value && (home.value?.projects?.length || 0) > 1)
   const overview = computed(() => mode.value === 'list' && allProjects.value)
+  function projectHome(cfg: Home, project: NonNullable<Home['projects']>[number]): Home {
+    return {
+      ...cfg,
+      project: !project.projectless,
+      projectId: project.id,
+      folder: project.name,
+      terminal: !project.projectless && (project.terminal ?? cfg.terminal),
+      thread: '',
+    }
+  }
   const listHome = computed(() => {
     const cfg = home.value
     const project = cfg?.projects?.find((p) => p.id === listProject.value)
-    return cfg && project ? { ...cfg, project: !project.projectless, projectId: project.id, folder: project.name } : cfg
+    return cfg && project ? projectHome(cfg, project) : cfg
   })
   const listVisible = computed(() => wide.value || mode.value === 'list')
   const listsCurrentProject = computed(
@@ -609,7 +620,7 @@ export function useThread() {
     const project = home.value?.projects?.find((p) => p.id === id)
     if (!project || !home.value || busy.value) return false
     selectProject(id, all)
-    home.value = { ...home.value, project: !project.projectless, projectId: id, folder: project.name, thread: '' }
+    home.value = projectHome(home.value, project)
     return true
   }
   function changeProject(id: string, create = false) {

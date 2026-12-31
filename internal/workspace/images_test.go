@@ -12,6 +12,42 @@ import (
 	"testing"
 )
 
+func TestDesktopImagePathPermissions(t *testing.T) {
+	data, err := os.ReadFile("../../web/public/icon-192.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	tools := Tools{Root: root}
+	for _, folder := range []string{"截图", ".local"} {
+		dir := filepath.Join(root, folder)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "screen 1.png")
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{file, filepath.ToSlash(file)} {
+			if _, err := tools.Image(path); (err == nil) != (folder != ".local") {
+				t.Fatalf("ordinary image %q: %v", path, err)
+			}
+			if _, err := tools.ViewedImage(path, info.ModTime().UnixMilli()); err != nil {
+				t.Fatalf("verified view %q: %v", path, err)
+			}
+		}
+	}
+	for _, path := range []string{"x/../截图/screen 1.png", `x\..\截图\screen 1.png`} {
+		if _, err := tools.Image(path); err != ErrRestricted {
+			t.Fatalf("traversal %q: %v", path, err)
+		}
+	}
+}
+
 func TestRasterImageAccess(t *testing.T) {
 	data, err := os.ReadFile("../../web/public/icon-192.png")
 	if err != nil {
@@ -48,6 +84,20 @@ func TestRasterImageAccess(t *testing.T) {
 		if _, err := tools.Image(path); err == nil {
 			t.Fatal("unsafe image", path)
 		}
+	}
+	info, err := os.Stat(inside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := info.ModTime().UnixMilli()
+	if image, err := tools.LinkedImagePart("demo.png", at, nil); err != nil || !bytes.Equal(image.Data, data) {
+		t.Fatal("dated image link", err)
+	}
+	if _, err := tools.LinkedImagePart("demo.png", at-1, &ImageRange{}); err != ErrImageChanged {
+		t.Fatal("accepted a changed linked image", err)
+	}
+	if _, err := tools.LinkedImagePart("demo.png", 0, nil); err != ErrRestricted {
+		t.Fatal("undated link", err)
 	}
 	enc := base64.StdEncoding.EncodeToString(data)
 	for _, v := range []string{enc, "data:image/png;base64," + enc} {
@@ -89,6 +139,9 @@ func TestViewedImageScope(t *testing.T) {
 	at := info.ModTime().UnixMilli()
 	if got, err := tools.ViewedImage(path, at); err != nil || !bytes.Equal(got.Data, data) {
 		t.Fatal("exact image", err)
+	}
+	if _, err := tools.LinkedImagePart(path, at, nil); err != ErrRestricted {
+		t.Fatal("linked image accessed hidden file", err)
 	}
 	if _, err := tools.Image(path); err != ErrRestricted {
 		t.Fatal("unverified link", err)

@@ -95,6 +95,7 @@ type channelWorker struct {
 }
 
 type pendingAlert struct {
+	allowed       func() bool
 	seq           int64
 	requestThread string
 	kind          string
@@ -351,6 +352,10 @@ func (n *Notifier) recordDelivery(id, version string, item channelReceiptEntry) 
 // The App Server event loop never waits for a remote provider.
 // A paused, changed or revoked destination cannot drain a stale queue.
 func (n *Notifier) enqueue(kind, thread string) {
+	n.enqueueWhile(kind, thread, nil)
+}
+
+func (n *Notifier) enqueueWhile(kind, thread string, allowed func() bool) {
 	preserve := kind == "finished"
 	if preserve {
 		kind = "done"
@@ -382,7 +387,7 @@ func (n *Notifier) enqueue(kind, thread string) {
 		if !slices.Contains(w.events, kind) {
 			continue
 		}
-		item := pendingAlert{kind: kind, created: time.Now()}
+		item := pendingAlert{kind: kind, created: time.Now(), allowed: allowed}
 		if kind == "approval" || kind == "question" {
 			item.requestThread = thread
 			if w.fallback && online {
@@ -532,7 +537,7 @@ func (n *Notifier) drain(id string, w *channelWorker) {
 		h.mu.Lock()
 		resolved := item.requestThread != w.requestThread
 		h.mu.Unlock()
-		if resolved {
+		if resolved || (item.allowed != nil && !item.allowed()) {
 			continue
 		}
 		if time.Now().Before(item.expires()) {

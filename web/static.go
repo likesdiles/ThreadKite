@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -18,17 +19,16 @@ func Static(assets fs.FS) http.Handler {
 		mime       string
 	}
 	scripts := map[string]bundle{}
+	fingerprint := regexp.MustCompile(`-[A-Za-z0-9_-]{8,}\.(?:css|m?js)$`)
 	entries, _ := fs.ReadDir(assets, "assets")
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || (!strings.HasPrefix(name, "index-") && !strings.HasPrefix(name, "diagram.worker-")) {
+		if entry.IsDir() || !fingerprint.MatchString(name) {
 			continue
 		}
 		mime := "application/javascript"
 		if strings.HasSuffix(name, ".css") {
 			mime = "text/css"
-		} else if !strings.HasSuffix(name, ".js") {
-			continue
 		}
 		// Avoid loading the diagram engine on startup. Keep only the compressed
 		// copy in the agent, and only after a browser asks for it.

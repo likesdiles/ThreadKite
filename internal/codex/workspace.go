@@ -878,7 +878,14 @@ func (w *Workspace) NoticeCounts() (running, pending int) {
 		sessions = append(sessions, s)
 	}
 	w.mu.Unlock()
+	var indexed map[string]bool
+	if len(sessions) > 0 && w.Projectless != nil {
+		indexed = w.ProjectlessSet()
+	}
 	for _, s := range sessions {
+		if w.Projectless != nil && !indexed[s.id] {
+			continue
+		}
 		s.mu.Lock()
 		if s.writable {
 			if s.running {

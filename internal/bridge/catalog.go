@@ -2,9 +2,23 @@ package bridge
 
 import (
 	"context"
+	"slices"
+	"strings"
+
 	"threadline/internal/codex"
+	"threadline/internal/link"
 	"threadline/internal/workspace"
 )
+
+// Send capabilities for each selection, including when the phone starts in
+// the projectless group and later switches folders without reconnecting.
+func projectInfoList(projects []Project, owner bool) []Project {
+	result := slices.Clone(projects)
+	for i, p := range result {
+		result[i].Terminal = owner && !p.Projectless && p.Tools != nil && p.Tools.Terminal
+	}
+	return result
+}
 
 // The original list is immutable and determines the pairing scope. Only the
 // local agent can publish additional folders, never a request from a phone.
@@ -82,6 +96,31 @@ func (a *App) SetOwnerFolders(folders []LocalFolder) {
 	}
 }
 
+// Projectless IDs can be withdrawn individually while the group stays
+// enabled. Resolve them once per batch, including journal replays.
+func (a *App) noticeAccess(d link.Device) link.NoticeAccess {
+	projects := a.catalog(true)
+	var indexed map[string]bool
+	return func(id, thread string) bool {
+		if ref, ok := strings.CutPrefix(id, "desktop:"); ok {
+			return a.allowsDesktop(d, ref)
+		}
+		for _, p := range projects {
+			if p.ID != id || !p.OwnerOnly {
+				continue
+			}
+			if !p.Projectless {
+				return true
+			}
+			if indexed == nil {
+				indexed = p.Space.ProjectlessSet()
+			}
+			return indexed[thread]
+		}
+		return false
+	}
+}
+
 // Recheck workspace membership after the agent has rejoined the desktop.
 func (a *App) RestoreNotifications(ctx context.Context) {
 	if a.Push == nil {
@@ -98,9 +137,28 @@ func (a *App) RestoreNotifications(ctx context.Context) {
 				}
 			}
 		}
+		if space != nil && space.Projectless != nil && !space.Includes(thread) {
+			return true, false
+		}
 		if space == nil || !space.NoticeReady(thread) {
 			return false, false
 		}
 		return true, space.PendingNotice(thread, kind)
 	})
+}
+
+// ProjectlessGroup has no directory tools. Both live notification paths
+// must check the local grant even when a session is already attached.
+func ProjectlessGroup(id string, host *codex.Workspace, ids func() []string, push *link.Notifier) *Project {
+	space := &codex.Workspace{Projectless: ids, Host: host.Host, Control: host.Control, Shared: host.Shared, Client: host.Client}
+	native := push.NativeSender(id, true)
+	space.Native = func(kind, thread string) {
+		if space.Includes(thread) {
+			native(kind, thread)
+		}
+	}
+	space.Notify = func(kind, thread string) {
+		push.NotifyOwnersWhile(kind, thread, func() bool { return space.Includes(thread) })
+	}
+	return &Project{ID: id, Name: "无项目会话", OwnerOnly: true, Projectless: true, Space: space, Tools: &workspace.Tools{}}
 }

@@ -328,7 +328,7 @@ func (s *Store) Handler(origin string, static http.Handler, fn Process) http.Han
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; frame-src https: http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src https: http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
 		if "http://"+r.Host != origin && "https://"+r.Host != origin {
 			http.Error(w, "host", 403)
 			return

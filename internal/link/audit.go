@@ -23,7 +23,7 @@ func (s *Store) record(device string, q Request, ok bool) {
 		if json.Unmarshal(q.Body, &part) != nil || part.Offset != 0 {
 			return
 		}
-	case "retry", "claim", "invite", "revoke", "member.add", "member.revoke", "subscribe", "push.test", "start", "open", "close", "reopen", "git", "files":
+	case "tool.output", "retry", "claim", "invite", "revoke", "member.add", "member.revoke", "subscribe", "push.test", "start", "open", "close", "reopen", "git", "files":
 	case "shell", "action":
 		var p struct {
 			Mode   string

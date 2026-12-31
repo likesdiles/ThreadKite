@@ -54,6 +54,7 @@ import FileDownload from './FileDownload.vue'
 import FileStatus from './FileStatus.vue'
 import { sizeLabel, downloadStatus, recentTransfers } from './transfers'
 import TransferCenter from './TransferCenter.vue'
+import ToolOutput from './ToolOutput.vue'
 import Reply from './Reply.vue'
 import Diff from './Diff.vue'
 import DiffReview from './DiffReview.vue'
@@ -474,12 +475,19 @@ async function submit() {
 const canSearchFiles = computed(
   () => !!(owner.value && home.value?.project && !home.value.lab && !overview.value),
 )
+// Single-thread and lab hosts can still preview without a project folder.
+const canPreview = computed(() => {
+  const cfg = home.value
+  return !!cfg && owner.value && !overview.value &&
+    !cfg.projects?.some((p) => p.id === cfg.projectId && p.projectless)
+})
 const composerCap = computed<ComposerCapabilities>(() => ({
   owner: owner.value,
   project: !!home.value?.project,
   lab: !!home.value?.lab,
   overview: overview.value,
   terminal: !!home.value?.terminal,
+  preview: canPreview.value,
   control: !!home.value?.control,
   writableChat: mode.value === 'chat' && !!data.value?.writable,
   running: running.value,
@@ -1682,7 +1690,7 @@ const queueHint = computed(() => {
             >
               <SquareTerminal />
             </button>
-            <button aria-label="打开网页预览" title="网页预览" @click="full('preview')">
+            <button v-if="canPreview" aria-label="打开网页预览" title="网页预览" @click="full('preview')">
               <Globe />
             </button>
           </div>
@@ -1848,8 +1856,9 @@ const queueHint = computed(() => {
                       :copied="copying"
                       :allow-images="owner"
                       :thread="current"
+                      :linked-only="!canDownload"
                       :download="
-                        canDownload
+                        canDownload || (owner && !home?.lab && item.artifactTurn)
                           ? { thread: current, turn: item.artifactTurn, id: item.id }
                           : undefined
                       "
@@ -1893,7 +1902,9 @@ const queueHint = computed(() => {
                         {{ item.label }}<small>{{ activityStatus[item.status || ''] }}</small
                         ><ChevronRight />
                       </summary>
-                      <pre>{{ item.text || '更多信息可在电脑端查看。' }}</pre>
+                      <pre v-if="item.text || !item.outputTurn || !owner">{{ item.text || '更多信息可在电脑端查看。' }}</pre>
+                      <ToolOutput v-if="owner && item.outputTurn" :key="JSON.stringify([current,item.outputTurn,item.id])"
+                        :thread="current" :turn="item.outputTurn" :id="item.id" :search="item.type==='webSearch'" :copied="copying" @copy="copy"/>
                     </details>
                     <details
                       v-if="
@@ -2289,7 +2300,7 @@ const queueHint = computed(() => {
                   <span class="trigger-mark">/</span><span class="tool-label">快捷命令</span>
                 </button>
                 <button
-                  v-if="!wide || !owner"
+                  v-if="!wide && canPreview"
                   type="button"
                   aria-label="网页预览"
                   @click="full('preview')"
@@ -2572,7 +2583,7 @@ const queueHint = computed(() => {
               <Smartphone />审批与通知<ChevronRight />
             </button>
             <template v-if="owner">
-              <button v-if="!inGravity && !overview" class="row" @click="full('preview')">
+              <button v-if="!inGravity && canPreview" class="row" @click="full('preview')">
                 <Globe />网页预览<ChevronRight />
               </button>
               <button class="row" @click="full('devices')">

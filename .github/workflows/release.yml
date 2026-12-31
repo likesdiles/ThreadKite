@@ -333,7 +333,7 @@ jobs:
       - name: Verify Windows proxy, named pipes, ConPTY, writer locks and migration
         env:
           THREADLINE_WINDOWS_PROXY: '1'
-        run: go test -v -count=1 -timeout=120s -run '^TestDesktop' ./cmd/threadline ./internal/antigravity ./internal/workspace ./internal/codex ./internal/preview
+        run: go test -v -count=1 -timeout=120s -run '^TestDesktop' ./cmd/threadline ./internal/antigravity ./internal/bridge ./internal/link ./internal/workspace ./internal/codex ./internal/preview
       - name: Build and verify the embedded Windows panel
         if: ${{ !cancelled() }}
         shell: pwsh

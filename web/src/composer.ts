@@ -31,6 +31,7 @@ export interface ComposerCapabilities {
   lab: boolean
   overview: boolean
   terminal: boolean
+  preview: boolean
   control: boolean
   writableChat: boolean
   running: boolean
@@ -65,7 +66,7 @@ export function isCommandAvailable(cmd: ComposerCommand, cap: ComposerCapabiliti
     case 'shell':
       return cap.owner && !cap.overview && cap.terminal
     case 'preview':
-      return cap.owner && !cap.overview
+      return cap.preview
     case 'rename':
       return cap.writableChat && !cap.lab
     case 'stop':

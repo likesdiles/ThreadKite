@@ -19,7 +19,15 @@
 
 [下载最新版](https://github.com/likesdiles/ThreadKite/releases/latest) · [Windows 快速开始](#windows-快速开始) · [macOS 和 Linux](#macos-和-linux) · [Web 工作台](#web-工作台) · [账号与中转站](#账号与中转站) · [安卓客户端](#安卓客户端)
 
-## 0.11.1 更新
+## 0.12.0 更新
+
+- 手机对话直接显示本地图片和数学公式。机主可下载回复中的文件，预览 PDF、Office 文档、表格、音视频与图表，按需查看工具输出和搜索来源。
+- Mac 和 Windows 支持无项目会话的后台提醒。移出授权范围后停止发送新提醒，补发前重新核对权限。下载无项目会话中的文件需要核对原回复、路径和完成时间。
+- 两端切换完整终端权限后需重新配对，切回原设置也不会恢复旧设备。修复 Windows 部分图片路径无法读取、Mac 旧站点文件覆盖 Web Push 邮箱设置的问题。
+- 机主可在手机「连接详情 → 设备与通知」管理独立渠道。撤销配对或清空 Web Push 邮箱不会停发钉钉等渠道，停发请先暂停或删除渠道。
+- Mac 自用构建支持复用本机固定签名。使用固定签名的用户请用原证书从源码构建，公开下载包不包含个人签名。
+
+### 0.11.1 的主要功能
 
 - Mac 和 Windows 补齐 Codex 列表遗漏的历史无项目会话。仅按已授权的 ID 分批读取标题和时间，保留原有归档状态。全部项目视图自动去重。
 - Windows 支持自动发现项目内的网页预览服务。只列出当前用户在该项目或子目录启动的服务。选择端口后才会创建预览，仍可手动指定端口。
@@ -38,7 +46,7 @@
 
 - **给朋友分配独立站点**。在 Linux 服务器的[站点管理台](docs/sites.md)添加用户，下载一份 `.threadline` 私下发给本人。每人独立域名和中继密钥，一个站点同时接入一台电脑。
 - **Mac 和 Windows 接入步骤一致**。两端都能选择项目、导入站点、扫码配对、诊断连接、撤销单台或全部配对，还能设置 Web Push 通知联系人和单项目预览端口。
-- **Windows 图形安装包**。[下载 ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)，自动选择 x64 或 ARM64，覆盖安装保留项目和配对。Windows 从托盘打开，可选授权 PowerShell。Mac 从菜单栏打开。
+- **Windows 图形安装包**。[下载 ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe)，自动选择 x64 或 ARM64，覆盖安装保留项目和配对。Windows 从托盘打开，可选授权 PowerShell。Mac 从菜单栏打开。
 - **网页与安卓**。按项目和设备授权 Antigravity 后，手机可接续 Gemini 会话。Android 0.6.1 增加审批和结果通知。
 
 ### 收到朋友发来的 `.threadline` 怎么用？
@@ -76,11 +84,17 @@ Mac 和 Windows 先检查当前账号的 `state_5.sqlite` 项目表。没有项�
 
 自动同步只覆盖开启后新增的本地项目。已有项目可以在电脑端勾选并保存，无需逐个查找目录。自动新增的项目仅机主可见，固定项目沿用原有权限。
 
+Mac 和 Windows 分别管理本机授权。在一台电脑上配对或允许终端，不会给另一台电脑授权。切换完整终端权限后需重新配对，切回原设置也不会恢复旧二维码或旧设备。仅修改 Web Push 联系邮箱会保留配对。
+
 ### 无项目会话与目录授权
 
 无项目同步默认关闭，与「自动同步新增项目」分开设置。沿用现有项目主机，至少保留一个固定项目。命令行主机可在项目参数之外加 `-projectless`。开启后，已配对的机主设备可以查看已有和新增的无项目会话，协作者不可见。关闭并保存可撤回这一分组，单独共享过的目录仍按原设置生效。
 
 主机只读 Codex 本地 `.codex-global-state.sqlite` 的 `projectless-thread-ids`，按会话 ID 与 Codex 返回的记录匹配。如果 Codex 的列表遗漏历史会话，Mac 和 Windows 会按索引中的 ID 补读会话标题和时间，不加载对话正文，也不改变归档状态。历史记录很多时会分批补齐。索引缺失或无法读取时分组为空。不会递归共享目录，也不为该分组提供文件浏览、上传、Git、终端或端口预览。接续仍受原会话的账号、共享服务和写锁限制。发送的指令仍可由 Codex 按原会话权限执行。
+
+开启任务控制并连接 Codex 共享服务后，电脑会监听服务中已加载的无项目会话。即使 Codex 稍后才把会话写入索引，也无需先在手机点开对话。机主可通过 Android 后台通知、浏览器推送或已启用的通知渠道接收提醒。移出分组后，主机会停止通过该分组发送新提醒，并在补发前重新核对权限。已送达的通知不会自动撤回。
+
+在「无项目会话」中，机主仍可打开「连接详情 → 设备与通知」管理配对和通知。切回普通项目后，终端等入口按该项目的实际设置显示。
 
 ## 账号与中转站
 
@@ -140,16 +154,16 @@ Mac 和 Windows 先检查当前账号的 `state_5.sqlite` 项目表。没有项�
 
 [版本记录与回滚](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [私密问题反馈](https://github.com/likesdiles/ThreadKite/security/advisories/new)
 
-下表提供 [ThreadKite 0.11.1 和 Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.1) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
+下表提供 [ThreadKite 0.12.0 和 Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.12.0) 的直达下载。网页由工作电脑提供，浏览器端无需安装 Codex。
 
 | 平台 | 下载或入口 | 运行方式 |
 | --- | --- | --- |
-| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) | 图形客户端，自动选择 x64 或 ARM64 |
-| Windows ZIP | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-amd64.zip) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-arm64.zip) | 便携图形版或命令行登录计划任务 |
-| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-darwin-arm64.tar.gz) | 原生菜单栏应用，接入兼容的官方 Codex 桌面客户端 |
-| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-arm64.tar.gz) | 本机 Codex CLI 和 `systemctl --user` |
+| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe.sha256) | 图形客户端，自动选择 x64 或 ARM64 |
+| Windows ZIP | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-windows-amd64.zip) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-windows-arm64.zip) | 便携图形版或命令行登录计划任务 |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-darwin-arm64.tar.gz) | 原生菜单栏应用，接入兼容的官方 Codex 桌面客户端 |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-linux-arm64.tar.gz) | 本机 Codex CLI 和 `systemctl --user` |
 | Web | [浏览器配对步骤](#web-工作台) | 电脑、平板、iPhone 和安卓手机均可打开自己的 HTTPS 站点 |
-| Android 9+ | [正式签名 APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-android-0.6.1.apk) | 原生后台通知、文件选择和应用锁，建议更新系统 WebView |
+| Android 9+ | [正式签名 APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-android-0.6.1.apk) | 原生后台通知、文件选择和应用锁，建议更新系统 WebView |
 
 普通用户使用预编译 Mac 包，无需安装 Go、Node.js 或单独的 Codex CLI。Mac 包含官方桌面内置 CLI 的接入逻辑。
 
@@ -165,7 +179,7 @@ Mac 包中保留 `ThreadKite.app`、`Install.command` 和 `Deploy.command` 的�
 2. **选择项目**。点「从 Codex 选择」或「添加文件夹」。只有第一个项目可供已授权的协作者访问，其他项目仅机主可见。
 3. **配对手机**。电脑和手机连到同一局域网，点「一键启用并配对」并核对共享范围。首次使用先导出公开证书，在手机核对指纹并信任。扫码或点击「复制配对链接」，用手机浏览器打开。配对成功后会显示设备名。
 
-在 PowerShell 中运行 `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256`，与上表的 [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) 核对。安装包未经 Windows 发行签名。
+在 PowerShell 中运行 `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256`，与上表的 [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe.sha256) 核对。安装包未经 Windows 发行签名。
 
 关闭窗口后从托盘或开始菜单重新打开。后续配对可右键托盘图标，关闭未使用的二维码会取消此次邀请。跨网访问需在「连接与网络」导入已有中继的私有站点文件。升级、卸载和迁移见[常驻客户端](docs/resident.md)。授权 Gemini 时请看 [Antigravity](docs/antigravity.md)。
 
@@ -425,7 +439,7 @@ Mac 用户按以下步骤操作。
 
 ## 通知
 
-机主打开「… → 设备与通知」配置通知。无需修改代码。
+机主在手机「连接详情 → 设备与通知」管理渠道。Mac 和 Windows 在各自的「通用设置」中配置 Web Push 联系邮箱。清空邮箱只关闭这台电脑的 Web Push，安卓后台和自定义渠道仍可工作。撤销配对前如需停发自定义渠道，请先暂停或删除渠道。
 
 | 接收方式 | 适用场景与限制 |
 | --- | --- |
@@ -444,9 +458,19 @@ Android 0.4.3 新安装默认使用加强提醒。覆盖升级后，在「连接
 
 ## 文件与网页预览
 
-**文件**可从浏览器拖入对话，发送时才上传到工作电脑。项目文件和 Codex 回复中的有效产物链接支持下载。Android 使用系统保存窗口。浏览器下载可按存储能力使用磁盘续传或有界内存缓冲，原生 Android 保留当前页面内的暂停进度。
+**公式**在手机上直接排版，支持 `$…$`、`$$…$$`、`\(…\)`、`\[…\]` 和 `math` 代码块。长公式可以左右滑动。复制整条回复会保留原始 LaTeX。
 
-**图片**在滚动接近时读取预览，远离时释放。点图读取原件，可放大或保存。图片最大 12 MiB，预览像素存在上限。外站图片不会自动抓取。Mermaid 在本地绘制，可直接在对话中查看。
+**下载回复中的文件**。让 Codex 在当前工作目录里生成文件并给出 Markdown 下载链接。机主点击回复里的下载按钮，浏览器会保存文件，Android 客户端会弹出系统保存窗口。链接指向的文件必须真实存在于工作电脑上。无项目会话和单会话模式还会核对原回复、完成时间和文件路径。文件修改后请让 Codex 重新发送链接。此操作不授予目录浏览权限。
+
+**预览文件**。机主可以在回复或项目文件列表中点「预览」。PDF 支持翻页、放大，DOCX、PPTX 提取正文，XLSX 显示各工作表的已保存数据，CSV 和 TSV 可横向滚动。音视频能否播放取决于设备解码器。支持 SVG、AVIF 和 HEIC/HEIF 首图。旧版二进制 Office 文件、加密文档和需要完整排版的内容请下载原件查看。Antigravity 项目会话沿用设备的项目授权，独立会话无法借用项目目录。
+
+**查看代码和数据**。展开长回复后可继续查看 Markdown、公式和文件链接。常用语言支持语法高亮，JSON 可以逐层展开，CSV 和 TSV 支持表格视图。用 `echarts` 或 `plotly` 代码块提供 JSON 数据，可以查看常用的折线、柱状、散点和饼图。Mermaid 还支持饼图、思维导图、时间轴和甘特图的常用写法。图表保留源码和复制入口。
+
+**查看工具结果**。机主展开工作记录后可以点「查看来源」或「查看结果」。仅当电脑上的 Codex 返回可识别的结果时，手机才会展示来源、文本、结构化数据和音频等内容。HTML 预览禁用脚本、表单提交和外部资源。第三方 MCP 应用仅显示可读取的结果，应用内操作仍在电脑上完成。
+
+**文件**可从浏览器拖入对话，发送时才上传到工作电脑。机主也可以从项目文件列表直接下载。浏览器下载可按存储能力使用磁盘续传或有界内存缓冲，原生 Android 保留当前页面内的暂停进度。
+
+**图片**直接显示在会话中，包括 Markdown 插图和指向本地图片的普通链接。滚动接近时读取预览，远离时释放。点图读取原件，可放大或保存。图片最大 12 MiB，预览像素存在上限。外站图片不会自动抓取。Mermaid 在本地绘制，可直接在对话中查看。
 
 **网页预览**支持选择本机 HTTP 开发端口，按需转发 `/api` 与 `/ws`。默认五小时到期，可提前撤销。私有预览与访客分享分开授权，公开链接需机主主动创建。持有公开链接的人可访问对应开发服务的接口，请只分享可安全公开的测试环境。
 

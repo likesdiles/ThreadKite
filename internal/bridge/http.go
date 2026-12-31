@@ -23,6 +23,7 @@ import (
 
 type inventoryKey struct{}
 type Project struct {
+	Terminal    bool             `json:"terminal"`
 	Projectless bool             `json:"projectless,omitempty"`
 	OwnerOnly   bool             `json:"ownerOnly,omitempty"`
 	ID          string           `json:"id"`
@@ -247,16 +248,8 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		if op == "native.wait" && owner {
 			a.Push.ReceiveNotices(d, raw)
 		}
-		result, err := a.Push.Native.Wait(ctx, d, op, raw, func(id string) bool {
-			if ref, ok := strings.CutPrefix(id, "desktop:"); ok {
-				return a.allowsDesktop(d, ref)
-			}
-			for _, p := range a.catalog(true) {
-				if p.ID == id && p.OwnerOnly {
-					return true
-				}
-			}
-			return false
+		result, err := a.Push.Native.Wait(ctx, d, op, raw, func() link.NoticeAccess {
+			return a.noticeAccess(d)
 		}, func(project, thread, kind string) bool {
 			if kind == "agApproval" {
 				for _, g := range a.Gravity.Grants() {
@@ -313,7 +306,7 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		return a.desktopThreads(d, projects), nil
 	}
 	if op == "catalog" && owner && a.SyncProjects {
-		return projects, nil
+		return projectInfoList(projects, owner), nil
 	}
 	if len(projects) > 0 {
 		if op == "overview" && p.ProjectID == "" {
@@ -362,12 +355,13 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 		}
 		switch op {
 		case "home", "list", "operation.receipt", "codex.account", "codex.usage", "codex.usage.alerts",
-			"push.status", "push.active", "subscribe", "machines", "devices", "audit":
+			"push.status", "push.active", "push.test", "subscribe", "machines", "devices", "audit",
+			"invite", "member.add", "member.revoke", "revoke":
 		case "models":
 			if p.Thread != "" && !space.Includes(p.Thread) {
 				return nil, link.Denied
 			}
-		case "snapshot", "timeline", "history", "retry", "thread.restore", "action", "image", "image.chunk", "image.release":
+		case "snapshot", "timeline", "history", "retry", "thread.restore", "action", "file.download", "tool.output", "image", "image.chunk", "image.release":
 			if !space.Includes(p.Thread) {
 				return nil, link.Denied
 			}
@@ -403,32 +397,55 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 	owner := d.Role == "owner"
 	operator := owner || d.Role == "operator"
 	scope := workspace.TransferScope{Device: d.ID, Project: tools, Thread: p.Thread}
+	if op == "tool.output" {
+		if !owner || space == nil || space.Lab {
+			return nil, link.Denied
+		}
+		return space.ToolOutput(ctx, p.Thread, p.Turn, p.ID)
+	}
 	if op == "file.download" {
-		if !owner || tools == nil || tools.Root == "" || tools.Root != space.Root ||
+		if !owner || tools == nil || space == nil || space.Lab || tools.Root != space.Root ||
+			(tools.Root == "" && space.Projectless == nil && space.Only == "") ||
 			(len(projects) == 0 && codex.Root(tools.Root) != tools.Root) {
 			return nil, link.Denied
 		}
-		var at int64
-		if strings.Contains(p.Path, "/.local/packages/") {
-			type grant struct {
-				Scope            workspace.TransferScope
-				Path, Turn, Item string
-				At               int64
-				Until            time.Time
+		if ref, desktop := strings.CutPrefix(p.Thread, "desktop:"); desktop {
+			if tools.Root == "" || a.Store == nil || !a.Store.Active(d.ID) || !a.Gravity.CanReadFiles(d.ID, tools.Root, ref) {
+				return nil, link.Denied
 			}
-			v, _ := a.packages.Load(d.ID)
-			g, _ := v.(grant)
-			if g.Scope != scope || g.Path != p.Path || g.Turn != p.Turn || g.Item != p.ID || time.Now().After(g.Until) {
-				t, err := space.PackageTime(ctx, p.Thread, p.Turn, p.ID, p.Path)
-				if err != nil {
-					return nil, link.Denied
-				}
-				g = grant{scope, p.Path, p.Turn, p.ID, t, time.Now().Add(5 * time.Minute)}
-				a.packages.Store(d.ID, g)
-			}
-			at = g.At
+			return tools.Download(p.Path, p.Offset, p.Stamp, 0)
 		}
-		return tools.Download(p.Path, p.Offset, p.Stamp, at)
+		local := true
+		if filepath.IsAbs(p.Path) {
+			rel, err := filepath.Rel(tools.Root, p.Path)
+			local = err == nil && filepath.IsLocal(rel)
+		}
+		if tools.Root != "" && local && !strings.Contains("/"+filepath.ToSlash(p.Path), "/.local/packages/") {
+			return tools.Download(p.Path, p.Offset, p.Stamp, 0)
+		}
+		// Only reuse the original message check for subsequent chunks of
+		// the same transfer. Group membership is checked on every request.
+		type grant struct {
+			Scope            workspace.TransferScope
+			Path, Turn, Item string
+			Root             string
+			At               int64
+			Until            time.Time
+		}
+		v, _ := a.packages.Load(d.ID)
+		g, _ := v.(grant)
+		if p.Offset == 0 || g.Scope != scope || g.Path != p.Path || g.Turn != p.Turn || g.Item != p.ID || time.Now().After(g.Until) {
+			root, at, err := space.LinkedFile(ctx, p.Thread, p.Turn, p.ID, p.Path)
+			if err != nil {
+				return nil, link.Denied
+			}
+			g = grant{scope, p.Path, p.Turn, p.ID, root, at, time.Now().Add(5 * time.Minute)}
+			a.packages.Store(d.ID, g)
+		}
+		if codex.Root(g.Root) != g.Root {
+			return nil, link.Denied
+		}
+		return (&workspace.Tools{Root: g.Root}).Download(p.Path, p.Offset, p.Stamp, g.At)
 	}
 	if strings.HasPrefix(op, "upload.") || len(p.Files) > 0 {
 		if !owner || !space.Control || tools == nil || tools.Root == "" || tools.Root != space.Root {
@@ -487,7 +504,7 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 		if owner && a.Peers != nil {
 			peer = codex.M{"stun": a.Peers.STUN}
 		}
-		home := codex.M{"imageChunks": true, "peer": peer, "android": apk, "shared": space.Shared, "folder": folder, "device": d, "host": space.Host, "thread": space.Initial, "lab": space.Lab, "project": space.Root != "", "control": operator && space.Control, "push": a.Push.Public, "public": owner && a.Preview.Domain != "", "terminal": owner && tools.Terminal, "projects": projects, "projectId": selected, "syncProjects": owner && a.SyncProjects}
+		home := codex.M{"imageChunks": true, "peer": peer, "android": apk, "shared": space.Shared, "folder": folder, "device": d, "host": space.Host, "thread": space.Initial, "lab": space.Lab, "project": space.Root != "", "control": operator && space.Control, "push": a.Push.Public, "public": owner && a.Preview.Domain != "", "terminal": owner && tools.Terminal, "projects": projectInfoList(projects, owner), "projectId": selected, "syncProjects": owner && a.SyncProjects}
 		if threads := a.desktopThreads(d, projects); len(threads) > 0 {
 			home["antigravity"] = threads
 		}

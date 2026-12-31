@@ -19,7 +19,15 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 [Web workspace](#web-workspace) · [Accounts and API gateways](#accounts-and-api-gateways) · [Windows](#windows-10-and-11) · [macOS](#macos) · [Linux](#linux) · [Pair a device](#pair-a-device) · [Android](#android-and-notifications)
 
-## New in 0.11.1
+## New in 0.12.0
+
+- Local images and math render in the conversation. Owners can download linked files, preview PDFs, Office documents, tables, media and charts, and inspect tool results and search sources.
+- Mac and Windows support background alerts for projectless chats. The host rechecks access before replay. File downloads from these chats require a matching reply, path and completion time.
+- Changing full terminal access requires fresh pairing, even when switching back. This release fixes Windows image paths and respects the Web Push contact saved in the Mac panel over legacy site settings.
+- Manage external channels in Connection Details → Devices and Notifications. Pause or delete them to stop delivery. Revoking a device or clearing the Web Push contact leaves those channels active.
+- Local Mac builds support a persistent signing identity. Keep using the same certificate and build from source to retain it. Public downloads do not contain your personal signature.
+
+### Highlights from 0.11.1
 
 - Mac and Windows recover older projectless chats omitted by the Codex list. Only IDs in the authorized index are checked. Archive status stays unchanged and the combined view removes duplicates.
 - Windows can discover preview services started by your account in the shared project or its subdirectories. Choose a port to create a preview. Manual ports remain available.
@@ -38,7 +46,7 @@ Keep using your **ChatGPT account, OpenAI API key or a third-party API gateway c
 
 - **Private sites for friends.** An administrator can create a site on a Linux server and send its owner a single `.threadline` file. Each site has its own hostname and relay key. Only one computer can connect per site. See the [server setup guide (Chinese)](docs/sites.md).
 - **Same setup on Mac and Windows.** Choose projects, import a site, pair a phone, check connectivity and revoke individual devices or all pairings. Both panels support Web Push contact settings and explicit preview ports for a single project.
-- **Windows installer.** [Download ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe) for x64 or ARM64. Updates preserve projects and pairings. macOS uses a menu bar app. Windows uses the system tray and supports optional PowerShell access.
+- **Windows installer.** [Download ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe) for x64 or ARM64. Updates preserve projects and pairings. macOS uses a menu bar app. Windows uses the system tray and supports optional PowerShell access.
 - **Web and Android.** Continue Gemini sessions through Antigravity with project and device permissions. Android 0.6.1 adds approval and result notifications.
 
 ### Received a `.threadline` file?
@@ -84,6 +92,16 @@ If a port is missing, first open `http://127.0.0.1:PORT` on the host. Windows, m
 
 If the port appears but the site blocks embedding with `frame-ancestors 'none'`, try **新窗口打开** (Open in new window) in the private preview. Keep admin pages protected and avoid creating public links to them.
 
+### Equations and local downloads
+
+Replies render LaTeX locally with `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and fenced `math` blocks. Scroll wide equations horizontally. Copying a reply keeps the original LaTeX.
+
+Ask Codex to create the file in the current working directory and return a Markdown download link. Tap the download button to save it in the browser or choose a destination in the Android system picker. The file must exist on the host. In projectless and single-thread sessions, the host verifies the original assistant reply, completion time and exact path for the owner. If the file changes, ask for a new link. This grants no directory browsing access.
+
+Owners can preview PDFs, DOCX and PPTX text, saved XLSX values, CSV/TSV tables, SVG, AVIF, HEIC/HEIF stills and device-compatible audio or video. Download the original for exact Office formatting, encrypted documents and legacy formats. Antigravity project chats check the current device grant. Independent chats cannot read project files.
+
+Expanded replies retain Markdown, formulas and file links. Code blocks support syntax highlighting, expandable JSON, CSV and TSV tables, and common line, bar, scatter and pie charts from ECharts or Plotly JSON. Mermaid also handles common pie, mindmap, timeline and Gantt syntax. HTML previews disable scripts, form submission and remote assets. Owners can request available search sources and tool results on demand. MCP app interactions stay on the desktop.
+
 ### Codex project discovery
 
 Mac and Windows first check the project tables in `state_5.sqlite`. If those tables are absent, they read `local-projects` and `project-order` from `.codex-global-state.sqlite`. Only a missing SQLite project index permits the legacy `.codex-global-state.json` fallback. An empty or damaged index never restores a stale list of shares. Automatic sync is for new local projects and owner devices only.
@@ -93,6 +111,10 @@ Mac and Windows first check the project tables in `state_5.sqlite`. If those tab
 Keep at least one fixed project on the host. CLI users can add `-projectless` to the project host command. Only paired owners see existing and new conversations listed in Codex’s local `projectless-thread-ids` setting. When the Codex list omits older chats, Mac and Windows retrieve metadata in batches for those indexed IDs only. This leaves archive status unchanged and does not load conversation turns. A missing or unreadable index yields an empty group. Disabling the option withdraws this group while preserving independent folder grants.
 
 ThreadKite matches conversation IDs without sharing their working directories. The group has no file browser, uploads, Git, terminal or port previews. The original account, shared service and writer-lock rules still apply. Codex can execute instructions with the original conversation’s permissions.
+
+With task control and the shared Codex service enabled, the host watches loaded projectless chats, including chats that appear in the index late. Owners can receive alerts through Android background notifications, Web Push or configured notification channels without first opening the chat on the phone. The host checks the ID again before replaying or sending a queued alert. Removing the ID stops new alerts through this group. Already delivered notifications remain on the device.
+
+Owners can still manage pairings and notifications in **连接详情 → 设备与通知**. Switching back to a regular project restores the tools enabled for that project.
 
 ## Accounts and API gateways
 
@@ -129,16 +151,16 @@ Opt into **per-call review** to inspect arguments and approve or deny a tool bef
 
 ## Downloads
 
-Choose the download for the computer that runs Codex. The links below cover [ThreadKite 0.11.1 and Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.11.1). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
+Choose the download for the computer that runs Codex. The links below cover [ThreadKite 0.12.0 and Android 0.6.1](https://github.com/likesdiles/ThreadKite/releases/tag/v0.12.0). Check [latest releases](https://github.com/likesdiles/ThreadKite/releases/latest) for newer builds.
 
 | Device | Download | What runs there |
 | --- | --- | --- |
-| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-Setup.exe.sha256) | Tray app, automatic x64 / ARM64 selection |
-| Windows ZIP | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-windows-arm64.zip) | Portable GUI or CLI with a scheduled task |
-| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
-| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/threadkite-0.11.1-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
+| Windows 10 / 11 | **[ThreadKite-Setup.exe](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe)** · [SHA-256](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-Setup.exe.sha256) | Tray app, automatic x64 / ARM64 selection |
+| Windows ZIP | [x64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-windows-amd64.zip) · [ARM64 ZIP](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-windows-arm64.zip) | Portable GUI or CLI with a scheduled task |
+| macOS 13+ | [Apple Silicon](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-darwin-arm64.tar.gz) | Menu bar app with a compatible Codex desktop client |
+| Linux | [x64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-linux-amd64.tar.gz) · [ARM64](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/threadkite-0.12.0-linux-arm64.tar.gz) | User-level systemd service with Codex CLI |
 | Desktop, iPhone, iPad or Android browser | Open your pairing link | Responsive web workspace served by the host |
-| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.11.1/ThreadKite-android-0.6.1.apk) | Web workspace plus native notifications, file handling and app lock |
+| Android 9+ | [Signed APK](https://github.com/likesdiles/ThreadKite/releases/download/v0.12.0/ThreadKite-android-0.6.1.apk) | Web workspace plus native notifications, file handling and app lock |
 
 Download the matching `.sha256` file. On Windows compare the result of `Get-FileHash .\ThreadKite-Setup.exe -Algorithm SHA256` with the checksum, substituting your filename. On macOS use `shasum -a 256 -c threadkite-darwin-arm64.tar.gz.sha256`. On Linux use `sha256sum -c` with your checksum file.
 
@@ -258,11 +280,14 @@ Install the [signed APK](https://github.com/likesdiles/ThreadKite/releases/lates
 - **Smart** reduces idle traffic when the screen turns off. **Real-time** retries more frequently. **Battery saver** can wait up to five minutes after repeated failures. Incoming events can end a wait early.
 - Android maintains its own connection without Google FCM. Network changes, force-stop, Do Not Disturb and vendor battery controls can affect delivery. After a temporary refusal, check the clocks and proxy. A confirmed revocation requires a new invitation.
 - Browser Web Push depends on the browser and its push service. External channels include Telegram, email, webhooks, DingTalk, Feishu, ntfy and Gotify. Enabled channels run in parallel by default.
+- Set the Web Push contact in General Settings on each computer. Clearing it disables Web Push on that host. Android background delivery and external channels remain independent. Owners can pause or delete channels under Devices and Notifications on the phone before revoking the pairing.
 - Optional Android-first delivery waits up to 60 seconds for an approval and 120 seconds for a question before external fallback while an owner device is available. Keep parallel delivery for critical work.
 
 ## Security and updates
 
 Pair only trusted devices. Choose the smallest project scope and role needed. Full terminal access grants the rights of the host account. Use separate workers for unrelated users. Revoke lost devices on the host. Changing the Codex account does not revoke existing pairings.
+
+Mac and Windows keep separate grants on each computer. Changing terminal access requires fresh pairing even if you switch back. Editing only the Web Push contact preserves pairings.
 
 Control requests use device-specific encryption over HTTPS. Trust the server delivering the web app. A relay can observe timing and traffic sizes, and the HTTPS endpoint can see preview traffic. Public preview links grant access to the selected development service, including its exposed APIs. Revoke them when finished.
 

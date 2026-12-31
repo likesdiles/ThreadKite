@@ -45,15 +45,34 @@ enum SelfCheck {
         LocalProject.suggestions(from: Data("{}".utf8)) == nil
       else { exit(1) }
       var cfg = Settings(root: roots[0], config: "", preview: "", contact: "")
+      guard cfg.menuContact == nil else { exit(1) }
+      cfg.contactOverride = true
+      guard cfg.menuContact == "" else { exit(1) }
       cfg.enableSync(known: projects)
       guard cfg.additions(LocalProject.folders(roots)).map(\.path) == [roots[2]] else { exit(1) }
       cfg.manifest = tmp.appendingPathComponent("list.json").path
-      cfg.terminal = true
-      let actions = ["service", "pair", "reset", "socket"].map { cfg.command($0) }
+      var prior = cfg
+      cfg.terminal = false
+      cfg.inheritPairing(from: prior)
+      guard !cfg.command("pair").contains("-menu-pairing-epoch") else { exit(1) }
+      var epochs = Set<String>()
+      for enabled in [true, false, true] {
+        prior = cfg
+        cfg.terminal = enabled
+        cfg.inheritPairing(from: prior)
+        guard let epoch = cfg.pairingEpoch, epoch.count == 32, epochs.insert(epoch).inserted else { exit(1) }
+        prior = cfg
+        cfg.contact = "owner@example.org"
+        cfg.inheritPairing(from: prior)
+        guard cfg.pairingEpoch == epoch, cfg.menuContact == "owner@example.org" else { exit(1) }
+      }
+      let actions = ["service", "pair", "reset", "socket", "owners", "devices", "revoke"].map { cfg.command($0) }
       guard
+        cfg.command("service").contains("-host-channels"),
         actions.allSatisfy({
           $0.contains("-projects") && $0.contains("-owner-projects") && $0.contains("-lan")
             && $0.contains("-terminal") && !$0.contains("-project")
+            && $0.contains("-menu-pairing-epoch") && $0.contains(cfg.pairingEpoch!)
         })
       else { exit(1) }
       cfg.config = tmp.appendingPathComponent("site.env").path

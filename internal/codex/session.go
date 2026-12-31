@@ -15,6 +15,7 @@ import (
 )
 
 type Item struct {
+	OutputTurn   string          `json:"outputTurn,omitempty"`
 	Attachments  []string        `json:"attachments,omitempty"`
 	ArtifactTurn string          `json:"artifactTurn,omitempty"`
 	Questions    []Question      `json:"questions,omitempty"`
