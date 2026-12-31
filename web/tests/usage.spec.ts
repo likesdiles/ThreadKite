@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 
 async function withFixture(
   initial: string,
-  run: (link: string, scenario: (value: string) => void) => Promise<void>,
+  run: (link: string, scenario: (value: string) => void, root: string) => Promise<void>,
 ) {
   const temp = realpathSync(mkdtempSync('/tmp/tl-usage-'))
   const bin = join(temp, 'fixture')
@@ -21,7 +21,7 @@ async function withFixture(
     })
     try {
       await expect.poll(() => existsSync(invite)).toBeTruthy()
-      await run(readFileSync(invite, 'utf8'), scenario)
+      await run(readFileSync(invite, 'utf8'), scenario, temp)
     } finally {
       if (server.exitCode === null) {
         const exited = once(server, 'exit')
@@ -688,5 +688,216 @@ test('Android 通知复用当前会话，分享只进入草稿，传输中心保
     await page.getByRole('button', { name: '连接详情' }).click()
     await page.getByText('传输中心').click()
     await expect(page.getByRole('button',{ name: '上传附件并发送当前草稿' })).toBeVisible()
+  })
+})
+
+test('公式按数学排版，窄屏可横滑，Codex 本地链接保存原文件', async ({ page, browserName }) => {
+  await withFixture('history-math', async (link) => {
+    await page.setViewportSize({ width: 340, height: 780 })
+    await page.goto(link)
+    const reply = page.locator('.reply')
+    await expect(reply.locator('.formula .katex math')).toHaveCount(6)
+    await expect(reply.locator('.formula.display .katex-display')).toHaveCount(3)
+    await expect(reply.locator('.formula .mfrac').first()).toBeVisible()
+    await expect(reply).toContainText('价格 $12 和 $20')
+    await expect(reply).toContainText('$\\badcommand{x}$')
+    await expect(reply.locator('code')).toHaveText('$z$')
+    await expect(reply.locator('pre')).toHaveText('$$a$$')
+    await expect(reply.locator('a')).toHaveCount(1)
+    await expect(reply.locator('a')).toHaveAttribute('href', 'https://example.org/ok')
+    await expect(reply.locator('.artifact')).toHaveCount(3)
+    const image=reply.locator('.inline-picture img')
+    await expect(image).toBeVisible()
+    await expect.poll(()=>image.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(192)
+    await expect(reply.locator('.peek-file[aria-label="预览 样图.png"]')).toHaveCount(0)
+    await page.evaluate(() => document.fonts.ready)
+    expect(await reply.locator('.formula.display').nth(1).evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+    expect(await page.locator('main.history').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: resolve('../.local', browserName + '-math.png') })
+    await image.click()
+    const viewer=page.getByRole('dialog',{name:'查看图片'})
+    await expect(viewer).toContainText('192 × 192')
+    const saving=page.waitForEvent('download')
+    await viewer.getByRole('button',{name:'下载图片'}).click()
+    const png=await saving
+    expect(png.suggestedFilename()).toBe('样图.png')
+    expect(readFileSync(await png.path())).toEqual(readFileSync(resolve('dist/icon-192.png')))
+    await viewer.getByLabel('关闭图片').click()
+    for (const name of ['报告 (终稿).pdf', '数据 表.csv']) {
+      const wait = page.waitForEvent('download')
+      await reply.locator('.artifact').filter({hasText:name}).click()
+      const file = await wait
+      expect(file.suggestedFilename()).toBe(browserName === 'webkit' && process.platform === 'linux' ? name.replaceAll(' ', '_') : name)
+      expect(readFileSync(await file.path()).toString()).toBe('fixture:' + name)
+    }
+    await reply.locator('.artifact').filter({hasText:'missing.pdf'}).click()
+    await expect(page.locator('.file-status')).toContainText('无法读取原文件')
+  })
+})
+
+function testPDF(){
+  const draw='0 0 1 rg 20 20 60 60 re f\n'
+  const page='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources <<>> /Contents 5 0 R >>'
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>',page,page,
+    '<< /Length '+draw.length+' >>\nstream\n'+draw+'endstream']
+  let text='%PDF-1.4\n', xref='xref\n0 6\n0000000000 65535 f \n'
+  for(const [i,obj] of objects.entries()){
+    xref+=String(text.length).padStart(10,'0')+' 00000 n \n'
+    text+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'
+  }
+  return text+xref+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+text.length+'\n%%EOF\n'
+}
+
+test('手机按需预览文档、音频与图片，保留原文件下载', async ({page,browserName})=>{
+  test.setTimeout(90000)
+  await withFixture('history-rich',async(link,_,dir)=>{
+    const { zipSync, strToU8 }=await import('fflate')
+    const names:string[]=[]
+    const add=(name:string,data:string|Uint8Array)=>{writeFileSync(join(dir,name),data);names.push(name)}
+    const doc=(text:string)=>strToU8('<doc><p><t>'+text+'</t></p></doc>')
+    add('a.docx',zipSync({'word/document.xml':doc('测试正文')}))
+    add('b.pptx',zipSync({'ppt/slides/slide1.xml':doc('第一页'),'ppt/slides/slide2.xml':doc('第二页')}))
+    add('c.xlsx',zipSync({'xl/sharedStrings.xml':strToU8('<sst><si><t>合计</t></si></sst>'),
+      'xl/worksheets/sheet1.xml':strToU8('<sheet><row><c t="s"><v>0</v></c><c r="C1"><v>42</v></c></row></sheet>')}))
+    add('d.csv','名称,说明\r\n测试,"含,逗号"')
+    add('e.pdf',testPDF())
+    add('f.svg','<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="30" height="30"/></svg>')
+    const wav=Buffer.alloc(8044,128)
+    wav.write('RIFF');wav.writeUInt32LE(8036,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16)
+    wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(8000,28)
+    wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(8000,40)
+    add('g.wav',wav)
+    if(browserName==='chromium'){
+      const clip=await page.evaluate(async()=>{
+        const el=document.createElement('canvas')
+        el.width=64
+        el.height=48
+        const stream=el.captureStream(12)
+        const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'})
+        const done=new Promise<Blob>(resolve=>{recorder.ondataavailable=e=>resolve(e.data)})
+        recorder.start()
+        el.getContext('2d')!.fillRect(0,0,64,48)
+        await new Promise(resolve=>setTimeout(resolve,350))
+        recorder.stop()
+        stream.getTracks().forEach(t=>t.stop())
+        return Array.from(new Uint8Array(await (await done).arrayBuffer()))
+      })
+      add('clip.webm',Uint8Array.from(clip))
+    }
+    if(process.platform==='darwin'){
+      execFileSync('sips',['-s','format','heic',resolve('dist/icon-180.png'),'--out',join(dir,'h.heic')])
+      names.push('h.heic')
+    }
+    writeFileSync(join(dir,'reply.md'),names.map(n=>'[查看]('+n+')').join('\n\n'))
+    await page.setViewportSize({width:350,height:710})
+    await page.goto(link)
+    const dialog=page.locator('dialog.file-view')
+    for(const n of names){
+      if(n==='f.svg' || n==='h.heic') {
+        const image=page.locator('.inline-picture img').nth(n==='f.svg'?0:1)
+        await image.scrollIntoViewIfNeeded()
+        await expect.poll(()=>image.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(n==='f.svg'?32:180)
+        await image.click()
+        const viewer=page.getByRole('dialog',{name:'查看图片'})
+        await expect(viewer.getByLabel('放大图片')).toBeVisible()
+        const saving=page.waitForEvent('download')
+        await viewer.getByRole('button',{name:'下载图片'}).click()
+        const result=await saving
+        expect(result.suggestedFilename()).toBe(n)
+        expect(readFileSync(await result.path())).toEqual(readFileSync(join(dir,n)))
+        await viewer.getByLabel('关闭图片').click()
+        continue
+      }
+      await page.getByRole('button',{name:'预览 '+n,exact:true}).click()
+      await expect(dialog).toBeVisible()
+      if(n==='a.docx') await expect(dialog).toContainText('测试正文')
+      if(n==='b.pptx'){
+        await dialog.getByText('第 2 张').click()
+        await expect(dialog).toContainText('第二页')
+      }
+      if(n==='c.xlsx') await expect(dialog.locator('td')).toHaveText(['合计','','42'])
+      if(n==='d.csv') await expect(dialog.locator('td').last()).toHaveText('含,逗号')
+      if(n==='e.pdf'){
+        await expect(dialog.locator('[aria-busy=false]')).toBeVisible()
+        await dialog.getByLabel('下一页').click()
+        await dialog.getByLabel('放大页面').click()
+        await expect(dialog.locator('[aria-busy=false] canvas')).toHaveAttribute('aria-label','PDF 第 2 页')
+        await expect.poll(()=>dialog.locator('canvas').evaluate(el=>el.getContext('2d')!.getImageData(1100,1100,1,1).data[0])).toBe(0)
+      }
+      if(n==='g.wav') await expect.poll(()=>dialog.locator('audio').evaluate(el=>el.duration)).toBe(1)
+      if(n==='clip.webm') await expect.poll(()=>dialog.locator('video').evaluate(el=>el.videoWidth)).toBe(64)
+      await dialog.getByLabel('关闭文件预览').click()
+      await expect(dialog).toHaveCount(0)
+    }
+    const wait=page.waitForEvent('download')
+    await page.locator('.artifact').filter({hasText:'e.pdf'}).click()
+    expect(readFileSync(await (await wait).path(),'utf8')).toBe(testPDF())
+  })
+})
+
+test('富文本、隔离网页、图表与按需读取的工具来源',async({page,browserName})=>{
+  test.setTimeout(80000)
+  await withFixture('history-rich',async(link,_,dir)=>{
+    const fence=(lang:string,code:string)=>'```'+lang+'\n'+code+'\n```'
+    writeFileSync(join(dir,'reply.md'),[
+      '::code-comment{title="代码建议" body="测试内容" file="main.go" start=3}',
+      fence('js','const total = 42'),
+      fence('json','{"列表":[{"id":4}]}'),
+      fence('html','<h2>隔离内容</h2><script>alert(1)</script><img src="https://invalid.example/x"><form><input></form>'),
+      fence('csv','值,计数\nA,12'),
+      fence('echarts','{"xAxis":{"data":["A","B"]},"series":[{"type":"bar","data":[3,5]}]}'),
+      fence('plotly','{"data":[{"type":"pie","labels":["A","B"],"values":[15,35]}]}'),
+      ...['pie showData title 占比\n"A":4\n"B":5','mindmap\n root((主题))\n   分支一\n   分支二','timeline\n title 时间轴\n 2026 : 设计\n 2027 : 开发',
+          'gantt\n title 工期\n dateFormat YYYY-MM-DD\n section 一期\n 设计 :done,t1,2026-01-01,3d\n 开发 :after t1,5d'].map(t=>fence('mermaid',t))
+    ].join('\n\n'))
+    const requests:string[]=[]
+    page.on('request',r=>{if(r.url().includes('invalid.example'))requests.push(r.url())})
+    await page.setViewportSize({width:360,height:780})
+    await page.goto(link)
+    await expect(page.locator('.output-note')).toContainText('main.go#3')
+    await page.locator('.snippet').first().scrollIntoViewIfNeeded()
+    await expect(page.locator('.hljs-keyword')).toHaveText('const')
+    await page.getByRole('button',{name:/列表.*1 项/}).click()
+    await expect(page.locator('.json-node button')).toHaveCount(3)
+    await page.locator('.snippet').nth(2).getByText('预览').click()
+    const frame=page.frameLocator('iframe[title="HTML 隔离预览"]')
+    await expect(frame.locator('h2')).toHaveText('隔离内容')
+    await expect(frame.locator('img,script,form')).toHaveCount(0)
+    expect(requests).toEqual([])
+    await expect(page.locator('.grid-data td').last()).toHaveText('12')
+    for(let i=4;i<6;i++){
+      const snippet=page.locator('.snippet').nth(i)
+      await snippet.scrollIntoViewIfNeeded()
+      await expect(snippet.locator('canvas')).toBeVisible()
+    }
+    for(let i=0;i<4;i++){
+      const diagram=page.locator('.diagram').nth(i)
+      await diagram.scrollIntoViewIfNeeded()
+      await expect(diagram.locator('img').first()).toBeVisible()
+    }
+    await page.screenshot({path:resolve('../.local',browserName+'-rich.png')})
+    await page.locator('details.work-group > summary').click()
+    await page.locator('summary').filter({hasText:'网页搜索'}).click()
+    await page.getByRole('button',{name:'查看来源'}).click()
+    await expect(page.locator('.tool-output a')).toHaveAttribute('href','https://example.org/docs')
+    await page.locator('summary').filter({hasText:'MCP 工具'}).click()
+    await expect(page.locator('.tool-output')).toHaveCount(2)
+    await page.locator('.tool-output').getByText('查看结果').click()
+    await expect(page.locator('.tool-output strong')).toHaveText('工具返回')
+    await expect(page.locator('.tool-output .katex')).toHaveCount(1)
+    await expect(page.locator('.tool-output .json-node').first()).toContainText('数量')
+    await expect(page.locator('.history')).not.toContainText('PRIVATE')
+    expect(await page.locator('main.history').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  })
+})
+
+test('超长回复展开后保留末尾的公式与文件',async({page})=>{
+  await withFixture('history-rich',async(link,_,dir)=>{
+    writeFileSync(join(dir,'reply.md'),'阅读段落。'.repeat(25000)+'\n\n**完整结尾** $y^2$ [报告](report.pdf)')
+    await page.goto(link)
+    await page.locator('.expand-item').click()
+    await expect(page.locator('.reply strong')).toHaveText('完整结尾')
+    await expect(page.locator('.reply .katex')).toHaveCount(1)
+    await expect(page.locator('.reply .artifact')).toContainText('report.pdf')
   })
 })

@@ -154,7 +154,7 @@ export async function call<T = unknown>(
   // The sidebar and the desktop conversation picker carry their own project selection.
   const explicitProject =
     ['claim', 'overview', 'list'].includes(op) || op.startsWith('antigravity.') ||
-    ((op.startsWith('upload.') || op === 'files.search') && 'projectId' in body) ||
+    ((op.startsWith('upload.') || op === 'files.search' || op === 'file.download') && 'projectId' in body) ||
     (op === 'operation.receipt' && 'projectId' in body)
   const selected = fixed ?? (projectId && !explicitProject ? { ...body, projectId } : body)
   const [id, secret] = credential.split('.')

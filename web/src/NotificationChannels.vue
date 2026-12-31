@@ -318,6 +318,9 @@ onUnmounted(() => {
       由工作电脑直接发送，网页关闭后也能接收。只发事件类型，不含会话内容和报错原文。
     </p>
     <template v-if="!edit">
+      <p v-if="hostChannels" class="note">
+        渠道按站点保存在这台电脑上。撤销配对后仍会发送通知，如需停发请暂停或删除渠道。
+      </p>
       <div v-for="c in list" :key="c.id" class="channel">
         <div class="line">
           <strong>{{ c.name }}</strong>

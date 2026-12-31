@@ -1,3 +1,4 @@
+import { extraDiagram } from './extraDiagrams'
 import { renderMermaidSVG } from 'beautiful-mermaid'
 
 // ELK checks for a document to choose its in-process layout engine. Otherwise
@@ -30,14 +31,17 @@ globalThis.onmessage = ({ data: { text, dark } }) => {
         }
     // Render to a static image. Never import fonts, execute click handlers or
     // insert SVG markup into the conversation's document.
-    const svg = renderMermaidSVG(text, {
-      ...colors,
-      font: 'system-ui',
-      padding: 18,
-      nodeSpacing: 26,
-      layerSpacing: 36,
-      interactive: false,
-    })
+    const svg = (
+      extraDiagram(text, colors) ??
+      renderMermaidSVG(text, {
+        ...colors,
+        font: 'system-ui',
+        padding: 18,
+        nodeSpacing: 26,
+        layerSpacing: 36,
+        interactive: false,
+      })
+    )
       .replace(/@import url\([^\n]*\);/g, '')
       // The start polygon in 1.1.3 already points backwards. Rotating it
       // again hides the arrow under its source node on bidirectional edges.

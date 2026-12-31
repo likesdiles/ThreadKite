@@ -1,7 +1,9 @@
 import { call, imageChunks, transferScope } from './api'
-import { decodePart, retry } from './transfers'
+import { decodePart, previewBytes, retry, type Source } from './transfers'
+import { media, previewType } from './artifacts'
 
 export interface Picture {
+  file?: Source
   toolIndex?: number
   inputIndex?: number
   name: string
@@ -19,10 +21,13 @@ export function isImageFile(path: string) {
 export function localPath(raw?: string | null) {
   if (!raw) return
   try {
-    const path = decodeURIComponent(raw.split(/[?#]/, 1)[0]).replace(/^sandbox:(?=\/)/i, '')
+    const path = decodeURIComponent(raw.split(/[?#]/, 1)[0])
+      .replace(/^sandbox:(?=\/)|^file:\/\/(?=\/)/i, '')
+      .replace(/\\/g, '/')
+      .replace(/^\/(?=[a-z]:\/)/i, '')
     if (
-      /^(?:[a-z][\w+.-]*:|\/\/)/i.test(path) ||
-      /[\\\x00-\x1f]/.test(path) ||
+      /^(?:\/\/|\/[a-z]:|[a-z]:\/\/)/i.test(path) ||
+      /[:\x00-\x1f\x7f]/.test(path.replace(/^[a-z]:(?=\/)/i, '')) ||
       path.split('/').includes('..')
     )
       return
@@ -89,6 +94,13 @@ export async function originalPicture(
   signal: AbortSignal,
   progress: (percent: number) => void,
 ) {
+  if (picture.file) {
+    const ext = previewType(picture.file.path)
+    const mime = media[ext] || (/^hei[cf]$/.test(ext) ? 'image/' + ext : '')
+    if (!mime.startsWith('image/')) throw Error(issues.format)
+    const bytes = await previewBytes(picture.file, (ext === 'svg' ? 2 : 12) << 20, signal, progress)
+    return new Blob([bytes], { type: mime })
+  }
   const body = source(thread, picture)
   if (!imageChunks) {
     const image = await request('image', body, signal)
@@ -148,6 +160,7 @@ async function fetchPreview(thread: string, picture: Picture, signal: AbortSigna
   if (signal.aborted) return
   active++
   try {
+    if (picture.file) return await originalPicture(thread, picture, signal, () => {})
     const image = await request('image', { ...source(thread, picture), thumbnail: true }, signal)
     return new Blob([decodePart(image.data)], { type: image.mime })
   } finally {
@@ -167,16 +180,21 @@ interface Preview {
 const previews = new Map<string, Preview>()
 export function previewPicture(thread: string, picture: Picture, signal: AbortSignal) {
   if (signal.aborted) return Promise.resolve(undefined)
-  const key = JSON.stringify([transferScope(), source(thread, picture)])
+  const key = JSON.stringify([transferScope(), source(thread, picture), picture.file])
   let entry = previews.get(key)
   if (!entry) {
     const controller = new AbortController()
     const created: Preview = {
       users: 0,
       controller,
-      ready: fetchPreview(thread, picture, controller.signal).then((blob) => {
+      ready: fetchPreview(thread, picture, controller.signal).then(async (blob) => {
         if (!blob || controller.signal.aborted) return
-        return (created.url = URL.createObjectURL(blob))
+        const url = await pictureURL(blob, controller.signal)
+        if (controller.signal.aborted) {
+          URL.revokeObjectURL(url)
+          return
+        }
+        return (created.url = url)
       }),
     }
     previews.set(key, created)
@@ -196,4 +214,39 @@ export function previewPicture(thread: string, picture: Picture, signal: AbortSi
     { once: true },
   )
   return held.ready
+}
+
+// Keep the original bytes for saving. SVG documents must not inherit the
+// paired origin, and HEIF is decoded in a short-lived worker off the UI thread.
+export async function pictureURL(blob: Blob, signal: AbortSignal): Promise<string> {
+  if (blob.type === 'image/svg+xml')
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await blob.text())
+  if (!/^image\/hei[cf]$/.test(blob.type)) return URL.createObjectURL(blob)
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  signal.throwIfAborted()
+  const decoder = new Worker(new URL('./heif.worker.ts', import.meta.url), { type: 'module' })
+  let timer = 0
+  let fail: () => void
+  const pixels = await new Promise<ImageData>((resolve, reject) => {
+    fail = () => reject(Error('此设备无法预览该图片，请下载原件。'))
+    timer = window.setTimeout(fail, 15000)
+    signal.addEventListener('abort', fail, { once: true })
+    decoder.onmessage = ({ data }) => (data ? resolve(data) : fail())
+    decoder.onerror = fail
+    decoder.postMessage(bytes, [bytes.buffer])
+  }).finally(() => {
+    window.clearTimeout(timer)
+    signal.removeEventListener('abort', fail)
+    decoder.terminate()
+  })
+  signal.throwIfAborted()
+  const canvas = document.createElement('canvas')
+  canvas.width = pixels.width
+  canvas.height = pixels.height
+  canvas.getContext('2d')!.putImageData(pixels, 0, 0)
+  const png = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(Error(issues.format)))),
+  )
+  signal.throwIfAborted()
+  return URL.createObjectURL(png)
 }

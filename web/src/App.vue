@@ -54,6 +54,7 @@ import FileDownload from './FileDownload.vue'
 import FileStatus from './FileStatus.vue'
 import { sizeLabel, downloadStatus, recentTransfers } from './transfers'
 import TransferCenter from './TransferCenter.vue'
+import ToolOutput from './ToolOutput.vue'
 import Reply from './Reply.vue'
 import Diff from './Diff.vue'
 import DiffReview from './DiffReview.vue'
@@ -1855,8 +1856,9 @@ const queueHint = computed(() => {
                       :copied="copying"
                       :allow-images="owner"
                       :thread="current"
+                      :linked-only="!canDownload"
                       :download="
-                        canDownload
+                        canDownload || (owner && !home?.lab && item.artifactTurn)
                           ? { thread: current, turn: item.artifactTurn, id: item.id }
                           : undefined
                       "
@@ -1900,7 +1902,9 @@ const queueHint = computed(() => {
                         {{ item.label }}<small>{{ activityStatus[item.status || ''] }}</small
                         ><ChevronRight />
                       </summary>
-                      <pre>{{ item.text || '更多信息可在电脑端查看。' }}</pre>
+                      <pre v-if="item.text || !item.outputTurn || !owner">{{ item.text || '更多信息可在电脑端查看。' }}</pre>
+                      <ToolOutput v-if="owner && item.outputTurn" :key="JSON.stringify([current,item.outputTurn,item.id])"
+                        :thread="current" :turn="item.outputTurn" :id="item.id" :search="item.type==='webSearch'" :copied="copying" @copy="copy"/>
                     </details>
                     <details
                       v-if="

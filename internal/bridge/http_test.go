@@ -307,7 +307,7 @@ func TestProjectlessIsOwnerOnlyAndDoesNotGrantTools(t *testing.T) {
 		if fields["project"] != false || fields["folder"] != "无项目会话" || fields["terminal"] != false {
 			t.Fatal("unexpected capabilities")
 		}
-		for _, op := range []string{"files", "files.search", "git", "shell", "ports", "start", "upload.begin", "open", "antigravity.send", "timeline", "action"} {
+		for _, op := range []string{"files", "files.search", "git", "shell", "ports", "start", "file.download", "tool.output", "upload.begin", "open", "antigravity.send", "timeline", "action"} {
 			if _, err := a.Process(t.Context(), d, op, raw); err == nil {
 				t.Fatal("unexpected grant", op)
 			}
@@ -316,7 +316,7 @@ func TestProjectlessIsOwnerOnlyAndDoesNotGrantTools(t *testing.T) {
 			t.Fatal("missing ID")
 		}
 		ids = nil
-		for _, op := range []string{"timeline", "action", "thread.restore", "retry", "history"} {
+		for _, op := range []string{"timeline", "action", "thread.restore", "retry", "history", "file.download", "tool.output"} {
 			if _, err := a.Process(t.Context(), d, op, json.RawMessage(`{"projectId":"loose","thread":"`+id+`"}`)); err == nil {
 				t.Fatal("stale membership", op)
 			}

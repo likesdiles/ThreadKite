@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, h, type VNodeChild } from 'vue'
 import MarkdownIt, { type Token } from 'markdown-it'
-import { Check, Copy } from '@lucide/vue'
+import RichCode from './RichCode.vue'
 import InlineImage from './InlineImage.vue'
-import { imagePath, localPath, type Picture } from './pictures'
+import { imagePath, isImageFile, localPath, type Picture } from './pictures'
 import FileDownload from './FileDownload.vue'
 import type { Source } from './transfers'
 import { nativeAndroid } from './api'
-import Diff from './Diff.vue'
+import { previewType } from './artifacts'
 import Diagram from './Diagram.vue'
+import Formula from './Formula.vue'
 
 const props = defineProps<{
   text: string
@@ -16,13 +17,15 @@ const props = defineProps<{
   thread: string
   prompt?: boolean
   allowImages: boolean
+  linkedOnly?: boolean
   download?: Omit<Source, 'path'>
 }>()
 function artifact(path: string | undefined, label = '') {
   if (
     !path ||
     !props.download ||
-    !/\.[a-z0-9]{1,16}$/i.test(path) ||
+    (!label && !/\.[a-z0-9]{1,16}$/i.test(path)) ||
+    /\.(?:pem|key)$/i.test(path) ||
     /(?:^|\/)\.(?!local\/packages\/)/.test(path)
   )
     return
@@ -32,16 +35,30 @@ function artifact(path: string | undefined, label = '') {
   })
 }
 const emit = defineEmits<{ copy: [text: string]; picture: [picture: Picture] }>()
-function imageLink(path: string, label: string) {
-  return h(InlineImage, {
-    thread: props.thread,
-    picture: { path, name: label || path.split('/').pop() || '图片' },
-    onOpen: (picture: Picture) => emit('picture', picture),
-  })
+function linkedImage(path?: string) {
+  if (!path || !props.allowImages) return
+  if (isImageFile(path) || (props.download && /\.(svg|avif|heic|heif)$/i.test(path))) return path
+}
+function imageLink(path: string, label: string, fallback?: VNodeChild) {
+  const link =
+    fallback || props.download?.thread?.startsWith('desktop:') ? props.download : undefined
+  const name = label && !/下载|download/i.test(label) ? label : path.split('/').pop() || '图片'
+  const file =
+    link && (!isImageFile(path) || link.thread?.startsWith('desktop:'))
+      ? { ...link, path }
+      : undefined
+  return h(
+    InlineImage,
+    {
+      thread: props.thread,
+      picture: { path, name, file, turn: link?.turn, id: link?.id },
+      onOpen: (picture: Picture) => emit('picture', picture),
+    },
+    fallback ? { fallback: () => fallback } : undefined,
+  )
 }
 const tokens = computed(() => {
-  // Expanded traces can be megabytes. Keep those as one selectable text node.
-  if (props.text.length > 120000 || (props.prompt && !props.text.includes(']('))) return null
+  if (props.prompt && !props.text.includes('](')) return null
   try {
     return parser.parse(props.text, {})
   } catch {
@@ -58,19 +75,13 @@ function snippet(token: Token) {
   const language = token.info.trim().split(/\s+/)[0]?.slice(0, 32) || '代码'
   const text = token.content.replace(/\n$/, '')
   const copied = props.copied === text
+  if (language.toLowerCase() === 'math') {
+    return h(Formula, { text, display: true, source: text })
+  }
   if (language.toLowerCase() === 'mermaid') {
     return h(Diagram, { text, copied, onCopy: () => emit('copy', text) })
   }
-  return h('section', { class: 'snippet' }, [
-    h('div', [
-      h('span', language),
-      h('button', { 'aria-label': '复制代码', onClick: () => emit('copy', text) }, [
-        h(copied ? Check : Copy),
-        copied ? '已复制' : '复制',
-      ]),
-    ]),
-    /^(diff|patch)$/i.test(language) ? h(Diff, { text }) : h('pre', text),
-  ])
+  return h(RichCode, { text, language, copied, onCopy: () => emit('copy', text) })
 }
 
 // Only construct known elements. Token attributes, raw HTML, local paths and
@@ -91,23 +102,22 @@ function renderTokens(list: Token[], task = false): VNodeChild[] {
         if (t.hidden) result.push(...children)
         else if (t.tag === 'a') {
           const raw = linkAttribute(t, 'href')
-          const path = props.allowImages && imagePath(raw)
-          if (path) {
-            result.push(imageLink(path, children.filter((c) => typeof c === 'string').join('')))
-            continue
-          }
-          const file = artifact(
-            localPath(raw),
-            children.filter((c) => typeof c === 'string').join(''),
-          )
-          if (file) {
-            result.push(file)
+          const label = children.filter((c) => typeof c === 'string').join('')
+          const local = localPath(raw)
+          const path = linkedImage(local)
+          const file = artifact(local, label)
+          if (path || file) {
+            result.push(path ? imageLink(path, label, file) : file)
             continue
           }
           const href = safeURL(raw)
           result.push(
             href
-              ? h('a', { href, target: nativeAndroid ? '_self' : '_blank', rel: 'noreferrer noopener' }, children)
+              ? h(
+                  'a',
+                  { href, target: nativeAndroid ? '_self' : '_blank', rel: 'noreferrer noopener' },
+                  children,
+                )
               : h('span', children),
           )
         } else if (t.tag === 'table') {
@@ -121,21 +131,50 @@ function renderTokens(list: Token[], task = false): VNodeChild[] {
         continue
       }
       switch (t.type) {
+        case 'directive': {
+          const { title, body, file, start, url } = t.meta as Record<string, string>
+          const href = safeURL(url)
+          result.push(
+            h('section', { class: 'output-note' }, [
+              h('strong', title || t.markup),
+              body && h('p', body),
+              file && h('code', file + (start ? '#' + start : '')),
+              href &&
+                h(
+                  'a',
+                  { href, target: nativeAndroid ? '_self' : '_blank', rel: 'noreferrer noopener' },
+                  new URL(href).hostname,
+                ),
+            ]),
+          )
+          break
+        }
+        case 'formula':
+          result.push(
+            h(Formula, {
+              text: t.content.trim(),
+              display: t.markup === '$$' || t.markup === '\\[',
+              source: String(t.meta?.source ?? t.content),
+            }),
+          )
+          break
         case 'inline':
           result.push(...renderTokens(t.children || [], inList && !result.length))
           break
         case 'code_inline': {
           const path =
-            props.allowImages &&
+            !props.linkedOnly &&
             /^(?:\/|\.\/|[\p{L}\d_-]+\/)/u.test(t.content) &&
-            imagePath(t.content)
+            linkedImage(localPath(t.content))
           if (path) {
-            result.push(imageLink(path, ''))
+            result.push(imageLink(path, '', artifact(path)))
             break
           }
           result.push(
-            (!inList &&
-              /^(?:\/|\.\/|[\p{L}\d_-]+\/)[^`\n]+$/u.test(t.content) &&
+            (!props.linkedOnly &&
+              /^(?:\/|\.\/|[\p{L}\d_-]+\/|[a-z]:[\\/]|file:\/\/\/|sandbox:\/)[^\n]+$/iu.test(
+                t.content,
+              ) &&
               artifact(localPath(t.content))) ||
               h('code', t.content),
           )
@@ -153,11 +192,31 @@ function renderTokens(list: Token[], task = false): VNodeChild[] {
           result.push(h('hr'))
           break
         case 'image': {
-          const path = props.allowImages && imagePath(linkAttribute(t, 'src'))
+          const src = linkAttribute(t, 'src')
+          const local = localPath(src)
+          const path = linkedImage(local)
+          const file = local && previewType(local) && artifact(local, t.content)
+          const url = safeURL(src)
           result.push(
             path
-              ? imageLink(path, t.content)
-              : h('span', { class: 'image-alt' }, t.content || '图片'),
+              ? imageLink(path, t.content, file)
+              : file ||
+                  (url
+                    ? h(
+                        'button',
+                        {
+                          class: 'remote-image',
+                          title: new URL(url).hostname,
+                          onClick: () =>
+                            window.open(
+                              url,
+                              nativeAndroid ? '_self' : '_blank',
+                              'noopener,noreferrer',
+                            ),
+                        },
+                        (t.content || '图片') + ' · ' + new URL(url).hostname,
+                      )
+                    : h('span', { class: 'image-alt' }, t.content || '图片')),
           )
           break
         }
@@ -195,16 +254,149 @@ function promptImages() {
   }
   return Array.from(paths, (path) => imageLink(path, ''))
 }
+// Split only at complete block boundaries. Preserve references, code fences,
+// lists and display math while skipping offscreen layout in long histories.
+function blocks(list: Token[]) {
+  if (props.text.length < 48000) return renderTokens(list)
+  const groups = []
+  let start = 0,
+    size = 0
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i]
+    if (t.level === 0 && t.nesting >= 0 && (size >= 16000 || i - start >= 250)) {
+      groups.push(h('div', { class: 'reply-part' }, renderTokens(list.slice(start, i))))
+      start = i
+      size = 0
+    }
+    size += t.content.length
+  }
+  groups.push(h('div', { class: 'reply-part' }, renderTokens(list.slice(start))))
+  return groups
+}
 const Markdown = () => {
   if (props.prompt) return [props.text, ...promptImages()]
   return tokens.value
-    ? h('div', { class: 'reply' }, renderTokens(tokens.value))
+    ? h('div', { class: 'reply' }, blocks(tokens.value))
     : h('p', { class: 'reply plain' }, props.text)
 }
 </script>
 <script lang="ts">
 const parser = new MarkdownIt({ html: false, linkify: true })
 parser.linkify.set({ fuzzyLink: false, fuzzyEmail: false })
+// Consume delimiters before Markdown escapes, emphasis and links. Code spans
+// and fences already own their contents, so examples remain literal.
+parser.inline.ruler.before('escape', 'formula', (state, silent) => {
+  const { src, pos, posMax } = state
+  if (src[pos] !== '$' && src[pos] !== '\\') return false
+  const pair = src.slice(pos, pos + 2)
+  const open = pair === '\\(' || pair === '\\[' || pair === '$$' ? pair : src[pos]
+  if (open === '\\') return false
+  const close = open === '\\(' ? '\\)' : open === '\\[' ? '\\]' : open
+  const start = pos + open.length
+  if (open === '$' && (src[pos - 1] === '$' || /\s/.test(src[start]))) return false
+  for (let i = start; i < Math.min(posMax, start + 8192); i++) {
+    if (open === '$' && src[i] === '\n') return false
+    if (!src.startsWith(close, i)) {
+      if (src[i] === '\\') i++
+      continue
+    }
+    if (i === start || i + close.length > posMax) return false
+    if (open === '$' && (/\s/.test(src[i - 1]) || /[\d$]/.test(src[i + 1]))) return false
+    state.pos = i + close.length
+    if (!silent) {
+      const token = state.push('formula', '', 0)
+      token.content = src.slice(start, i)
+      token.markup = open
+      token.meta = { source: src.slice(pos, state.pos) }
+    }
+    return true
+  }
+  return false
+})
+// A standalone display may contain blank lines, alignment or Markdown-like
+// list markers. Keep the entire environment together until the closing line.
+parser.block.ruler.before(
+  'paragraph',
+  'formula',
+  (state, start, end, silent) => {
+    const line = (n: number) =>
+      state.src.slice(state.bMarks[n] + state.tShift[n], state.eMarks[n]).trim()
+    const open = line(start)
+    if (open !== '$$' && open !== '\\[') return false
+    const close = open === '$$' ? '$$' : '\\]'
+    for (let n = start + 1; n < end && state.eMarks[n] - state.bMarks[start] <= 8192; n++) {
+      if (line(n) !== close) continue
+      if (silent) return true
+      const token = state.push('formula', '', 0)
+      token.markup = open
+      token.content = state.getLines(start + 1, n, state.blkIndent, false)
+      token.meta = { source: state.getLines(start, n + 1, state.blkIndent, false) }
+      state.line = n + 1
+      return true
+    }
+    return false
+  },
+  { alt: ['paragraph'] },
+)
+
+// Known desktop notices are passive. They cannot invoke an app action.
+parser.block.ruler.before(
+  'paragraph',
+  'directive',
+  (state, start, _end, silent) => {
+    const line = state.src.slice(state.bMarks[start] + state.tShift[start], state.eMarks[start])
+    const m =
+      /^::(code-comment|inbox-item|browser-complete|create-pull-request)\{(.{1,4096})\}\s*$/.exec(
+        line,
+      )
+    if (!m) return false
+    const fields: Record<string, string> = Object.create(null)
+    for (const pair of m[2].matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\d+)/g)) {
+      try {
+        fields[pair[1]] = String(JSON.parse(pair[2]))
+      } catch {
+        return false
+      }
+    }
+    if (!fields.title && !fields.body) return false
+    if (silent) return true
+    const token = state.push('directive', '', 0)
+    token.meta = fields
+    token.markup = m[1]
+    state.line = start + 1
+    return true
+  },
+  { alt: ['paragraph'] },
+)
+
+// Markdown rejects file: URLs and unquoted spaces. Capture these only as
+// local destinations, never as navigable URLs or browser file requests.
+parser.inline.ruler.after('link', 'local_file', (state, silent) => {
+  const { src, pos, posMax } = state
+  if (src[pos] !== '[' || state.linkLevel) return false
+  const end = state.md.helpers.parseLinkLabel(state, pos, true)
+  if (end < 0 || src[end + 1] !== '(') return false
+  const start = end + 2
+  let depth = 0
+  for (let i = start; i < Math.min(posMax, start + 4096); i++) {
+    if (src[i] === '\n') break
+    if (src[i] === '(') depth++
+    if (src[i] !== ')' || depth-- > 0) continue
+    const raw = src
+      .slice(start, i)
+      .trim()
+      .replace(/^<(.+)>$/, '$1')
+    if (!localPath(raw)) return false
+    if (!silent) {
+      state.push('link_open', 'a', 1).attrSet('href', raw)
+      state.push('text', '', 0).content = src.slice(pos + 1, end)
+      state.push('link_close', 'a', -1)
+    }
+    state.pos = i + 1
+    return true
+  }
+  return false
+})
 const containers = new Set([
   'p',
   'strong',
@@ -241,6 +433,25 @@ function safeURL(raw: string | null) {
   line-height: 1.72;
   margin: 0;
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reply .output-note {
+  border-left: 3px solid var(--link);
+  padding: 8px 12px;
+  background: var(--soft);
+  margin-block: 10px;
+}
+.reply .output-note > * {
+  display: block;
+}
+.reply-part {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 420px;
+}
+.reply .remote-image {
+  color: var(--link);
+  font-size: inherit;
+  padding-inline: 4px;
   overflow-wrap: anywhere;
 }
 .reply.plain {

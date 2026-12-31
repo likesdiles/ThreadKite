@@ -46,6 +46,24 @@ func scenario() string {
 func historyResult(q codex.Message, short bool) M {
 	root, err := os.Getwd()
 	check(err)
+	if scenario() == "history-rich" && (q.Method == "thread/items/list" || q.Method == "thread/items/read") {
+		body, err := os.ReadFile("reply.md")
+		check(err)
+		items := []M{
+			{"id": "mcp", "type": "mcpToolCall", "status": "completed", "tool": "test", "server": "preview", "arguments": M{"note": "PRIVATE"}, "result": M{"content": []M{{"type": "text", "text": "**工具返回** $x^2$"}}, "structuredContent": M{"数量": 3, "_meta": "PRIVATE"}}},
+			{"id": "search", "type": "webSearch", "query": "结果", "results": []M{{"url": "https://example.org/docs", "title": "参考手册"}, {"url": "javascript:alert(1)", "title": "PRIVATE"}}},
+			{"id": "rich", "type": "agentMessage", "text": string(body)},
+		}
+		var p struct{ ItemIds []string }
+		check(json.Unmarshal(q.Params, &p))
+		data := []M{}
+		for _, item := range items {
+			if len(p.ItemIds) == 0 || p.ItemIds[0] == item["id"] {
+				data = append(data, M{"turnId": "turn", "item": item})
+			}
+		}
+		return M{"data": data}
+	}
 	switch q.Method {
 	case "thread/loaded/list":
 		if strings.HasPrefix(scenario(), "history-native") {
@@ -75,6 +93,16 @@ func historyResult(q codex.Message, short bool) M {
 			check(err)
 		}
 		text := fmt.Sprintf("对话编号 %02d", n)
+		if scenario() == "history-math" {
+			text = "行内 $x_i^2 + y^2$ 和 \\(\\frac{a}{b}\\)，价格 $12 和 $20。\n\n" +
+				"\\[\n\\begin{aligned}\na &= b + c \\\\\n  &= \\sqrt{d}\n\\end{aligned}\n\\]\n\n" +
+				"$$\\sum_{i=1}^n " + strings.Repeat("a_i + ", 18) + "b_i$$\n\n" +
+				"```math\n\\int_0^1 x\\,dx\n```\n\n源码 `$z$`\n\n```txt\n$$a$$\n```\n\n" +
+				"错误 $\\badcommand{x}$ 和 $\\href{https://example.org/}{x}$\n\n" +
+				"[下载报告](file://" + root + "/报告 (终稿).pdf)\n\n[下载数据](sandbox:" + root + "/数据%20表.csv)\n\n" +
+				"[下载图片](./样图.png)\n\n[已移除](missing.pdf) [远程](https://example.org/ok) [拒绝](file://host/private.txt) [上级](../x.pdf) [秘钥](private.key)"
+			return M{"data": []M{{"turnId": "turn", "item": M{"id": "math", "type": "agentMessage", "text": text}}}}
+		}
 		if scenario() == "history-stress" {
 			text += "\n\n" + strings.Repeat("滚动段落", n%15) + "\n\n" + "```go\nconst n = " + fmt.Sprint(n) + "\n```"
 		}
@@ -396,6 +424,14 @@ func main() {
 	defer ln.Close()
 	origin := "http://" + ln.Addr().String()
 	app := bridge.App{Origin: origin, Store: store, Space: space, Push: push, Preview: &preview.Hub{}, Tools: &workspace.Tools{Root: temp}}
+	if scenario() == "history-math" {
+		png, err := os.ReadFile(filepath.Join(os.Args[1], "icon-192.png"))
+		check(err)
+		check(os.WriteFile("样图.png", png, 0600))
+		for _, name := range []string{"报告 (终稿).pdf", "数据 表.csv"} {
+			check(os.WriteFile(name, []byte("fixture:"+name), 0600))
+		}
+	}
 	if scenario() == "android" || scenario() == "history-native" {
 		data := make([]byte, 1<<20+37)
 		for i := range data {

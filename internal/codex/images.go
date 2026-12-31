@@ -4,13 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 func (i *Item) markImage(turn string) {
+	i.OutputTurn = ""
+	if i.ID != "" {
+		switch i.Type {
+		case "webSearch":
+			i.OutputTurn = turn
+		case "mcpToolCall", "dynamicToolCall", "functionCallOutput":
+			if completeImage(i.Type, i.Status) {
+				i.OutputTurn = turn
+			}
+		}
+	}
 	i.ArtifactTurn = ""
-	if i.Type == "agentMessage" && i.ID != "" && strings.Contains(i.Text, ".local/packages/") {
+	if i.Type == "agentMessage" && i.ID != "" && strings.Contains(i.Text, "](") {
 		i.ArtifactTurn = turn
 	}
 	i.ImageTurn = ""
@@ -27,32 +43,114 @@ func (i *Item) markImage(turn string) {
 	}
 }
 
-// Permit a packaged deliverable only when a dated assistant message links
-// that exact file in this workspace. Other hidden paths stay inaccessible.
-func (w *Workspace) PackageTime(ctx context.Context, id, turn, item, path string) (int64, error) {
-	relative, err := filepath.Rel(w.Root, path)
-	if w.Root == "" || err != nil || !filepath.IsLocal(relative) || filepath.Clean(path) != path ||
-		!strings.HasSuffix(filepath.Dir(path), "/.local/packages") ||
-		turn == "" || item == "" || len(turn) > 512 || len(item) > 512 || w.CheckImageThread(ctx, id) != nil {
-		return 0, ErrStale
+// An ID-only pairing never grants directory access. Resolve the directory on
+// the host and require a dated link from this exact assistant item. The same
+// evidence is required for the narrow .local/packages exception in projects.
+func (w *Workspace) LinkedFile(ctx context.Context, id, turn, item, path string) (string, int64, error) {
+	if w.Lab || w.Client == nil || id == "" || turn == "" || item == "" || len(turn) > 512 || len(item) > 512 ||
+		path == "" || len(path) > 4096 || filepath.Clean(path) != filepath.FromSlash(path) {
+		return "", 0, ErrStale
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".zip", ".gz", ".tar", ".dmg", ".apk", ".pkg", ".pdf", ".sha256", ".xlsx", ".pptx", ".docx":
-	default:
-		return 0, ErrStale
+	session := Session{client: w.Client, id: id, allowed: w.allowed}
+	meta, err := session.metadata(ctx)
+	if err != nil {
+		return "", 0, ErrStale
+	}
+	root := Root(meta.Cwd)
+	if root == "" || filepath.Dir(root) == root || (w.Root != "" && root != w.Root) {
+		return "", 0, ErrStale
+	}
+	relative := filepath.FromSlash(path)
+	if filepath.IsAbs(relative) {
+		relative, err = filepath.Rel(root, relative)
+		// An extra export directory is an explicit host setting. It is
+		// never added to the project catalog or exposed to directory tools.
+		if err != nil || !filepath.IsLocal(relative) {
+			export := filepath.Clean(os.Getenv("THREADKITE_EXPORT_DIR"))
+			if !filepath.IsAbs(export) || export == filepath.Dir(export) || Root(export) != export {
+				return "", 0, ErrStale
+			}
+			root = export
+			relative, err = filepath.Rel(root, path)
+		}
+	}
+	if err != nil || !filepath.IsLocal(relative) {
+		return "", 0, ErrStale
+	}
+	if strings.HasSuffix("/"+filepath.ToSlash(filepath.Dir(relative)), "/.local/packages") {
+		switch strings.ToLower(filepath.Ext(relative)) {
+		case ".zip", ".gz", ".tar", ".dmg", ".apk", ".pkg", ".pdf", ".sha256", ".xlsx", ".pptx", ".docx":
+		default:
+			return "", 0, ErrStale
+		}
 	}
 	raw, at, err := w.imageItem(ctx, id, turn, item)
 	var message struct{ Type, Text string }
-	if err != nil || at <= 0 || json.Unmarshal(raw, &message) != nil || message.Type != "agentMessage" {
-		return 0, ErrStale
+	if err != nil || at <= 0 || json.Unmarshal(raw, &message) != nil || message.Type != "agentMessage" ||
+		!linksFile(message.Text, filepath.ToSlash(path)) {
+		return "", 0, ErrStale
 	}
-	for _, part := range strings.Split(message.Text, "](")[1:] {
-		dest, _, ok := strings.Cut(part, ")")
-		if decoded, e := url.PathUnescape(dest); ok && e == nil && decoded == path {
-			return at, nil
+	return root, at, nil
+}
+
+// Parse Markdown instead of granting paths mentioned in examples or code.
+// Accept unquoted spaces only in the exact local destination being checked.
+func linksFile(message, path string) bool {
+	if len(message) > 512<<10 || strings.ContainsAny(path, "\r\n\x00") || strings.HasPrefix(path, "//") {
+		return false
+	}
+	if strings.Contains(path, " ") {
+		uriPath := path
+		if filepath.Separator == '\\' && filepath.IsAbs(path) {
+			uriPath = "/" + path
+		}
+		for _, dest := range []string{path, filepath.FromSlash(path), "./" + path, "file://" + uriPath, "sandbox:" + uriPath} {
+			message = strings.ReplaceAll(message, "]("+dest+")", "](<"+dest+">)")
 		}
 	}
-	return 0, ErrStale
+	doc := goldmark.DefaultParser().Parse(text.NewReader([]byte(message)))
+	found := false
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		var destination []byte
+		switch n := node.(type) {
+		case *ast.Link:
+			destination = n.Destination
+		case *ast.Image:
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".svg", ".heic", ".heif", ".mp4", ".m4v", ".webm", ".mov", ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".opus":
+				destination = n.Destination
+			default:
+				return ast.WalkContinue, nil
+			}
+		default:
+			return ast.WalkContinue, nil
+		}
+		raw, _, _ := strings.Cut(string(destination), "#")
+		raw, _, _ = strings.Cut(raw, "?")
+		dest, err := url.PathUnescape(raw)
+		if err != nil {
+			return ast.WalkContinue, nil
+		}
+		switch {
+		case strings.HasPrefix(strings.ToLower(dest), "file:///"):
+			dest = dest[len("file://"):]
+		case strings.HasPrefix(strings.ToLower(dest), "sandbox:/"):
+			dest = dest[len("sandbox:"):]
+		}
+		dest = filepath.ToSlash(strings.TrimPrefix(dest, "./"))
+		if filepath.Separator == '\\' && strings.HasPrefix(dest, "/") && filepath.IsAbs(dest[1:]) {
+			dest = dest[1:]
+		}
+		if dest == path {
+			found = true
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return found
 }
 
 // Recheck the conversation's current workspace even for a previously loaded
@@ -144,6 +242,7 @@ func (w *Workspace) imageItem(ctx context.Context, id, turn, item string) (json.
 // A filename in Markdown or supplied by the device is not evidence that
 // Codex viewed the file. Only a dated native imageView in this workspace is.
 func (w *Workspace) ViewedAt(ctx context.Context, id, turn, item, path string) (int64, error) {
+	path = filepath.FromSlash(path)
 	if turn == "" || item == "" || len(turn) > 512 || len(item) > 512 ||
 		!filepath.IsAbs(path) || filepath.Clean(path) != path || w.Root == "" ||
 		w.CheckImageThread(ctx, id) != nil {
@@ -151,7 +250,7 @@ func (w *Workspace) ViewedAt(ctx context.Context, id, turn, item, path string) (
 	}
 	raw, at, err := w.imageItem(ctx, id, turn, item)
 	var view struct{ Type, Path string }
-	if err != nil || at <= 0 || json.Unmarshal(raw, &view) != nil || view.Type != "imageView" || view.Path != path {
+	if err != nil || at <= 0 || json.Unmarshal(raw, &view) != nil || view.Type != "imageView" || filepath.FromSlash(view.Path) != path {
 		return 0, ErrStale
 	}
 	return at, nil
@@ -223,6 +322,7 @@ func (w *Workspace) ToolImage(ctx context.Context, id, turn, item string, index 
 // A Markdown link may refer to the original under CODEX_HOME. Never grant
 // access to the rest of that directory or another thread's generated files.
 func (w *Workspace) ImageDirectory(ctx context.Context, id, path string) (string, error) {
+	path = filepath.FromSlash(path)
 	if id == "" || strings.ContainsAny(id, "/\\.") || !filepath.IsAbs(path) {
 		return "", ErrStale
 	}

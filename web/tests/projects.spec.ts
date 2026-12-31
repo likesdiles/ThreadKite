@@ -85,6 +85,8 @@ async function withProjects(
     NO_PROXY: 'localhost,127.0.0.1',
     GIT_ALLOW_PROTOCOL: 'file',
   }
+  const exportsDir = join(temp, 'exports')
+  mkdirSync(exportsDir)
   const projects = ['项目甲', '项目乙'].map((name, i) => {
     const path = join(temp, 'folder-' + i)
     mkdirSync(path)
@@ -135,12 +137,14 @@ async function withProjects(
       writeFileSync(join(temp, 'received.json'), prompt)
     }
     if (prompt.includes('检查')) await pending
-    const text = prompt.includes('核对传输附件')
+    const text = projectless && prompt.includes('接着上一轮继续')
+      ? '[下载计算结果](file://' + join(temp, 'unshared', '计算%20结果.csv') + ')\n\n![会话配图](result.png)'
+      : prompt.includes('核对传输附件')
       ? '[下载交付文件](' +
         projects[0].path +
         '/交付%20结果.zip) · [打包产物](' +
         projects[0].path +
-        '/subproject/.local/packages/build.zip)'
+        '/subproject/.local/packages/build.zip) · [导出表格](' + join(exportsDir,'export.csv') + ')'
       : prompt.includes('整理移动端布局')
         ? [
             '已把 **侧栏与对话区** 的显示逻辑拆开。现在调整窗口大小时，可以继续编辑当前草稿。',
@@ -224,6 +228,7 @@ async function withProjects(
         'auto',
         '-projects',
         manifest,
+        '-host-channels',
         ...(projectless ? ['-projectless'] : []),
         ...(sync ? ['-owner-projects', join(temp, 'owner.json')] : []),
         '-control',
@@ -235,6 +240,7 @@ async function withProjects(
         cwd: temp,
         env: {
           ...env,
+          THREADKITE_EXPORT_DIR: exportsDir,
           ...(push ? { THREADLINE_CONTACT: 'test@example.invalid' } : {}),
           ...(qa
             ? {
@@ -304,7 +310,11 @@ for (const projectless of [false, true]) test(projectless ? '无项目会话按 
       await rpc('initialize', { clientInfo: { name: 'desktop_fixture', version: '1' } })
       desktop.stdin.write('{"method":"initialized"}\n')
       const cwd = join(temp, projectless ? 'unshared' : 'folder-0')
-      if (projectless) mkdirSync(cwd)
+      if (projectless) {
+        mkdirSync(cwd)
+        writeFileSync(join(cwd, '计算 结果.csv'), Buffer.alloc(600001, 81))
+        writeFileSync(join(cwd, 'result.png'),readFileSync(resolve('public/icon-192.png')))
+      }
       const { thread } = await rpc('thread/start', { cwd })
       const syncIDs = (ids: string[]) => {
         const db = new DatabaseSync(join(temp, '.codex-global-state.sqlite'))
@@ -360,6 +370,18 @@ for (const projectless of [false, true]) test(projectless ? '无项目会话按 
       await page.getByRole('button', {name:'发送',exact:true}).click()
       await expect(page.locator('.outgoing')).toHaveText([title,'接着上一轮继续'])
       await expect(page.locator('.reply')).toHaveCount(2)
+      if (projectless) {
+        const image=page.getByRole('button',{name:'会话配图'})
+        await expect(image.locator('img')).toBeVisible({timeout:12000})
+        await image.click()
+        await expect(page.getByRole('dialog',{name:'查看图片'})).toContainText('192 × 192')
+        await page.getByLabel('关闭图片').click()
+        const save = page.waitForEvent('download', { timeout: 12000 })
+        await page.getByRole('button', { name: /下载计算结果/ }).click()
+        const file = await save
+        expect(file.suggestedFilename()).toBe('计算 结果.csv')
+        expect(readFileSync(await file.path()).equals(Buffer.alloc(600001, 81))).toBe(true)
+      }
       await page.getByRole('button',{name:'会话列表'}).click()
       await expect(page.locator('.thread-link')).toHaveCount(1)
       if (projectless) {
@@ -1085,6 +1107,7 @@ test('自定义通知渠道按事件保存、刷新、暂停与删除，地址�
     await page.goto(url)
     await open()
     const section = page.locator('.channels')
+    await expect(section).toContainText('撤销配对后仍会发送通知')
     await section.getByRole('button', { name: /添加通知渠道/ }).click()
     const type = section.getByLabel('渠道类型')
     await expect(type.locator('option')).toHaveCount(11)
@@ -1325,6 +1348,9 @@ test.describe('宽屏工作区', () => {
       const output = Buffer.alloc(qa ? 28 * 1024 * 1024 + 17 : 1100201, 0x86)
       output[9] = 12
       writeFileSync(join(project, '交付 结果.zip'), output)
+      const exported = join(temp,'exports','export.csv')
+      writeFileSync(exported,'编号,值\n1,测试')
+      writeFileSync(join(project,'preview.svg'),'<svg xmlns="http://www.w3.org/2000/svg" width="56" height="38"/>')
       mkdirSync(join(project, 'subproject/.local/packages'), { recursive: true })
       writeFileSync(join(project, 'subproject/.local/packages/build.zip'), output)
       if (qa) {
@@ -1405,8 +1431,19 @@ test.describe('宽屏工作区', () => {
       }
       await download('交付 结果.zip', output)
       await download('build.zip', output)
+      await download('export.csv', Buffer.from('编号,值\n1,测试'))
+      await btn('预览 export.csv').click()
+      await expect(page.locator('dialog.file-view td').last()).toHaveText('测试')
+      await btn('关闭文件预览').click()
+      writeFileSync(exported, 'updated')
+      await btn('预览 export.csv').click()
+      await expect(page.locator('dialog.file-view')).toContainText('无法预览')
+      await btn('关闭文件预览').click()
       await btn('打开项目文件').click()
       await download('readme.txt', Buffer.from('项目甲的内容'))
+      await page.locator('.browser-entry .row').filter({hasText:'preview.svg'}).click()
+      await expect.poll(()=>page.locator('dialog.file-view img').evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(56)
+      await btn('关闭文件预览').click()
       await btn('返回').click()
       await page.setViewportSize({ width: 360, height: 800 })
       await page

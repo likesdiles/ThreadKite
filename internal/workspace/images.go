@@ -76,12 +76,22 @@ func (t *Tools) ImagePart(path string, part *ImageRange) (Image, error) {
 	return t.readImage(path, 0, false, part)
 }
 
+// LinkedImagePart verifies the date on every read and never grants the
+// hidden-directory exception reserved for native imageView records.
+func (t *Tools) LinkedImagePart(path string, at int64, part *ImageRange) (Image, error) {
+	if at <= 0 {
+		return Image{}, ErrRestricted
+	}
+	return t.readImage(path, at, false, part)
+}
+
 // ViewedImage requires the timestamp and exact path verified against a
 // native Codex record by the bridge, never a timestamp from the device.
 func (t *Tools) ViewedImage(path string, at int64) (Image, error) {
 	return t.ViewedImagePart(path, at, nil)
 }
 func (t *Tools) ViewedImagePart(path string, at int64, part *ImageRange) (Image, error) {
+	path = filepath.FromSlash(path)
 	if at <= 0 || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return Image{}, ErrRestricted
 	}
@@ -89,6 +99,9 @@ func (t *Tools) ViewedImagePart(path string, at int64, part *ImageRange) (Image,
 }
 
 func (t *Tools) readImage(path string, viewedAt int64, allowLocal bool, part *ImageRange) (Image, error) {
+	// Codex records use native separators, while mobile clients send slashes.
+	// Reject traversal before cleaning either representation.
+	path = filepath.ToSlash(path)
 	if t.Root == "" || path == "" || strings.Contains(path, "\\") {
 		return Image{}, ErrRestricted
 	}
@@ -171,6 +184,7 @@ func (t *Tools) InputImage(path string, at int64) (Image, error) {
 	return t.InputImagePart(path, at, nil)
 }
 func (t *Tools) InputImagePart(path string, at int64, part *ImageRange) (Image, error) {
+	path = filepath.FromSlash(path)
 	if t.Root == "" || path == "" || filepath.Clean(path) != path {
 		return Image{}, ErrRestricted
 	}

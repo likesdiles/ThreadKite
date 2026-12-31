@@ -30,6 +30,31 @@ deploy/up.sh
 LIST
 cmp "$qa/actual" "$qa/expected"
 
+# Exercise the packaged menu launcher without contacting a relay.
+cp "$resources/agent.sh" "$qa/fixtures/"
+printf '%s\n' '#!/bin/sh' 'test "${THREADLINE_CONTACT-unset}" = "$EXPECTED"' > "$qa/fixtures/threadline"
+chmod +x "$qa/fixtures/threadline"
+printf 'DESK_HOST=desk.sample.test\nTHREADLINE_RELAY_KEY=%064d\nTHREADLINE_CONTACT=old@example.org\n' 0 > "$qa/site.env"
+(
+  unset THREADLINE_CONTACT
+  EXPECTED=old@example.org sh "$qa/fixtures/agent.sh" menu "$qa/site.env"
+  EXPECTED=new@example.org THREADLINE_CONTACT=new@example.org sh "$qa/fixtures/agent.sh" menu "$qa/site.env"
+  EXPECTED='' THREADLINE_CONTACT='' sh "$qa/fixtures/agent.sh" menu "$qa/site.env"
+)
+
+# Switching terminal access back must not reactivate the old pairing.
+# Check the shipped agent with an isolated database and no listening service.
+menu_invite() {
+  "$resources/threadline" -project "$qa/fixtures" -socket stdio -control -invite-only \
+    -origin https://desk.sample.test -data "$qa/pairings" "$@" >/dev/null
+}
+menu_invite
+menu_invite -terminal -menu-pairing-epoch 11111111111111111111111111111111
+menu_invite -menu-pairing-epoch 22222222222222222222222222222222
+THREADLINE_CONTACT=new@example.org menu_invite -menu-pairing-epoch 22222222222222222222222222222222
+if menu_invite -menu-pairing-epoch invalid 2>/dev/null; then exit 1; fi
+test "$(sqlite3 "$qa/pairings/devices.sqlite" 'SELECT count(*),count(DISTINCT scope) FROM devices')" = '4|3'
+
 cat > "$qa/fixtures/ssh" <<'SSH'
 #!/bin/sh
 set -eu

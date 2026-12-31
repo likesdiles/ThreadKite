@@ -13,7 +13,7 @@ export function renderDiagram(raw: string, dark: boolean, signal: AbortSignal): 
   const text = raw.replace(/^\s*%%.*$/gm, '').trim()
   if (
     text.split(/[\n;]/).length > 300 ||
-    !/^(?:(?:graph|flowchart)\s+(?:TD|TB|LR|RL|BT)|sequenceDiagram|stateDiagram(?:-v2)?|classDiagram|erDiagram|xychart(?:-beta)?)\b/i.test(
+    !/^(?:(?:graph|flowchart)\s+(?:TD|TB|LR|RL|BT)|sequenceDiagram|stateDiagram(?:-v2)?|classDiagram|erDiagram|pie|timeline|mindmap|gantt|xychart(?:-beta)?)\b/i.test(
       text,
     ) ||
     /<\s*\/?\s*(?:script|iframe|image|img|a|foreignObject|style)\b|(?:^|[;\n])\s*click\s|@import|url\s*\(/i.test(

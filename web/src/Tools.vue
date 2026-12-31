@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick, useId } from 'vue'
+import { ref, defineAsyncComponent, computed, onMounted, onUnmounted, nextTick, useId } from 'vue'
 import {
   ArrowLeft,
   ArrowUp,
@@ -14,6 +14,7 @@ import {
 } from '@lucide/vue'
 import DiffReview from './DiffReview.vue'
 import FileDownload from './FileDownload.vue'
+import { previewType } from './artifacts'
 import FileStatus from './FileStatus.vue'
 import UpgradeSite from './UpgradeSite.vue'
 import { saveBlob } from './transfers'
@@ -47,7 +48,8 @@ const labels: Record<string, string> = {
   'git.summary': 'Git 改动摘要',
   'git.file': '查看文件差异',
   files: '浏览文件',
-  'file.download': '下载文件',
+  'file.download': '读取文件',
+  'tool.output': '查看工具结果',
   'upload.begin': '上传文件',
   'upload.cancel': '取消上传',
   'shell.start': '启用终端',
@@ -188,10 +190,20 @@ async function copy() {
     msg.value = '请长按复制链接。'
   }
 }
+const FilePreview = defineAsyncComponent(() => import('./FilePreview.vue'))
+const previewPath = ref('')
 function openEntry(file: { name: string; dir: boolean }) {
   const next = [path.value, file.name].filter(Boolean).join('/')
+  const kind = previewType(file.name)
   if (!file.dir && isImageFile(file.name)) emit('picture', next)
-  else browse(next)
+  else if (
+    !file.dir &&
+    props.home.device.role === 'owner' &&
+    kind &&
+    !['txt', 'md', 'csv', 'tsv', 'json', 'htm', 'html'].includes(kind)
+  ) {
+    previewPath.value = next
+  } else browse(next)
 }
 function browse(next: string) {
   run(async () => {
@@ -348,6 +360,7 @@ onUnmounted(() => {
           :source="{ path }"
           label="下载完整文件"
         />
+        <FilePreview v-if="previewPath" :source="{ path: previewPath }" @close="previewPath = ''" />
         <div class="browser-entry" v-for="f in list" :key="f.name">
           <button class="row" @click="openEntry(f)">
             <Folder v-if="f.dir" /><File v-else /><span>{{ f.name }}</span

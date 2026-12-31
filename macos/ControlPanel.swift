@@ -341,6 +341,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     text("通知", 0, 254, 320, 15, .semibold)
     text("", 0, 288, 405, 13, .regular, contactStatus)
     button(contacts, "设置通知联系人…", #selector(MenuController.contact), 430, 275, 175, right)
+    text("钉钉等渠道由机主在手机「设备与通知」中管理。撤销配对不会停发。", 0, 314, 600)
     rule(345)
     text("帮助", 0, 376, 225, 15, .semibold)
     let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -449,7 +450,8 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     contacts.isEnabled = configured
     contactStatus.stringValue =
       !configured
-      ? "请先启用手机入口。" : owner.config?.contact.isEmpty == false ? "已设置 Web Push 通知联系人" : "未在此处设置通知联系人"
+      ? "请先启用手机入口。" : owner.config?.contact.isEmpty == false ? "已设置 Web Push 通知联系人"
+      : owner.config?.contactOverride == true ? "Web Push 已关闭" : "未在此处设置通知联系人"
     if currentPage == .settings { energy.selectItem(withTitle: EnergyPolicy.current.title) }
     reset.isEnabled = online
     stop.isEnabled = configured
@@ -591,7 +593,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     let device = paired[sender.tag]
     guard
       owner.ask(
-        "撤销这台设备的配对？", "\(device.name) · \(device.id.suffix(8))\n此设备需要重新扫码，其他设备不受影响。",
+        "撤销这台设备的配对？", "\(device.name) · \(device.id.suffix(8))\n此设备需要重新扫码，其他设备不受影响。独立通知渠道仍会发送，如需停发请先在手机上暂停或删除渠道。",
         ["取消", "撤销配对"]) == 1, owner.config == cfg
     else { return }
     sender.isEnabled = false

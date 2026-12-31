@@ -341,6 +341,13 @@ func (g Grant) Independent() bool { return g.dedicated }
 
 const WorkspaceUpload = "workspace"
 
+// Check the selected device, conversation and canonical project for every
+// read. Independent automations have no project files.
+func (l Local) CanReadFiles(device, root, thread string) bool {
+	g, ok := l.grant(Request{Device: device, Root: root, Thread: thread})
+	return ok && !g.dedicated
+}
+
 func (l Local) CanAttach(device, root, thread string) bool {
 	if thread == WorkspaceUpload {
 		a, ok := l.access(Request{Device: device, Root: root})

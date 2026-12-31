@@ -66,6 +66,8 @@ watch(
     [
       props.thread,
       props.picture.path,
+      props.picture.file?.projectId,
+      props.picture.file?.thread,
       props.picture.turn,
       props.picture.id,
       props.picture.inputIndex,
@@ -122,6 +124,7 @@ onUnmounted(() => {
       <Maximize2 v-else />
     </span>
   </button>
+  <slot v-if="failed" name="fallback" />
 </template>
 
 <style scoped>

@@ -84,6 +84,16 @@ If a port is missing, first open `http://127.0.0.1:PORT` on the host. Windows, m
 
 If the port appears but the site blocks embedding with `frame-ancestors 'none'`, try **新窗口打开** (Open in new window) in the private preview. Keep admin pages protected and avoid creating public links to them.
 
+### Equations and local downloads
+
+Replies render LaTeX locally with `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and fenced `math` blocks. Scroll wide equations horizontally. Copying a reply keeps the original LaTeX.
+
+Ask Codex to create the file in the current working directory and return a Markdown download link. Tap the download button to save it in the browser or choose a destination in the Android system picker. The file must exist on the host. In projectless and single-thread sessions, the host verifies the original assistant reply, completion time and exact path for the owner. If the file changes, ask for a new link. This grants no directory browsing access.
+
+Owners can preview PDFs, DOCX and PPTX text, saved XLSX values, CSV/TSV tables, SVG, AVIF, HEIC/HEIF stills and device-compatible audio or video. Download the original for exact Office formatting, encrypted documents and legacy formats. Antigravity project chats check the current device grant. Independent chats cannot read project files.
+
+Expanded replies retain Markdown, formulas and file links. Code blocks support syntax highlighting, expandable JSON, CSV and TSV tables, and common line, bar, scatter and pie charts from ECharts or Plotly JSON. Mermaid also handles common pie, mindmap, timeline and Gantt syntax. HTML previews disable scripts, form submission and remote assets. Owners can request available search sources and tool results on demand. MCP app interactions stay on the desktop.
+
 ### Codex project discovery
 
 Mac and Windows first check the project tables in `state_5.sqlite`. If those tables are absent, they read `local-projects` and `project-order` from `.codex-global-state.sqlite`. Only a missing SQLite project index permits the legacy `.codex-global-state.json` fallback. An empty or damaged index never restores a stale list of shares. Automatic sync is for new local projects and owner devices only.
@@ -262,11 +272,14 @@ Install the [signed APK](https://github.com/likesdiles/ThreadKite/releases/lates
 - **Smart** reduces idle traffic when the screen turns off. **Real-time** retries more frequently. **Battery saver** can wait up to five minutes after repeated failures. Incoming events can end a wait early.
 - Android maintains its own connection without Google FCM. Network changes, force-stop, Do Not Disturb and vendor battery controls can affect delivery. After a temporary refusal, check the clocks and proxy. A confirmed revocation requires a new invitation.
 - Browser Web Push depends on the browser and its push service. External channels include Telegram, email, webhooks, DingTalk, Feishu, ntfy and Gotify. Enabled channels run in parallel by default.
+- Set the Web Push contact in General Settings on each computer. Clearing it disables Web Push on that host. Android background delivery and external channels remain independent. Owners can pause or delete channels under Devices and Notifications on the phone before revoking the pairing.
 - Optional Android-first delivery waits up to 60 seconds for an approval and 120 seconds for a question before external fallback while an owner device is available. Keep parallel delivery for critical work.
 
 ## Security and updates
 
 Pair only trusted devices. Choose the smallest project scope and role needed. Full terminal access grants the rights of the host account. Use separate workers for unrelated users. Revoke lost devices on the host. Changing the Codex account does not revoke existing pairings.
+
+Mac and Windows keep separate grants on each computer. Changing terminal access requires fresh pairing even if you switch back. Editing only the Web Push contact preserves pairings.
 
 Control requests use device-specific encryption over HTTPS. Trust the server delivering the web app. A relay can observe timing and traffic sizes, and the HTTPS endpoint can see preview traffic. Public preview links grant access to the selected development service, including its exposed APIs. Revoke them when finished.
 

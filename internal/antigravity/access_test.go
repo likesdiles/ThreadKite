@@ -40,6 +40,9 @@ func TestProjectAccessLifecycle(t *testing.T) {
 	if _, err := l.Configure(testExe, q.Root, q.Device, "read"); err != nil || len(l.Grants()) != 2 {
 		t.Fatal("repeat setup", err)
 	}
+	if !l.CanReadFiles(q.Device, q.Root, discoveredID) || l.CanReadFiles(strings.Repeat("a", 32), q.Root, discoveredID) || l.CanReadFiles(q.Device, l.Home, discoveredID) {
+		t.Fatal("file preview escaped the device or project grant")
+	}
 	if l.CanAttach(q.Device, q.Root, discoveredID) {
 		t.Fatal("read-only upload")
 	}
@@ -63,7 +66,7 @@ func TestProjectAccessLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	hook(q.Root, discoveredID, "")
-	if len(l.Grants()) != 0 {
+	if len(l.Grants()) != 0 || l.CanReadFiles(q.Device, q.Root, discoveredID) {
 		t.Fatal("revoked permission survived")
 	}
 	if _, err := l.Configure(testExe, q.Root, q.Device, "send"); err != nil || len(l.Grants()) != 0 {
@@ -139,8 +142,8 @@ func TestNewConversationOwnership(t *testing.T) {
 	if v := srv.handle(t.Context(), read).Snapshot; v == nil || !v.Writable {
 		t.Fatal("lost new conversation")
 	}
-	if l.CanAttach(q.Device, q.Root, independentID) {
-		t.Fatal("project attachments enabled for independent conversation")
+	if l.CanAttach(q.Device, q.Root, independentID) || l.CanReadFiles(q.Device, q.Root, independentID) {
+		t.Fatal("project files enabled for independent conversation")
 	}
 	other := read
 	other.Device = strings.Repeat("a", 32)

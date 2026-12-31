@@ -27,6 +27,7 @@ export interface Item {
   replies?: { question: string; answer: string }[]
   inputImages?: number
   toolImages?: number
+  outputTurn?: string
   imageTurn?: string
   artifactTurn?: string
   viewTurn?: string

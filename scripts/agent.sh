@@ -19,8 +19,11 @@ if [ "${1:-}" = menu ]; then
   case "$host" in ''|*[!a-z0-9.-]*) exit 2 ;; esac
   case "$key" in *[!0-9a-f]*) exit 2 ;; esac
   [ "${#key}" = 64 ] || exit 2
-  contact=$(sed -n 's/^THREADLINE_CONTACT=//p' "$conf")
-  if [ -n "$contact" ]; then export THREADLINE_CONTACT="$contact"; fi
+  # An explicitly empty menu value disables Web Push, even on legacy sites.
+  if [ -z "${THREADLINE_CONTACT+x}" ]; then
+    contact=$(sed -n 's/^THREADLINE_CONTACT=//p' "$conf")
+    if [ -n "$contact" ]; then export THREADLINE_CONTACT="$contact"; fi
+  fi
   export THREADLINE_RELAY_KEY="$key"
   exec "$bin" -relay -origin "https://$host" "$@"
 fi

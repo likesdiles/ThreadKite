@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { X, ZoomIn, ZoomOut, RefreshCw, Download } from '@lucide/vue'
 import { saveFailure } from './androidSave'
 import { saveBlob } from './transfers'
-import { originalPicture, issues, type Picture } from './pictures'
+import { originalPicture, pictureURL, issues, type Picture } from './pictures'
 import LiveRegion from './LiveRegion.vue'
 
 const props = defineProps<{ picture: Picture; thread: string }>()
@@ -26,9 +26,12 @@ const failure = ref('')
 async function savePicture() {
   if (!original) return
   const suffix = original.type.slice(6).replace('jpeg', 'jpg')
-  const name = props.picture.name
+  const name = props.picture.path?.split(/[\\/]/).pop() || props.picture.name
   try {
-    await saveBlob(original, /\.(?:png|jpe?g|webp|gif)$/i.test(name) ? name : name + '.' + suffix)
+    await saveBlob(
+      original,
+      /\.(?:png|jpe?g|webp|gif|avif|svg|heic|heif)$/i.test(name) ? name : name + '.' + suffix,
+    )
     saved.value = ''
   } catch (error) {
     saved.value = saveFailure(error)
@@ -53,8 +56,13 @@ async function load() {
       },
     )
     if (!controller.signal.aborted) {
+      const url = await pictureURL(blob, controller.signal)
+      if (controller.signal.aborted) {
+        URL.revokeObjectURL(url)
+        return
+      }
       original = blob
-      src.value = URL.createObjectURL(blob)
+      src.value = url
     }
   } catch (error) {
     if (!controller.signal.aborted) failure.value = (error as Error).message
@@ -102,8 +110,10 @@ onUnmounted(release)
       </template>
     </div>
     <div class="size">
-      <LiveRegion tag="span">{{ saved || dimensions }}</LiveRegion
-      ><button v-if="dimensions" @click="savePicture">
+      <LiveRegion tag="span">{{ saved || dimensions }}</LiveRegion><button
+        v-if="dimensions"
+        @click="savePicture"
+      >
         <Download />下载图片
       </button>
     </div>

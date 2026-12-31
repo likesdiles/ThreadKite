@@ -35,6 +35,15 @@ for (const name of [
   '@vue/reactivity',
   '@vue/shared',
   '@lucide/vue',
+  'dompurify',
+  'echarts',
+  'zrender',
+  'tslib',
+  'fflate',
+  'highlight.js',
+  'libheif-js',
+  'pdfjs-dist',
+  'katex',
   'markdown-it',
   'markdown-it/node_modules/entities',
   'beautiful-mermaid',
@@ -48,6 +57,10 @@ for (const name of [
   const dir = join('web/node_modules', name)
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
   include(pkg.name + ' ' + pkg.version, dir)
+  if (name === 'libheif-js') {
+    include('libheif', join(dir, 'libheif'))
+    console.log('libheif-js sources and build instructions: https://github.com/catdad-experiments/libheif-js/tree/v' + pkg.version)
+  }
   if (name === 'elkjs') console.log('ELK source (EPL-2.0): https://github.com/kieler/elkjs/tree/v' + pkg.version)
 }
 

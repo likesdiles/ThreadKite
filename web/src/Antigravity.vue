@@ -10,6 +10,9 @@ import {
 import PromptQueue from './PromptQueue.vue'
 import QuestionSteps from './QuestionSteps.vue'
 import Reply from './Reply.vue'
+import type { Picture } from './pictures'
+import ImageViewer from './ImageViewer.vue'
+import FileStatus from './FileStatus.vue'
 import type { Prompt, QueueKind, Question } from './thread'
 import {
   ArrowDown,
@@ -91,6 +94,8 @@ function bottom() {
   away.value = false
 }
 const shown = ref(false)
+const picture = ref<Picture>()
+watch([reference, shown], () => { picture.value = undefined })
 interface Submission {
   rejected?: boolean
   nonce: string
@@ -1034,7 +1039,10 @@ defineExpose({ openNotice, close, shown, selected, starter, dirty, composerHint,
               :text="item.text"
               :copied="copied"
               :thread="selected?.thread || ''"
-              :allow-images="false"
+              :allow-images="!!selected && !selected.kind && home.device.role === 'owner'"
+              @picture="picture = $event"
+              :download="selected && !selected.kind && home.device.role === 'owner'
+                ? { projectId: selected.projectId, thread: 'desktop:' + selected.thread } : undefined"
               @copy="copy"
             />
           </template>
@@ -1055,12 +1063,14 @@ defineExpose({ openNotice, close, shown, selected, starter, dirty, composerHint,
         </template>
       </article>
     </main>
+    <ImageViewer v-if="picture" :picture="picture" :thread="selected?.thread || ''" @close="picture = undefined" />
     <div v-if="snapshot && (away || reviewing)" class="jump">
       <button aria-label="回到最新消息" @click="reviewing ? turnPage('latest') : bottom()">
         <ArrowDown />
       </button>
     </div>
     <footer>
+      <FileStatus />
       <section v-if="approvals.length" aria-label="工具审批" class="ag-review approval">
         <article v-for="request in approvals" :key="request.id">
           <strong>审批工具调用 · {{ preview(request.tool) }}</strong>

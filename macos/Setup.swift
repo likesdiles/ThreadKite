@@ -226,11 +226,16 @@ extension ControlPanel {
       root: root.path, config: "", preview: "", contact: owner.config?.contact ?? "",
       terminal: terminal.state == .on)
     cfg.projectless = projectless.state == .on ? true : nil
+    cfg.contactOverride = owner.config?.contactOverride
+    cfg.inheritPairing(from: owner.config)
     guard assignSite(&cfg) else { return }
     cfg.ports = ports.stringValue.isEmpty ? nil : ports.stringValue
     let first = owner.config == nil
     let promoted = synced.intersection(selection.selected).count
-    let warning = promoted > 0 ? "有 \(promoted) 个仅机主项目将改为固定共享，协作者也可访问。\n" : ""
+    var warning = promoted > 0 ? "有 \(promoted) 个仅机主项目将改为固定共享，协作者也可访问。\n" : ""
+    if cfg.pairingEpoch != owner.config?.pairingEpoch {
+      warning += "切换终端权限会使原配对和二维码失效。请重新扫码并按需重新授权 Antigravity。\n"
+    }
     if !first
       && owner.ask("更改手机授权范围？", warning + "旧连接会断开，现有终端和预览会结束。授权范围或站点变化时，需要重新扫码。", ["应用设置", "返回"]) != 0
     {

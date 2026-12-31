@@ -53,6 +53,8 @@ test('Antigravity 原会话 · 真实配对和 Sidecar，模拟 agentapi', async
   const jobs: ReturnType<typeof spawn>[] = []
   try {
     mkdirSync(root)
+    writeFileSync(join(root,'result.png'), readFileSync(resolve('public/icon-192.png')))
+    writeFileSync(join(root,'report.csv'),'工作,数量\n同步,20')
     mkdirSync(env.CODEX_HOME)
     mkdirSync(logs, { recursive: true })
     const step = (step_index: number, type: string, source: string, content: string) =>
@@ -60,7 +62,7 @@ test('Antigravity 原会话 · 真实配对和 Sidecar，模拟 agentapi', async
     writeFileSync(
       transcript,
       step(0, 'USER_INPUT', 'USER_EXPLICIT', '<USER_REQUEST>第一轮</USER_REQUEST>PRIVATE') +
-        step(1, 'PLANNER_RESPONSE', 'MODEL', '保留了上下文'),
+        step(1, 'PLANNER_RESPONSE', 'MODEL', '保留了上下文\n\n[查看数据](report.csv)\n\n![桌面配图](result.png)'),
     )
     const otherLogs = join(home, '.gemini/antigravity/brain', second, '.system_generated/logs')
     mkdirSync(otherLogs, { recursive: true })
@@ -221,6 +223,24 @@ else if (op === 'get-conversation-metadata') {
     await expect(conversation.getByRole('main')).toHaveAttribute('id', 'main-content')
     await expect(conversation.getByText('保留了上下文')).toBeVisible()
     await expect(conversation).not.toContainText('PRIVATE')
+    const image = conversation.getByRole('button', {name:'桌面配图'})
+    await expect(image.locator('img')).toBeVisible()
+    await image.click()
+    await expect(page.getByRole('dialog',{name:'查看图片'})).toContainText('192 × 192')
+    await page.getByLabel('关闭图片').click()
+    await conversation.getByRole('button',{name:'预览 report.csv'}).click()
+    await expect(page.locator('dialog.file-view td').last()).toHaveText('20')
+    await page.getByRole('button',{name:'关闭文件预览'}).click()
+    if (multi) {
+      // This WebView fixture sends credentials without the native save port.
+      await conversation.locator('.artifact').click()
+      await expect(conversation.locator('.file-status')).toContainText('覆盖安装')
+    } else {
+      const download = page.waitForEvent('download')
+      await conversation.locator('.artifact').click()
+      expect(readFileSync(await (await download).path(), 'utf8')).toBe('工作,数量\n同步,20')
+    }
+    await conversation.getByLabel('关闭下载提示').click()
     await expect(conversation.getByText('第一轮')).toBeVisible()
     await conversation.getByRole('button', { name: '填入草稿' }).click()
     await expect(conversation.getByLabel('继续桌面对话')).toHaveValue('第一轮')

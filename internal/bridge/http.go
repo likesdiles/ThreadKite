@@ -361,7 +361,7 @@ func (a *App) Process(ctx context.Context, d link.Device, op string, raw json.Ra
 			if p.Thread != "" && !space.Includes(p.Thread) {
 				return nil, link.Denied
 			}
-		case "snapshot", "timeline", "history", "retry", "thread.restore", "action", "image", "image.chunk", "image.release":
+		case "snapshot", "timeline", "history", "retry", "thread.restore", "action", "file.download", "tool.output", "image", "image.chunk", "image.release":
 			if !space.Includes(p.Thread) {
 				return nil, link.Denied
 			}
@@ -397,32 +397,55 @@ func (a *App) dispatch(ctx context.Context, d link.Device, op string, raw json.R
 	owner := d.Role == "owner"
 	operator := owner || d.Role == "operator"
 	scope := workspace.TransferScope{Device: d.ID, Project: tools, Thread: p.Thread}
+	if op == "tool.output" {
+		if !owner || space == nil || space.Lab {
+			return nil, link.Denied
+		}
+		return space.ToolOutput(ctx, p.Thread, p.Turn, p.ID)
+	}
 	if op == "file.download" {
-		if !owner || tools == nil || tools.Root == "" || tools.Root != space.Root ||
+		if !owner || tools == nil || space == nil || space.Lab || tools.Root != space.Root ||
+			(tools.Root == "" && space.Projectless == nil && space.Only == "") ||
 			(len(projects) == 0 && codex.Root(tools.Root) != tools.Root) {
 			return nil, link.Denied
 		}
-		var at int64
-		if strings.Contains(p.Path, "/.local/packages/") {
-			type grant struct {
-				Scope            workspace.TransferScope
-				Path, Turn, Item string
-				At               int64
-				Until            time.Time
+		if ref, desktop := strings.CutPrefix(p.Thread, "desktop:"); desktop {
+			if tools.Root == "" || a.Store == nil || !a.Store.Active(d.ID) || !a.Gravity.CanReadFiles(d.ID, tools.Root, ref) {
+				return nil, link.Denied
 			}
-			v, _ := a.packages.Load(d.ID)
-			g, _ := v.(grant)
-			if g.Scope != scope || g.Path != p.Path || g.Turn != p.Turn || g.Item != p.ID || time.Now().After(g.Until) {
-				t, err := space.PackageTime(ctx, p.Thread, p.Turn, p.ID, p.Path)
-				if err != nil {
-					return nil, link.Denied
-				}
-				g = grant{scope, p.Path, p.Turn, p.ID, t, time.Now().Add(5 * time.Minute)}
-				a.packages.Store(d.ID, g)
-			}
-			at = g.At
+			return tools.Download(p.Path, p.Offset, p.Stamp, 0)
 		}
-		return tools.Download(p.Path, p.Offset, p.Stamp, at)
+		local := true
+		if filepath.IsAbs(p.Path) {
+			rel, err := filepath.Rel(tools.Root, p.Path)
+			local = err == nil && filepath.IsLocal(rel)
+		}
+		if tools.Root != "" && local && !strings.Contains("/"+filepath.ToSlash(p.Path), "/.local/packages/") {
+			return tools.Download(p.Path, p.Offset, p.Stamp, 0)
+		}
+		// Only reuse the original message check for subsequent chunks of
+		// the same transfer. Group membership is checked on every request.
+		type grant struct {
+			Scope            workspace.TransferScope
+			Path, Turn, Item string
+			Root             string
+			At               int64
+			Until            time.Time
+		}
+		v, _ := a.packages.Load(d.ID)
+		g, _ := v.(grant)
+		if p.Offset == 0 || g.Scope != scope || g.Path != p.Path || g.Turn != p.Turn || g.Item != p.ID || time.Now().After(g.Until) {
+			root, at, err := space.LinkedFile(ctx, p.Thread, p.Turn, p.ID, p.Path)
+			if err != nil {
+				return nil, link.Denied
+			}
+			g = grant{scope, p.Path, p.Turn, p.ID, root, at, time.Now().Add(5 * time.Minute)}
+			a.packages.Store(d.ID, g)
+		}
+		if codex.Root(g.Root) != g.Root {
+			return nil, link.Denied
+		}
+		return (&workspace.Tools{Root: g.Root}).Download(p.Path, p.Offset, p.Stamp, g.At)
 	}
 	if strings.HasPrefix(op, "upload.") || len(p.Files) > 0 {
 		if !owner || !space.Control || tools == nil || tools.Root == "" || tools.Root != space.Root {

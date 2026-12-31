@@ -311,7 +311,7 @@ func TestChannelMailTLS(t *testing.T) {
 	}
 }
 
-func TestHostChannelMigrationAndIsolation(t *testing.T) {
+func TestDesktopHostChannelMigrationAndIsolation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices.sqlite")
 	open := func(scope, site string) (*Notifier, Device) {
 		t.Helper()
@@ -370,6 +370,11 @@ func TestHostChannelMigrationAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed, paired := open("updated-projects", site)
+	for _, op := range []string{"list", "test", "save", "delete"} {
+		if _, err := changed.Channels(t.Context(), owner, "channels."+op, json.RawMessage(input)); err != Denied {
+			t.Fatalf("former pairing could still manage channels via %s: %v", op, err)
+		}
+	}
 	raw := fmt.Sprintf(`{"historyId":%q}`, channel.ID)
 	result := call(changed, paired, "list", raw)
 	if !result.HostChannels || len(result.Channels) != 1 || result.Channels[0].ID != channel.ID || !result.Channels[0].Enabled || changed.channels.workers[channel.ID] == nil || len(result.Receipts) != 1 || result.Receipts[0].Result != "accepted" {
